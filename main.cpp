@@ -1,0 +1,797 @@
+#include "navigation.h"
+#include "encounter.h"
+#include "zombies.h"
+#include "character.h"
+#include "lighting.h"
+#include "streaming.h"
+#include <unordered_map>
+#include "landscape.h"
+#include <raylib.h>
+#include <rlgl.h>
+
+#include <algorithm>
+#include <cmath>
+#include <future>
+#include <iostream>
+#include <sstream>
+using namespace std;
+
+constexpr Color ink{24,41,52,245},mint{133,236,186,255},paper{249,245,227,255};
+static Vector3 at(Point p,float y=0) { return {p.x,y,p.z}; }
+static float length(Point p) { return hypotf(p.x,p.z); }
+struct LandBuilder {
+    World& w;
+    void flatTriangle(Vector3 a,Vector3 b,Vector3 c,Color color,Finish finish) {
+        auto v=[](Vector3 p){ return Vertex{{p.x,p.z},p.y}; };
+        unsigned rgb=(color.r<<16)|(color.g<<8)|color.b;
+        w.terrain.drape({v(a),v(b),v(c),rgb,finish},w.land);
+    }
+    void slab(Point a,Point b,float width,Color color,Finish finish) {
+        Point d=b-a;
+        if(length(d)<0.001f) return;
+        Point side=Point{-d.z,d.x}*(width*.5f/length(d));
+        flatTriangle(at(a-side),at(b+side),at(b-side),color,finish);
+        flatTriangle(at(a-side),at(a+side),at(b+side),color,finish);
+    }
+    void surface(const Area& a,float h,Color c,Finish finish=Finish::Plain) {
+        for(auto& t:a.triangles) flatTriangle(at(t[0],h),at(t[2],h),at(t[1],h),c,finish);
+    }
+    void joinBend(Point a,Point b,Point c,float width,Color color,Finish finish) {
+        Point in=b-a,out=c-b;
+        if(length(in)<.001f || length(out)<.001f) return;
+        float turn=in.x*out.z-in.z*out.x;
+        if(turn==0) return;
+        float half=turn>0 ? -.5f*width : .5f*width;
+        Point u=b+Point{-in.z,in.x}*(half/length(in));
+        Point v=b+Point{-out.z,out.x}*(half/length(out));
+        if(turn>0) swap(u,v);
+        flatTriangle(at(b),at(u),at(v),color,finish);
+    }
+    // Flat map features are decals. Composite in priority order before any 3D
+    // geometry, so overlapping triangles never compete for depth at crossings.
+    void build() {
+        w.land.clear();
+        Color base{179,172,151,255};
+        flatTriangle({-250,0,-250},{-250,0,250},{250,0,250},base,Finish::Paving);
+        flatTriangle({-250,0,-250},{250,0,250},{250,0,-250},base,Finish::Paving);
+        w.baseCount=w.land.size();
+        for(auto& a:w.parks) surface(a,0,{109,150,72,255},Finish::Grass);
+        for(auto& a:w.water) {
+            auto prev=a.ring.back();
+            for(auto p:a.ring) {
+                float width=.78f+.23f*sinf(prev.x*1.1f+prev.z);
+                slab(prev,p,width,{134,121,93,255},Finish::Soil);
+                prev=p;
+            }
+            surface(a,0,{53,134,149,255},Finish::Water);
+        }
+        enum Layer { Shoulder, Pathway, Asphalt, Marking };
+        for(auto layer:{Shoulder,Pathway,Asphalt,Marking}) {
+            for(auto& r:w.roads) {
+                float width=r.width;
+                Color color{199,193,174,255};
+                Finish finish=Finish::Paving;
+                switch(layer) {
+                    case Shoulder: width+=1.6f; break;
+                    case Pathway:
+                        if(width>=3) continue;
+                        color={231,206,162,255}; finish=Finish::Gravel; break;
+                    case Asphalt:
+                        if(width<3) continue;
+                        color={101,118,125,255}; finish=Finish::Asphalt; break;
+                    case Marking:
+                        if(width<10) continue;
+                        width=.13f;
+                        color={247,209,127,255}; finish=Finish::Plain; break;
+                }
+                if((layer==Pathway || layer==Asphalt) && r.surface!=Finish::Plain) {
+                    finish=r.surface;
+                    if(finish==Finish::Paving) color={173,168,158,255};
+                    if(finish==Finish::Asphalt) color={101,118,125,255};
+                    if(finish==Finish::Gravel) color={205,181,139,255};
+                }
+                for(size_t i=1;i<r.path.size();i++) {
+                    slab(r.path[i-1],r.path[i],width,color,finish);
+                    if(i+1<r.path.size()) joinBend(r.path[i-1],r.path[i],r.path[i+1],width,color,finish);
+                }
+            }
+        }
+    }
+};
+void buildLand(World& w) { LandBuilder{w}.build(); buildBanks(w); }
+
+static void ground(const World& w,bool shadowPass=false) {
+    drawLand(w.land,w.baseCount,shadowPass);
+}
+
+static float slopeFor(float zoom) {
+    return .32f+.88f*clamp((zoom-3)/10,0.f,1.f);
+}
+static Camera3D cameraAt(Point player,Point back,float zoom,float y=0) {
+    return {at(player+back*300,y+1+300*slopeFor(zoom)),at(player,y+1),{0,1,0},zoom,CAMERA_ORTHOGRAPHIC};
+}
+
+// Exercise the actual GPU depth and batching state at a road/path crossing.
+static int checkLayers() {
+    World w;
+    w.roads={{{{-50,0},{50,0}},6},{{{0,-50},{0,50}},2}};
+    int errors=0;
+    for(int i=0;i<24;i++) {
+        if(i%2) swap(w.roads[0],w.roads[1]);
+        buildLand(w);
+        float angle=i*.27f;
+        auto cam=cameraAt({.15f*sinf(angle),.2f*cosf(angle)},{sinf(angle),cosf(angle)},i%3?55.f:180.f);
+        BeginDrawing();
+        ClearBackground(BLACK);
+        BeginMode3D(cam);
+        ground(w);
+        EndMode3D();
+        Image frame=LoadImageFromScreen();
+        for(auto p:{Point{},Point{0,7}}) {
+            auto pos=GetWorldToScreen(at(p),cam);
+            Color expected=p.z==0?Color{101,118,125,255}:Color{231,206,162,255};
+            for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) {
+                auto pixel=GetImageColor(frame,int(pos.x)+x,int(pos.y)+y);
+                if(pixel.r!=expected.r || pixel.g!=expected.g || pixel.b!=expected.b) ++errors;
+            }
+        }
+        UnloadImage(frame);
+        EndDrawing();
+    }
+    cout<<"Unexpected layer pixels: "<<errors<<endl;
+    return errors?1:0;
+}
+// A wall with a known height should shade opposite ground samples when the
+// sun turns 180 degrees. Also verify that the stone surface has visible joints.
+static int checkLighting() {
+    Daylight lighting;
+    if(!lighting.init()) { lighting.close(); return 1; }
+    Building wall;
+    Vertex a{{-1,0},0},b{{-1,0},8},c{{1,0},8},d{{1,0},0};
+    wall.shell={{a,b,c,0xdbc7a8,Finish::Stone},{a,c,d,0xdbc7a8,Finish::Stone}};
+    int errors=0;
+    for(float side:{-1.f,1.f}) {
+        Camera3D cam=cameraAt({},{0,1},20);
+        BeginDrawing();
+        lighting.beginShadow({},20,side*PI*.5f);
+        DrawCube({0,4,-1},2,8,2,WHITE);
+        lighting.endShadow();
+        ClearBackground(BLACK);
+        BeginMode3D(cam);
+        lighting.beginScene();
+        DrawPlane({0,0,0},{40,40},LIGHTGRAY);
+        drawBuilding(wall,false,false);
+        lighting.endScene();
+        EndMode3D();
+        Image frame=LoadImageFromScreen();
+        auto red=[&](Vector3 p) {
+            Vector2 pos=GetWorldToScreen(p,cam);
+            return int(GetImageColor(frame,int(pos.x),int(pos.y)).r);
+        };
+        int bright=red({4*side,0,-1}),dark=red({-4*side,0,-1});
+        int low=255,high=0;
+        for(int i=0;i<120;i++) {
+            int r=red({.23f,1+i*.04f,0});
+            low=min(low,r); high=max(high,r);
+        }
+        cout<<"Sunlit "<<bright<<"   shaded "<<dark<<"   stone range "<<high-low<<endl;
+        if(bright-dark<45 || high-low<15 || low<20) ++errors;
+        UnloadImage(frame);
+        EndDrawing();
+    }
+    lighting.close();
+    return errors?1:0;
+}
+static int checkWater() {
+    Daylight lighting;
+    if(!lighting.init()) { lighting.close(); return 1; }
+    World w;
+    Area lake;
+    Point a{-10,-10},b{10,-10},c{10,10},d{-10,10};
+    lake.ring={a,b,c,d};
+    lake.triangles={{a,b,c},{c,d,a}};
+    w.water.push_back(lake);
+    buildLand(w);
+    auto cam=cameraAt({},{0,1},20);
+    vector<int> first;
+    int reflected=0,changed=0;
+    for(int frame=0;frame<2;frame++) {
+        BeginDrawing();
+        lighting.beginShadow({},20,-.85f);
+        lighting.endShadow();
+        if(lighting.beginReflection(cam)) {
+            DrawCube({0,2,0},4,4,1,RED);
+            lighting.endReflection();
+        }
+        ClearBackground(BLACK);
+        BeginMode3D(cam);
+        lighting.beginScene(frame*.9f);
+        ground(w);
+        lighting.endScene();
+        EndMode3D();
+        Image img=LoadImageFromScreen();
+        size_t index=0;
+        for(int y=300;y<600;y+=3) for(int x=420;x<860;x+=3) {
+            Color sample=GetImageColor(img,x,y);
+            if(!frame) {
+                first.push_back(sample.g);
+                if(sample.r>sample.b) ++reflected;
+            } else if(abs(first[index++]-sample.g)>2) ++changed;
+        }
+        UnloadImage(img);
+        EndDrawing();
+    }
+    lighting.close();
+    cout<<"Reflected samples "<<reflected<<"   moving water samples "<<changed<<endl;
+    return reflected>100 && changed>500?0:1;
+}
+
+static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,float zoom,bool shadowPass,bool reflection=false) {
+    float cameraSlope=slopeFor(zoom);
+    bool visible=!shadowPass && !reflection;
+    float y=stream.height(p);
+    float radius=.5f*zoom*hypotf(float(GetScreenWidth())/GetScreenHeight(),hypotf(1,1/cameraSlope));
+    auto& active=stream.active();
+    unordered_map<int64_t,const World*> owners;
+    // Complete all ground layers before drawing objects that cross a seam.
+    for(int pass=reflection?1:0;pass<2;pass++) for(auto& [key,w]:stream.sections()) {
+        Point offset=stream.offset(key);
+        Point local=p-offset;
+        float dy=w.terrain.seaLevelOffset-active.terrain.seaLevelOffset;
+        float reach=radius+limit+abs(dy-y)/cameraSlope+(shadowPass?170.f:60.f);
+        if(abs(local.x)>reach || abs(local.z)>reach) continue;
+        rlPushMatrix();
+        rlTranslatef(offset.x,dy,offset.z);
+        if(pass==0) ground(w,shadowPass);
+        else {
+            drawTrees(w,local,back,radius,visible,zoom);
+            drawBanks(w,local,radius);
+            for(auto& b:w.blocks) {
+                if(w.geographic && b.id) {
+                    auto owner=owners.emplace(b.id,&w).first;
+                    if(owner->second!=&w) continue;
+                }
+                if(shadowPass) {
+                    // Camera cutaways never change the physical shadow casters.
+                    drawBuilding(b,true,false);
+                    continue;
+                }
+                float diff=b.ground+dy-y;
+                float reach=radius+(abs(diff)+b.height)/cameraSlope+2;
+                if(local.x<b.lo.x-reach || local.x>b.hi.x+reach ||
+                   local.z<b.lo.z-reach || local.z>b.hi.z+reach) continue;
+                if(visible && diff+b.height>0 && b.intersects(local+back*(max(0.f,diff+b.base-2.4f)/cameraSlope),
+                                                              local+back*((diff+b.height)/cameraSlope))) {
+                    continue;
+                }
+                drawBuilding(b,false,visible && zoom<85);
+            }
+        }
+        rlPopMatrix();
+    }
+    if(visible) encounter.drawBlood(stream,p,radius);
+    if(visible && !encounter.dead() && zoom>14) {
+        auto disc=[&](float radius,float lift,Color color) {
+            Point prev=p+Point{radius,0};
+            for(int i=1;i<=32;i++) {
+                float angle=i*(2*PI/32);
+                Point next=p+Point{radius*cosf(angle),radius*sinf(angle)};
+                DrawTriangle3D(at(p,y+lift),at(next,stream.height(next)+lift),
+                               at(prev,stream.height(prev)+lift),color);
+                prev=next;
+            }
+        };
+        disc(1.12f,.10f,ink);
+        disc(.96f,.13f,mint);
+    }
+    encounter.draw(stream,p,radius);
+    walker.draw();
+}
+
+static bool button(int x,int y,int width,const char* label) {
+    Rectangle box{float(x),float(y),float(width),40};
+    bool hover=CheckCollisionPointRec(GetMousePosition(),box);
+    DrawRectangleRounded(box,.25f,5,hover?paper:mint);
+    DrawText(label,x+14,y+11,18,ink);
+    return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+}
+static void eraseLast(string& text) {
+    if(text.empty()) return;
+    size_t i=text.size()-1;
+    while(i && (text[i]&0xc0)==0x80) --i;
+    text.resize(i);
+}
+
+static string fit(string text,int size,int width) {
+    if(MeasureText(text.c_str(),size)<=width) return text;
+    while(!text.empty() && MeasureText(text.c_str(),size)>width-MeasureText("...",size)-2)
+        eraseLast(text);
+    return text+"...";
+}
+
+static void editQuery(string& field) {
+    bool paste=(IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)
+                || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER)) && IsKeyPressed(KEY_V);
+    auto append=[&](int code) {
+        if(code<32 || code==127) return;
+        int count=0;
+        auto bytes=CodepointToUTF8(code,&count);
+        if(field.size()+count<=256) field.append(bytes,count);
+    };
+    if(paste) {
+        if(auto clip=GetClipboardText()) {
+            field.clear();
+            while(*clip && field.size()<256) {
+                int n=0;
+                int code=GetCodepointNext(clip,&n);
+                append(code<32?' ':code);
+                clip+=n;
+            }
+        }
+    }
+    for(int k=GetCharPressed();k;k=GetCharPressed()) if(!paste) append(k);
+    if(IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) eraseLast(field);
+}
+
+static int run(int argc,char** argv) {
+    if(argc==2 && string(argv[1])=="--test") { testWorld(); testStream(); testWalker(); testEncounter(); testNavigation(); return 0; }
+    if(argc==4 && string(argv[1])=="--check-stream") { checkStream(stod(argv[2]),stod(argv[3])); return 0; }
+    if(argc==4 && string(argv[1])=="--fetch") {
+        auto w=loadWorld(stod(argv[2]),stod(argv[3]));
+        int parts=0,shapes=0,heights=0,holes=0,doors=0;
+        for(auto& b:w.blocks) {
+            parts+=b.part; shapes+=b.mappedShape; heights+=b.mappedHeight;
+            holes+=int(b.holes.size()); doors+=int(b.entrances.size());
+        }
+        cout<<"Parts "<<parts<<"   tagged roofs "<<shapes<<"   tagged heights "<<heights
+            <<"   courtyards "<<holes<<"   mapped entrances "<<doors<<endl;
+        auto& grid=w.terrain.grid;
+        auto [low,high]=minmax_element(grid.begin(),grid.end());
+        cout<<"Terrain "<<(w.terrain.available?"DEM":"flat")<<"   metres "<<*low+w.terrain.seaLevelOffset
+            <<" to "<<*high+w.terrain.seaLevelOffset<<"   triangles "<<w.land.size()<<endl;
+        cout<<w.source<<"   buildings "<<w.blocks.size()<<"   roads "<<w.roads.size()<<endl;
+        return 0;
+    }
+    if(argc==3 && string(argv[1])=="--search") {
+        for(auto& place:searchPlaces(argv[2]))
+            cout<<place.name<<" | "<<place.detail<<" | "<<to_string(place.lat)<<", "<<to_string(place.lon)<<endl;
+        return 0;
+    }
+    if(argc==2) {
+        string command=argv[1];
+        if(command=="--preview-reactions") return zombieGallery(true,false,true);
+        if(command=="--zombies" || command=="--preview-zombies" || command=="--check-zombies")
+            return zombieGallery(command=="--preview-zombies",command=="--check-zombies");
+    }
+    bool gait=argc==2 && string(argv[1])=="--preview-gait";
+    bool guardPreview=argc==2 && string(argv[1])=="--preview-guard";
+    bool weaponPreview=argc==2 && string(argv[1])=="--preview-weapons";
+    bool damagePreview=argc==2 && string(argv[1])=="--preview-damage";
+    bool combat=damagePreview || guardPreview || weaponPreview || (argc==2 && string(argv[1])=="--preview-strikes");
+    constexpr const char* moveNames[]={"Left punch","Right punch","Left high kick","Right high kick","Left stomp","Right stomp","Bat swing","Machete slash"};
+    constexpr int moveFrames=32;
+    int lastMove=-1;
+    bool bloodPreview=argc==2 && string(argv[1])=="--preview-blood";
+    bool checkBattle=argc==2 && string(argv[1])=="--check-battle";
+    bool levelPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="level";
+    bool packPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="packs";
+    bool smoke=bloodPreview || checkBattle || combat || gait || (argc>=2 && string(argv[1])=="--smoke");
+    bool checkLight=argc==2 && string(argv[1])=="--check-lighting";
+    bool waterCheck=argc==2 && string(argv[1])=="--check-water";
+    bool check=waterCheck || checkLight || (argc==2 && string(argv[1])=="--check-layers");
+    SetConfigFlags(FLAG_MSAA_4X_HINT|FLAG_WINDOW_RESIZABLE|((smoke || check)?FLAG_WINDOW_HIDDEN:0));
+    InitWindow(1280,800,"MapWalker");
+    if(!IsWindowReady()) return 1;
+    if(check) {
+        int result=waterCheck?checkWater():checkLight?checkLighting():checkLayers();
+        CloseWindow();
+        return result;
+    }
+    SetWindowMinSize(800,600);
+    SetTargetFPS(60);
+    SetExitKey(KEY_NULL);
+    World world=demo();
+    Point player{};
+    float yaw=.58f,zoom=22,previousZoom=22;
+    Walker walker;
+    bool menu=true;
+    if(smoke && argc>=4) {
+        world=loadWorld(stod(argv[2]),stod(argv[3]));
+        player=world.spawn;
+        menu=false;
+        zoom=argc>=6?stof(argv[5]):115;
+        if(argc>=5) yaw=stof(argv[4]);
+    }
+    string field,message;
+    vector<Place> matches;
+    future<vector<Place>> lookup;
+    int selected=0;
+    if(bloodPreview) {
+        menu=false;
+        player={};
+        zoom=5.5f;
+        yaw=-PI/2;
+    } else if(checkBattle) {
+        menu=false;
+        zoom=5.9f;
+        yaw=2.58f;
+    } else if(levelPreview) {
+        menu=false;
+    } else if(packPreview) {
+        menu=false;
+        zoom=5.f;
+        yaw=0;
+    } else if(combat) {
+        player={0,0};
+        zoom=2.92f;
+        menu=false;
+    } else if(gait) {
+        player={0,-6};
+        zoom=3.15f;
+        yaw=-1.25f;
+        menu=false;
+    } else if(smoke && argc==3 && (string(argv[2])=="flux" || string(argv[2])=="bat" || string(argv[2])=="machete")) {
+        if(string(argv[2])!="flux") {
+            walker.equip(string(argv[2])=="bat"?Weapon::BaseballBat:Weapon::Machete);
+            yaw=-1.15f;
+        }
+        player=walker.weapon()==Weapon::None?Point{21,-17}:Point{};
+        zoom=2.8f;
+        menu=false;
+    } else if(smoke && argc==3 && string(argv[2])=="pond") {
+        player={21,-17};
+        yaw=.25f;
+        zoom=37;
+        menu=false;
+    } else if(smoke && argc==3 && string(argv[2])!="edge") {
+        field=argv[2];
+        matches=searchPlaces(field);
+    }
+    MapStream stream(move(world));
+    auto battle=make_unique<Encounter>();
+    auto& encounter=*battle;
+    bool live=!smoke || checkBattle || bloodPreview || levelPreview;
+    if(!smoke || levelPreview) encounter.beginLevel(stream,player);
+    if(packPreview) encounter.placePacks(stream,player,true);
+    if(checkBattle) {
+        encounter.setupBattleCheck();
+        for(float view:{2.8f,6.f,55.f,180.f}) for(float angle:{-.9f,0.f,1.6f}) {
+            auto camera=cameraAt(player,{sinf(angle),cosf(angle)},view);
+            Vector2 cursor{435,525};
+            auto p=pickGround(stream,GetScreenToWorldRay(cursor,camera));
+            if(!p) throw runtime_error("No terrain beneath test cursor");
+            Vector2 projected=GetWorldToScreen(at(*p,stream.height(*p)),camera);
+            if(hypotf(cursor.x-projected.x,cursor.y-projected.y)>1)
+                throw runtime_error("Cursor projection drift");
+        }
+    }
+    auto restart=[&]() {
+        walker=Walker{};
+        encounter.reset();
+        lastMove=-1;
+        if(stream.canEnter(stream.active().spawn)) player=stream.active().spawn;
+        encounter.beginLevel(stream,player);
+    };
+    if(smoke && ((argc==3 && string(argv[2])=="edge") || argc==8)) {
+        player={248,argc==8?stof(argv[7]):0.f};
+        menu=false;
+        stream.update(player,0);
+        while(stream.busy()) {
+            WaitTime(.002);
+            stream.update(player,0,true);
+        }
+        if(stream.sections().size()<2) throw runtime_error("Could not load neighbouring section");
+        stream.advance(player,{4,0});
+    }
+    future<World> job;
+    auto request=[&](double lat,double lon) {
+        message.clear();
+        stream.stop();
+        job=async(launch::async,loadWorld,lat,lon);
+    };
+    Daylight lighting;
+    bool lit=lighting.init();
+    if(!lit) TraceLog(LOG_WARNING,"Daylight unavailable, using unlit geometry");
+    float sunAngle=smoke && argc>=7?stof(argv[6]):-0.85f;
+    int frames=0;
+    while(!WindowShouldClose()) {
+        if(job.valid() && job.wait_for(chrono::seconds(0))==future_status::ready) {
+            try { stream.reset(job.get()); restart(); menu=false; }
+            catch(const exception& e) { message=e.what(); menu=true; }
+        }
+        if(lookup.valid() && lookup.wait_for(chrono::seconds(0))==future_status::ready) {
+            try {
+                matches=lookup.get();
+                if(matches.empty()) message="No matches. Add a city or country and try again.";
+            } catch(const exception& e) { message=e.what(); }
+        }
+        if(IsKeyPressed(KEY_ESCAPE)) menu=!menu;
+        else if(!menu && IsKeyPressed(KEY_M)) {
+            menu=true;
+            while(GetCharPressed()) {} // Don't insert the shortcut into the query.
+        }
+        if(!menu && (encounter.dead() || encounter.won()) && IsKeyPressed(KEY_R)) restart();
+        float frameTime=(bloodPreview || checkBattle || combat)?1.f/30:gait?1.f/30:GetFrameTime();
+        float dt=min(frameTime,.05f);
+        if(!menu) {
+            sunAngle+=(IsKeyDown(KEY_RIGHT_BRACKET)-IsKeyDown(KEY_LEFT_BRACKET))*dt;
+            yaw+=(IsKeyDown(KEY_E)-IsKeyDown(KEY_Q))*dt*1.8f;
+            if(IsKeyPressed(KEY_C)) {
+                if(zoom<10) zoom=previousZoom;
+                else { previousZoom=zoom; zoom=3.2f; }
+            }
+            zoom=clamp(zoom*powf(.88f,GetMouseWheelMove()),2.8f,180.f);
+        }
+        Point back{sin(yaw),cos(yaw)};
+        bool playing=!smoke && !menu && !encounter.dead() && !encounter.won() && IsWindowFocused();
+        if(playing) {
+            if(IsKeyPressed(KEY_F)) encounter.collect(stream,player,walker);
+            if(IsKeyPressed(KEY_ONE)) walker.equip(Weapon::None);
+            if(IsKeyPressed(KEY_TWO) && encounter.owns(Weapon::BaseballBat)) walker.equip(Weapon::BaseballBat);
+            if(IsKeyPressed(KEY_THREE) && encounter.owns(Weapon::Machete)) walker.equip(Weapon::Machete);
+        }
+        Vector2 pixel=GetMousePosition();
+        Point look{};
+        int hovered=-1;
+        if(playing) {
+            Ray ray=GetScreenToWorldRay(pixel,cameraAt(player,back,zoom,stream.height(player)));
+            hovered=encounter.hover(stream,ray);
+            auto goal=pickGround(stream,ray);
+            if(hovered>=0) goal=encounter.position(hovered);
+            if(goal) {
+                look=*goal-player;
+            } else {
+                // Aim beyond an unloaded edge without sending Flux into the void.
+                float t=(stream.height(player)-ray.position.y)/ray.direction.y;
+                look={ray.position.x+t*ray.direction.x-player.x,ray.position.z+t*ray.direction.z-player.z};
+            }
+            if(length(look)<.025f) look=walker.facing();
+        }
+        if(bloodPreview) {
+            if(frames==0 || frames==90) {
+                walker=Walker{};
+                encounter.setupBloodPreview(frames==90);
+            }
+            if(frames==0) {
+                lastMove=int(Strike::RightKick);
+                walker.attack(Strike::RightKick);
+            }
+        } else if(damagePreview) {
+            yaw=-1.15f;
+            zoom=3.5f;
+            if(frames==10) walker.takeHit({1,1},false,false);
+            if(frames==40) walker.takeHit({-1,-1},false,false);
+            if(frames==70) walker.takeHit({1,1},true,false);
+            if(frames==100) walker.takeHit({-1,1},false,true);
+        } else if(guardPreview) {
+            yaw=-.66f;
+            if(frames==12 || frames==84) {
+                lastMove=frames==12?0:3;
+                walker.attack(Strike(lastMove));
+            }
+        } else if(weaponPreview) {
+            int clip=frames/moveFrames;
+            yaw=-1.15f;
+            zoom=3.85f;
+            walker.equip(clip%2?Weapon::Machete:Weapon::BaseballBat);
+            if(frames%moveFrames==2) lastMove=int(walker.fightEnemy({0,1},clip>=2));
+        } else if(combat) {
+            lastMove=frames/moveFrames;
+            yaw=lastMove%2?-1.07f:1.07f;
+            if(frames%moveFrames==2) walker.attack(Strike(lastMove));
+        } else if((playing && IsCursorOnScreen() && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ||
+                  (checkBattle && frames==24)) {
+            if(length(look)>0) walker.aim(look);
+            lastMove=int(encounter.fight(walker,stream,player,hovered));
+        }
+        if(combat) back={sin(yaw),cos(yaw)};
+        Point moved{};
+        if((playing || gait) && !walker.attacking()) {
+            Point d=movementStep(look,float(IsKeyDown(KEY_D)-IsKeyDown(KEY_A)),
+                                 float(IsKeyDown(KEY_W)-IsKeyDown(KEY_S)),
+                                 IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT),dt);
+            if(gait) {
+                Point direction=frames<120?Point{0,1}:frames<140?Point{1,0}:Point{};
+                d=direction*(dt*(frames>=66?Walker::runSpeed:Walker::walkSpeed));
+            }
+            if(length(d)>0) {
+                Point before=player,origin=stream.origin();
+                if(!encounter.blocked(player,player+d)) stream.advance(player,d);
+                Point shift=origin-stream.origin();
+                encounter.rebase(shift);
+                moved=player-before-shift;
+            }
+        }
+        stream.update(player,GetTime(),menu || job.valid());
+        const World& scene=stream.active();
+        Point offset=stream.origin();
+        lighting.origin={offset.x,scene.terrain.seaLevelOffset,offset.z};
+        float elevation=stream.height(player);
+        float slopeX=stream.height(player+Point{.5f,0})-stream.height(player-Point{.5f,0});
+        float slopeZ=stream.height(player+Point{0,.5f})-stream.height(player-Point{0,.5f});
+        walker.update(at(player,elevation),moved.x,moved.z,live && menu?0:frameTime,slopeX,slopeZ,look);
+        if(live && !menu) {
+            encounter.update(stream,player,walker,dt);
+            if(!encounter.dead()) encounter.prepare();
+        }
+        Camera3D cam=cameraAt(player,back,zoom,elevation);
+        int width=GetScreenWidth(),height=GetScreenHeight();
+        BeginDrawing();
+        if(lit) {
+            lighting.beginShadow(player,zoom,sunAngle,elevation);
+            render(stream,player,back,walker,encounter,zoom,true);
+            lighting.endShadow();
+            float range=zoom*hypotf(float(width)/height,1.32f)*.5f;
+            float nearest=range+1,waterLevel=0;
+            for(auto& [key,section]:stream.sections()) {
+                Point local=player-stream.offset(key);
+                for(auto& a:section.water) {
+                    float dist=max({0.f,a.lo.x-local.x,local.x-a.hi.x,a.lo.z-local.z,local.z-a.hi.z});
+                    if(dist<nearest) {
+                        nearest=dist;
+                        waterLevel=a.height+section.terrain.seaLevelOffset-scene.terrain.seaLevelOffset;
+                    }
+                }
+            }
+            if(nearest<=range && lighting.beginReflection(cam,waterLevel)) {
+                render(stream,player,back,walker,encounter,zoom,false,true);
+                lighting.endReflection();
+            }
+        }
+        ClearBackground({165,203,209,255});
+        BeginMode3D(cam);
+        if(lit) lighting.beginScene();
+        render(stream,player,back,walker,encounter,zoom,false);
+        if(lit) lighting.endScene();
+        EndMode3D();
+        DrawRectangle(18,18,385,69,ink);
+        DrawText("MAPWALKER",34,29,22,mint);
+        const char* position=scene.geographic?
+            TextFormat("%.6f, %.6f",scene.latitude-player.z/111320.,
+                       scene.longitude+player.x/(111320.*scene.scale)):scene.source.c_str();
+        DrawText(position,34,58,16,paper);
+        if(scene.geographic) {
+            DrawRectangle(18,87,385,28,ink);
+            const char* info=scene.terrain.available?
+                TextFormat("%.1f m   /   Mapzen terrain",scene.terrain.seaLevelOffset+elevation):
+                "Elevation unavailable   /   Flat map";
+            DrawText(info,34,89,16,mint);
+        }
+        if(!stream.status.empty()) {
+            DrawRectangle(18,121,385,32,ink);
+            DrawText(stream.status.c_str(),34,129,16,mint);
+        }
+        if(!menu && !gait && !damagePreview) {
+            bool showMove=(combat && !guardPreview) || walker.attacking();
+            DrawRectangle(width-242,18,224,showMove?77:67,ink);
+            DrawText("Left click   Attack",width-226,32,16,paper);
+            if(!showMove) {
+                Weapon item=walker.weapon();
+                DrawText("1 Fists",width-226,57,15,item==Weapon::None?mint:paper);
+                if((smoke && !levelPreview && !packPreview) || encounter.owns(Weapon::BaseballBat)) DrawText("2 Bat",width-162,57,15,item==Weapon::BaseballBat?mint:paper);
+                if((smoke && !levelPreview && !packPreview) || encounter.owns(Weapon::Machete)) DrawText("3 Machete",width-108,57,15,item==Weapon::Machete?mint:paper);
+            }
+            if(lastMove>=0 && showMove)
+                DrawText(moveNames[lastMove],width-226,57,23,mint);
+        }
+        DrawRectangle(0,height-38,width,38,ink);
+        DrawText("WASD walk    Shift run    Q/E rotate    Wheel zoom    C close-up    [ ] sun    M places",16,height-26,15,paper);
+        DrawText("OpenStreetMap contributors | ODbL",width-294,height-26,15,mint);
+        if((live || packPreview) && !menu) encounter.hud(stream,cam,player,walker.fallen());
+        if(menu) {
+            int x=(width-620)/2,y=(height-504)/2;
+            DrawRectangle(0,0,width,height,{18,33,48,85});
+            DrawRectangleRounded({float(x),float(y),620,504},.06f,6,ink);
+            x+=24;
+            DrawText("Where to walk?",x,y+20,30,paper);
+            DrawText("Auto-loading map",x+401,y+28,17,mint);
+            if(!job.valid() && !lookup.valid()) {
+                string before=field;
+                editQuery(field);
+                if(button(x+392,y+70,64,"Clear")) field.clear();
+                if(field!=before) { matches.clear(); message.clear(); selected=0; }
+                DrawRectangle(x,y+69,384,42,paper);
+                BeginScissorMode(x+10,y+70,364,40);
+                int offset=max(0,MeasureText(field.c_str(),18)-357);
+                DrawText(field.empty()?"Place, address or coordinates":field.c_str(),x+10-offset,y+81,18,ink);
+                if(fmod(GetTime(),1)<.55)
+                    DrawRectangle(x+11+MeasureText(field.c_str(),18)-offset,y+80,2,20,ink);
+                EndScissorMode();
+                bool enter=IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+                if(button(x+466,y+70,106,"Search") || (enter && matches.empty())) {
+                    size_t first=field.find_first_not_of(" ");
+                    if(first==string::npos) message="Type a place or address first.";
+                    else {
+                        string query=field.substr(first,field.find_last_not_of(" ")-first+1);
+                        istringstream input(query);
+                        double lat,lon; char comma,extra;
+                        matches.clear(); message.clear(); selected=0;
+                        if(input>>lat>>comma>>lon && comma==',' && !(input>>extra)) request(lat,lon);
+                        else lookup=async(launch::async,searchPlaces,query);
+                    }
+                }
+                if(matches.empty()) {
+                    DrawText("Try a landmark, postcode or street address.",x,y+143,19,paper);
+                    DrawText("Example   10 Downing Street, London",x,y+175,17,mint);
+                    DrawText("Search text is sent to the Photon geocoder.",x,y+220,16,paper);
+                } else {
+                    if(IsKeyPressed(KEY_UP) && selected>0) --selected;
+                    if(IsKeyPressed(KEY_DOWN) && selected+1<int(matches.size())) ++selected;
+                    for(int i=0;i<int(matches.size());++i) {
+                        auto& place=matches[i];
+                        int top=y+121+55*i;
+                        Rectangle row{float(x),float(top),572,51};
+                        bool hover=CheckCollisionPointRec(GetMousePosition(),row);
+                        bool active=hover || selected==i;
+                        Color fg=active?ink:paper;
+                        DrawRectangleRounded(row,.14f,4,active?mint:Color{48,67,79,255});
+                        DrawText(fit(place.name,18,542).c_str(),x+12,top+6,18,fg);
+                        DrawText(fit(place.detail,15,542).c_str(),x+12,top+28,15,fg);
+                        if(!job.valid() && ((hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ||
+                                             (enter && selected==i))) request(place.lat,place.lon);
+                    }
+                }
+                DrawText(fit(message.empty() && !matches.empty()?"Click a match or use arrows and Enter":message,16,572).c_str(),
+                         x,y+348,16,message.empty()?mint:ORANGE);
+                if(button(x,y+376,120,"London")) request(51.5115,-.128);
+                else if(button(x+130,y+376,110,"Paris")) request(48.853,2.3499);
+                else if(button(x+250,y+376,110,"Tokyo")) request(35.6595,139.7005);
+                else if(button(x+370,y+376,202,"San Francisco")) request(37.8024,-122.4187);
+                if(button(x,y+440,278,"Offline district")) { stream.reset(demo()); restart(); menu=false; message.clear(); }
+            } else DrawText(job.valid()?"Loading map...":"Searching for places...",x,y+140,20,mint);
+            if(button(x+294,y+440,278,"Resume   [Esc]")) menu=false;
+        } else if(job.valid()) DrawText("Loading map...",width-185,30,20,ink);
+
+        bool dot=playing && !encounter.dead() && IsCursorOnScreen();
+        if(checkBattle) {
+            dot=true;
+            // Aim at the hips because the torso swings clear during hit reactions.
+            pixel=frames<23?Vector2{810,180}:GetWorldToScreen(at(encounter.position(0),.85f),cam);
+        }
+        if(dot) {
+            if(!smoke && !IsCursorHidden()) HideCursor();
+            hovered=encounter.hover(stream,GetScreenToWorldRay(pixel,cam));
+            if(checkBattle && ((frames==21 && hovered!=-1) || (frames==39 && hovered!=0)))
+                throw runtime_error("Incorrect battle cursor target");
+            DrawCircleV(pixel,6,{12,23,23,240});
+            DrawCircleV(pixel,4.5f,hovered>=0?Color{255,54,57,255}:Color{59,255,110,255});
+        } else if(!smoke && IsCursorHidden()) ShowCursor();
+        EndDrawing();
+        if(bloodPreview) {
+            TakeScreenshot(TextFormat("blood%03i.png",frames));
+            if(++frames==180) break;
+        } else if(damagePreview) {
+            TakeScreenshot(TextFormat("damage%03i.png",frames));
+            if(++frames==165) break;
+        } else if(guardPreview) {
+            if(frames%2==0) TakeScreenshot(TextFormat("guard%03i.png",frames/2));
+            if(++frames==420) break;
+        } else if(weaponPreview) {
+            TakeScreenshot(TextFormat("weapon%03i.png",frames));
+            if(++frames==4*moveFrames) break;
+        } else if(combat) {
+            TakeScreenshot(TextFormat("strike%03i.png",frames));
+            if(++frames==6*moveFrames) break;
+        } else if(gait) {
+            TakeScreenshot(TextFormat("gait%03i.png",frames));
+            if(++frames==165) break;
+        } else if(checkBattle) {
+            if(frames==21 || frames==39 || frames==55)
+                TakeScreenshot(TextFormat("battle%02d.png",frames));
+            if(++frames==57) break;
+        } else if(smoke && ++frames==3) { TakeScreenshot("smoke.png"); break; }
+    }
+    stream.stop();
+    battle.reset();
+    lighting.close();
+    CloseWindow();
+    return smoke && !lit ? 1 : 0;
+}
+int main(int argc,char** argv) {
+    if(!startNetwork()) return 1;
+    int status=1;
+    try { status=run(argc,argv); }
+    catch(const exception& e) { cerr<<e.what()<<endl; }
+    stopNetwork();
+    return status;
+}

@@ -1,0 +1,65 @@
+#pragma once
+#include <raylib.h>
+#include <vector>
+#include "world.h"
+
+class MapStream;
+
+enum class Strike { LeftPunch, RightPunch, LeftKick, RightKick, LeftStomp, RightStomp, BatSwing, MacheteSlash };
+enum class Weapon { None, BaseballBat, Machete };
+
+struct WeaponAttack {
+    Strike move;
+    float duration, reach, lowReach;
+    int damage;
+};
+inline constexpr WeaponAttack batSwing{Strike::BatSwing,.88f,1.73f,1.37f,65};
+inline constexpr WeaponAttack macheteSlash{Strike::MacheteSlash,.58f,1.54f,1.24f,45};
+
+class Walker {
+    float impactAge=2, hitSide=1, hitFront=1;
+    bool lowHit=false, fatal=false;
+    Weapon equipped=Weapon::None;
+    bool lowSwing=false;
+    Vector3 grip{}, gripRight{}, gripUp{}, gripForward{};
+    void drawWeapon() const;
+    Strike strike=Strike::LeftPunch;
+    float elapsed=0, duration=0;
+    bool contact=false;
+    float stompReach=.32f, stompHeight=0;
+    double guardRemaining=0;
+    float guardBlend=0;
+    float along=1,across=0;
+    float yaw=0, phase=0, motion=0, run=0, time=0;
+    struct Section { float angle=.035f,speed=0,sway=0,velocity=0; };
+    Section tails[2][4];
+    std::vector<Vector3> pose, normals;
+public:
+    static constexpr float fallDuration=1.35f;
+    void takeHit(Point attackerOffset,bool low,bool lethal);
+    bool reacting() const { return fatal || impactAge<.53f; }
+    bool fallen() const { return fatal && impactAge>=fallDuration; }
+    void equip(Weapon item) { if(!attacking()) equipped=item; }
+    Weapon weapon() const { return equipped; }
+    const WeaponAttack* weaponAttack() const {
+        return equipped==Weapon::BaseballBat?&batSwing:equipped==Weapon::Machete?&macheteSlash:nullptr;
+    }
+    bool targetsCrawler() const {
+        return lowSwing || strike==Strike::LeftStomp || strike==Strike::RightStomp;
+    }
+    static constexpr float walkSpeed=1.8f,runSpeed=5.6f;
+    bool attacking() const { return elapsed<duration; }
+    bool attack(Strike move);
+    Strike fight(const MapStream& stream,Point player);
+    Strike fightEnemy(Point direction,bool crawling);
+    void aim(Point direction);
+    Point facing() const;
+    bool atContact() const { return contact; }
+    Strike currentStrike() const { return strike; }
+    void update(Vector3 base, float dx, float dz, float dt, float slopeX, float slopeZ, Point look={});
+    void draw() const;
+    static void drawPickup(Weapon item,Vector3 base);
+    friend void testWalker();
+};
+
+void testWalker();

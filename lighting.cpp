@@ -1,0 +1,374 @@
+#include "lighting.h"
+#include <rlgl.h>
+#include <raymath.h>
+#include <algorithm>
+#include <cmath>
+
+namespace {
+constexpr int resolution=3072;
+constexpr int shadowSlot=7,waterSlot=6;
+constexpr char vertexShader[]=R"glsl(
+#version 330
+in vec3 vertexPosition;
+in vec3 vertexNormal;
+out vec3 surfaceNormal;
+in vec2 vertexTexCoord;
+in vec4 vertexColor;
+uniform mat4 mvp;
+out vec3 world;
+out vec3 tint;
+flat out int finish;
+void main() {
+    world=vertexPosition;
+    surfaceNormal=vertexNormal;
+    tint=vertexColor.rgb;
+    finish=int(vertexTexCoord.x+0.5);
+    gl_Position=mvp*vec4(world,1.0);
+}
+)glsl";
+
+constexpr char fragmentShader[]=R"glsl(
+#version 330
+in vec3 world;
+in vec3 surfaceNormal;
+in vec3 tint;
+flat in int finish;
+out vec4 finalColor;
+uniform sampler2D shadowMap;
+uniform mat4 lightMatrix;
+uniform vec3 sun;
+uniform float texelMetres;
+uniform float elapsed;
+uniform vec3 origin;
+uniform vec3 toEye;
+uniform sampler2D reflected;
+uniform mat4 mirrorMatrix;
+
+// Hash in surface coordinates so grain and block variations stay attached
+// to the masonry. Fade fine detail when one pixel spans multiple courses.
+float hash(vec2 cell) {
+    vec3 p=fract(cell.xyx*vec3(.1031,.1030,.0973));
+    p+=dot(p,p.yzx+33.33);
+    return fract((p.x+p.y)*p.z);
+}
+float noise(vec2 p) {
+    vec2 i=floor(p),f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+               mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y)-.5;
+}
+float seam(float d,float size,float pixel) {
+    return 1.-smoothstep(size-pixel,size+pixel,d);
+}
+// Metre-scale patterns. Filter the smallest grains as the camera pulls back.
+vec3 landscape(vec3 n) {
+    vec2 p=world.xz+origin.xz;
+    float pixel=length(fwidth(p));
+    float fine=1.-smoothstep(.035,.15,pixel);
+    float broad=noise(p*.31), medium=noise(p*2.9);
+    float grains=noise(p*18.)*fine;
+    if(finish==12) {
+        float patch=noise(p*.15)+.45*broad+.26*medium;
+        vec3 grass=mix(vec3(.19,.365,.15),vec3(.55,.62,.29),smoothstep(-.63,.77,patch));
+        float blades=noise(p*vec2(49.,14.)+medium)*fine;
+        return grass*(1.+.17*medium+.29*grains+.37*blades);
+    }
+    if(finish==13) {
+        vec2 grid=p/vec2(.81,.52);
+        grid.x+=mod(floor(grid.y),2.)*.5;
+        vec2 edge=abs(fract(grid)-.5);
+        float joint=seam(.5-max(edge.x,edge.y),.018,max(.001,pixel*.65));
+        float fade=1.-smoothstep(.12,.42,pixel);
+        float stone=(hash(floor(grid))-.5)*.17;
+        return tint*(.97+.12*broad+.07*medium+.15*grains+fade*(stone-.24*joint));
+    }
+    if(finish==14) {
+        float wear=noise(p*.8+medium*.19);
+        return tint*vec3(.85,.79,.77)*(.96+.17*broad+.20*wear+.32*grains);
+    }
+    if(finish==15 || finish==18)
+        return tint*(.93+.18*broad+.23*medium+.44*grains);
+    if(finish==17) {
+        vec2 q=p+world.y*vec2(.61,-.76);
+        float leaf=noise(q*6.)+.55*noise(q*17.)*fine;
+        float flecks=smoothstep(.02,.47,leaf);
+        return tint*(.86+flecks*.49+.30*noise(q*1.4)+.10*n.y);
+    }
+    return tint;
+}
+vec3 material(vec3 n) {
+    if(finish>=12) return landscape(n);
+
+    if(finish<2) {
+        if(abs(n.y)>.99 && world.y<.01)
+            return tint*(1.+.055*noise(world.xz*.55)+.065*noise(world.xz*5.)*(1.-smoothstep(.08,.26,length(fwidth(world.xz)))));
+        return tint;
+    }
+    bool roof=abs(n.y)>.01;
+    vec3 across=abs(n.y)>.9999?vec3(1,0,0):normalize(vec3(n.z,0,-n.x));
+    vec3 up=cross(n,across);
+    vec3 anchored=world+origin;
+    vec2 uv=vec2(dot(anchored,across),dot(anchored,up));
+    vec2 footprint=max(fwidth(uv),vec2(.0001));
+    float pixel=max(footprint.x,footprint.y);
+    if(finish==2) return tint;
+    if(finish==10) {
+        float glint=smoothstep(.22,.65,noise(uv*vec2(.45,.17))+.30);
+        glint+=.42*smoothstep(.1,.9,fract(uv.y/3.2));
+        return tint*vec3(.84,1.,1.12)+vec3(.04,.075,.10)*glint;
+    }
+    float coarse=noise(uv*.59), grain=noise(uv*4.7);
+    float grit=noise(uv*27.)*(1.-smoothstep(.018,.08,pixel));
+    vec3 base=tint*(1.+.10*coarse+.085*grain+.14*grit);
+    if(!roof) base*=.78+.22*smoothstep(0.,1.45,world.y);
+    if(finish==5) return base; // rough plaster
+    if(finish==6) {
+        float joint=min(fract(uv.y*5.),1.-fract(uv.y*5.));
+        float rings=noise(uv*vec2(1.,65.))*(1.-smoothstep(.01,.05,pixel));
+        return base*(1.+.28*rings-.33*seam(joint,.04,5.*pixel)*(1.-smoothstep(.06,.17,pixel)));
+    }
+    if(finish==9) {
+        float x=fract(uv.x/.61);
+        float fade=1.-smoothstep(.10,.31,pixel);
+        return base*(.97+.08*noise(vec2(floor(uv.x/.61),uv.y*.18))
+                    +fade*(.23*seam(x,.032,pixel/.61)-.29*seam(1.-x,.05,pixel/.61)));
+    }
+    // Dimensions in metres for ashlar, brick, slate, terracotta and concrete.
+    vec2 size=vec2(.86,.39);
+    if(finish==4) size=vec2(.245,.087);
+    if(finish==7) size=vec2(.32,.20);
+    if(finish==8) size=vec2(.235,.34);
+    if(finish==11) size=vec2(2.5,1.25);
+    vec2 grid=uv/size;
+    if(finish!=8 && finish!=11) grid.x+=.5*mod(floor(grid.y),2.);
+    vec2 cell=floor(grid), f=fract(grid);
+    vec2 edge=min(f,1.-f)*size;
+    float fade=1.-smoothstep(.26,.93,pixel/size.y);
+    float variation=hash(cell)-.5;
+    base*=1.+fade*variation*(finish==4?.34:.19);
+    if(finish==3 || finish==4) {
+        float veins=noise(uv*vec2(2.7,19.)+cell);
+        base+=vec3(.055,.029,-.007)*variation*fade;
+        base*=1.+.13*veins*(1.-smoothstep(.02,.10,pixel));
+    }
+    if(finish==7 || finish==8) {
+        float rib=finish==8?.14*cos(f.x*6.28318):0.;
+        float overlap=seam(f.y*size.y,.025,footprint.y);
+        float line=seam(edge.x,.006,footprint.x);
+        return base*(1.+fade*(rib-.36*overlap-.18*line+.065*f.y));
+    }
+    float width=finish==4?.005:.009;
+    float joint=max(seam(edge.x,width,footprint.x),seam(edge.y,width,footprint.y));
+    vec3 mortar=finish==4?vec3(.76,.69,.60):base*.67;
+    base*=1.+.09*fade*seam((1.-f.y)*size.y,width*2.,footprint.y);
+    return mix(base,mortar,fade*joint);
+}
+
+float visibility(vec3 n,float facing) {
+    // Offset the receiver in world units, scaled to the shadow texel size.
+    vec3 pos=world+texelMetres*(n*(1.45*(1.-facing))+.42*sun);
+    vec3 q=(lightMatrix*vec4(pos,1.)).xyz*.5+.5;
+    if(any(lessThan(q,vec3(0))) || any(greaterThanEqual(q,vec3(1)))) return 1.;
+    vec2 size=vec2(textureSize(shadowMap,0));
+    vec2 st=q.xy*size-.5;
+    ivec2 centre=ivec2(floor(st));
+    vec2 f=fract(st);
+    float sum=0.;
+    for(int y=-1;y<=2;y++) for(int x=-1;x<=2;x++) {
+        ivec2 t=clamp(centre+ivec2(x,y),ivec2(0),ivec2(size)-1);
+        vec2 w=clamp(2.-abs(vec2(x,y)-f),0.,1.);
+        sum+=w.x*w.y*step(q.z,texelFetch(shadowMap,t,0).r);
+    }
+    return sum/9.;
+}
+vec3 pond(float light) {
+    vec2 p=world.xz+origin.xz;
+    float t=elapsed;
+    float fade=1.-smoothstep(.08,.36,length(fwidth(p)));
+    float curl=noise(p*.69+t*.12);
+    vec2 wave=vec2(sin(dot(p,vec2(1.1,4.4))+1.65*t+curl*4.),
+                   cos(dot(p,vec2(5.7,-1.9))-1.9*t+curl*3.));
+    wave+=fade*vec2(noise(p*vec2(3.,11.)+t*.66),noise(p*vec2(8.,4.)-t*.72))*1.8;
+    vec3 normal=normalize(vec3(wave.x*.091,1.,wave.y*.09));
+    vec2 uv=(mirrorMatrix*vec4(world,1.)).xy*.5+.5;
+    vec3 reflection=mirrorMatrix[3][3]==0.?vec3(.60,.79,.89):
+                    texture(reflected,clamp(uv+wave*.0038,.002,.998)).rgb;
+    vec3 body=mix(vec3(.035,.21,.23),vec3(.10,.43,.42),.5+noise(p*.155));
+    float fresnel=pow(1.-max(0.,dot(normal,toEye)),3.);
+    vec3 water=mix(body,reflection,.34+fresnel*.53);
+    float glint=pow(max(dot(normal,normalize(sun+toEye)),0.),115.);
+    return water*(.71+light*.43+.048*wave.x)+vec3(1.,.93,.73)*glint*light*.85;
+}
+void main() {
+    vec3 n=normalize(cross(dFdx(world),dFdy(world)));
+    if(finish>=2) n=normalize(surfaceNormal);
+    vec3 base=material(n);
+    float diffuse=max(dot(n,sun),0.);
+    float light=diffuse>0.?diffuse*visibility(n,diffuse):0.;
+    vec3 sky=vec3(.55,.605,.70)+vec3(.075,.074,.068)*n.y;
+    vec3 lit=base*(sky+vec3(.58,.515,.414)*light);
+    if(finish==16) lit=pond(light);
+    finalColor=vec4(lit,1.);
+}
+)glsl";
+
+void triangle(const Face& f,bool shadowPass) {
+    if(!shadowPass) {
+        // Use a constant plane basis. Derivatives of large world positions
+        // can rotate tiny mortar joints as the player walks.
+        auto edge=[&](Vertex v) {
+            return Vector3{v.p.x-f.a.p.x,v.y-f.a.y,v.p.z-f.a.p.z};
+        };
+        auto n=Vector3CrossProduct(edge(f.b),edge(f.c));
+        rlNormal3f(n.x,n.y,n.z);
+        rlTexCoord2f(float(f.finish),0);
+    }
+    rlColor4ub((f.rgb>>16)&255,(f.rgb>>8)&255,f.rgb&255,255);
+    rlVertex3f(f.a.p.x,f.a.y,f.a.p.z);
+    rlVertex3f(f.b.p.x,f.b.y,f.b.p.z);
+    rlVertex3f(f.c.p.x,f.c.y,f.c.p.z);
+}
+} // namespace
+
+void drawBuilding(const Building& b,bool shadowPass,bool fine) {
+    rlBegin(RL_TRIANGLES);
+    for(auto& face:b.shell) triangle(face,shadowPass);
+    if(!shadowPass) {
+        for(auto& face:b.details) triangle(face,false);
+        if(fine) for(auto& face:b.trim) triangle(face,false);
+    }
+    rlNormal3f(0,1,0);
+    rlTexCoord2f(0,0);
+    rlEnd();
+}
+
+bool Daylight::init() {
+    shader=LoadShaderFromMemory(vertexShader,fragmentShader);
+    if(!IsShaderValid(shader) || shader.id==rlGetShaderIdDefault()) return false;
+    matrixLoc=GetShaderLocation(shader,"lightMatrix");
+    sunLoc=GetShaderLocation(shader,"sun");
+    mapLoc=GetShaderLocation(shader,"shadowMap");
+    texelLoc=GetShaderLocation(shader,"texelMetres");
+    waterLoc=GetShaderLocation(shader,"reflected");
+    reflectedLoc=GetShaderLocation(shader,"mirrorMatrix");
+    originLoc=GetShaderLocation(shader,"origin");
+    timeLoc=GetShaderLocation(shader,"elapsed");
+    viewLoc=GetShaderLocation(shader,"toEye");
+    shadow.id=rlLoadFramebuffer();
+    if(!shadow.id) return false;
+    shadow.texture.width=shadow.texture.height=resolution;
+    shadow.depth.id=rlLoadTextureDepth(resolution,resolution,false);
+    rlFramebufferAttach(shadow.id,shadow.depth.id,RL_ATTACHMENT_DEPTH,RL_ATTACHMENT_TEXTURE2D,0);
+    return shadow.depth.id && rlFramebufferComplete(shadow.id);
+}
+
+void Daylight::close() {
+    if(reflection.id) UnloadRenderTexture(reflection);
+    if(shadow.id) rlUnloadFramebuffer(shadow.id); // Owns its depth attachment.
+    if(shader.id && shader.id!=rlGetShaderIdDefault()) UnloadShader(shader);
+}
+
+void Daylight::beginShadow(Point player,float zoom,float angle,float ground) {
+    hasReflection=false;
+    sun=Vector3Normalize({sinf(angle),1.24f,cosf(angle)});
+    float aspect=float(GetScreenWidth())/GetScreenHeight();
+    float span=std::max(68.f,zoom*hypotf(aspect,1.32f)+12.f);
+    texel=span/resolution;
+    // Stabilise the projection on a light-space pixel grid while walking.
+    Vector3 focus{player.x,ground,player.z};
+    Vector3 right=Vector3Normalize(Vector3CrossProduct({0,1,0},sun));
+    Vector3 up=Vector3CrossProduct(sun,right);
+    for(Vector3 axis:{right,up}) {
+        float dot=Vector3DotProduct(Vector3Add(focus,origin),axis);
+        focus=Vector3Add(focus,Vector3Scale(axis,roundf(dot/texel)*texel-dot));
+    }
+    Camera3D camera{Vector3Add(focus,Vector3Scale(sun,520)),focus,up,span,CAMERA_ORTHOGRAPHIC};
+    BeginTextureMode(shadow);
+    ClearBackground(WHITE);
+    BeginMode3D(camera);
+    lightMatrix=MatrixMultiply(rlGetMatrixModelview(),rlGetMatrixProjection());
+}
+
+void Daylight::endShadow() {
+    EndMode3D();
+    EndTextureMode();
+}
+
+bool Daylight::beginReflection(Camera3D camera,float level) {
+    int w=std::max(1,GetScreenWidth()/2),h=std::max(1,GetScreenHeight()/2);
+    if(reflection.texture.width!=w || reflection.texture.height!=h) {
+        if(reflection.id) UnloadRenderTexture(reflection);
+        reflection=LoadRenderTexture(w,h);
+        if(IsRenderTextureValid(reflection)) SetTextureFilter(reflection.texture,TEXTURE_FILTER_BILINEAR);
+    }
+    if(!IsRenderTextureValid(reflection)) return false;
+    toEye=Vector3Normalize(Vector3Subtract(camera.position,camera.target));
+    camera.position.y=2*level-camera.position.y;
+    camera.target.y=2*level-camera.target.y;
+    camera.up.y=-camera.up.y;
+    BeginTextureMode(reflection);
+    ClearBackground({153,202,226,255});
+    BeginMode3D(camera);
+    reflectedMatrix=MatrixMultiply(rlGetMatrixModelview(),rlGetMatrixProjection());
+    reflecting=true;
+    beginScene();
+    return true;
+}
+
+void Daylight::endReflection() {
+    endScene();
+    EndMode3D();
+    EndTextureMode();
+    reflecting=false;
+    hasReflection=true;
+}
+
+void Daylight::beginScene(float seconds) {
+    BeginShaderMode(shader);
+    SetShaderValue(shader,originLoc,&origin,SHADER_UNIFORM_VEC3);
+    SetShaderValueMatrix(shader,matrixLoc,lightMatrix);
+    SetShaderValue(shader,sunLoc,&sun,SHADER_UNIFORM_VEC3);
+    SetShaderValue(shader,texelLoc,&texel,SHADER_UNIFORM_FLOAT);
+    SetShaderValue(shader,timeLoc,&seconds,SHADER_UNIFORM_FLOAT);
+    if(hasReflection && !reflecting) {
+        SetShaderValue(shader,viewLoc,&toEye,SHADER_UNIFORM_VEC3);
+        SetShaderValueMatrix(shader,reflectedLoc,reflectedMatrix);
+        SetShaderValue(shader,waterLoc,&waterSlot,SHADER_UNIFORM_INT);
+        rlActiveTextureSlot(waterSlot);
+        rlEnableTexture(reflection.texture.id);
+        rlActiveTextureSlot(0);
+    }
+    else SetShaderValueMatrix(shader,reflectedLoc,Matrix{});
+    // Reserve a high slot so raylib's automatic batch flushes keep the depth map.
+    SetShaderValue(shader,mapLoc,&shadowSlot,SHADER_UNIFORM_INT);
+    rlActiveTextureSlot(shadowSlot);
+    rlEnableTexture(shadow.depth.id);
+    rlActiveTextureSlot(0);
+}
+
+void Daylight::endScene() {
+    EndShaderMode();
+    rlActiveTextureSlot(waterSlot);
+    rlDisableTexture();
+    rlActiveTextureSlot(shadowSlot);
+    rlDisableTexture();
+    rlActiveTextureSlot(0);
+}
+
+void drawLand(const std::vector<Face>& land,std::size_t baseCount,bool shadowPass) {
+    rlBegin(RL_TRIANGLES);
+    for(size_t i=0;i<baseCount;i++) triangle(land[i],shadowPass);
+    rlEnd();
+    if(!shadowPass) {
+        // Preserve terrain depth for trees, foundations and the player.
+        rlDrawRenderBatchActive();
+        rlDisableDepthTest();
+        rlBegin(RL_TRIANGLES);
+        for(size_t i=baseCount;i<land.size();i++) triangle(land[i],false);
+        rlEnd();
+        rlDrawRenderBatchActive();
+        rlEnableDepthTest();
+    }
+    rlNormal3f(0,1,0);
+    rlTexCoord2f(0,0);
+}

@@ -1,0 +1,7 @@
+/build/
+/maps/
+/smoke.png
+/battle[0-9]*.png
+*.blend[0-9]*
+__pycache__/
+/.vs/
