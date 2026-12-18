@@ -4,6 +4,7 @@
 
 void addArea(std::vector<Area>& list,Path ring,float height=0);
 Point projectNode(pugi::xml_node node,double lat,double lon,double scale);
+bool loadHarbourCoast(pugi::xml_document& doc);
 void importBuildings(World& w,pugi::xml_node osm,double lat,double lon);
 void demoBuilding(World& w,Path ring,float height);
 enum class Front { Unknown, Brick, Ornate, Bay, Balcony, Glass, Stone, Gable };

@@ -13,6 +13,11 @@
 
 using namespace std;
 
+bool loadHarbourCoast(pugi::xml_document& doc) {
+    static const auto path=filesystem::path(GetApplicationDirectory())/"santa-cruz-coast.osm";
+    return doc.load_file(path.c_str());
+}
+
 Point projectNode(pugi::xml_node node,double lat,double lon,double scale) {
     return {float((node.attribute("lon").as_double()-lon)*111320*scale),
             float((lat-node.attribute("lat").as_double())*111320)};

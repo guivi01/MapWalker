@@ -32,7 +32,7 @@ public:
 class PhotoLayer;
 void drawBuilding(const Building& building,bool shadowPass,bool fine,const PhotoLayer* photos=nullptr);
 
-// Orthographic bounds for the current render pass in section-local coordinates.
+// Frustum bounds for the current render pass in section-local coordinates.
 class ViewBounds {
     Matrix clip;
 public:

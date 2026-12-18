@@ -24,6 +24,8 @@ include(SceneryVision.cmake)
 add_custom_target(TenerifeSurvey
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/tenerife.bin" "$<TARGET_FILE_DIR:MapWalker>/tenerife.bin"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/santa-cruz-coast.osm" "$<TARGET_FILE_DIR:MapWalker>/santa-cruz-coast.osm"
   VERBATIM)
 add_dependencies(MapWalker TenerifeSurvey)
 enable_testing()

@@ -12,8 +12,8 @@ enum class Survivor {
 const char* survivorName(Survivor id);
 
 enum class Strike { LeftPunch, RightPunch, LeftKick, RightKick, LeftStomp, RightStomp, BatSwing, MacheteSlash, Fire };
-enum class Weapon { None, BaseballBat, Machete, Pistol, Shotgun, BBGun, Launcher, Count };
-inline constexpr const char* weaponNames[]={"Fists","Bat","Machete","Pistol","Shotgun","BB gun","Launcher"};
+enum class Weapon { None, BaseballBat, Machete, Pistol, Shotgun, BBGun, Launcher, Lewis, Minimi, Count };
+inline constexpr const char* weaponNames[]={"Fists","Bat","Machete","Pistol","Shotgun","BB gun","Launcher","Lewis gun","M249"};
 static_assert(std::size(weaponNames)==int(Weapon::Count));
 
 struct WeaponAttack {
@@ -25,7 +25,8 @@ inline constexpr WeaponAttack batSwing{Strike::BatSwing,.88f,1.73f,1.37f,65};
 inline constexpr WeaponAttack macheteSlash{Strike::MacheteSlash,.58f,1.54f,1.24f,45};
 inline constexpr WeaponAttack guns[]={
     {Strike::Fire,.36f,30,30,45}, {Strike::Fire,.87f,12,12,100},
-    {Strike::Fire,.16f,18,18,16}, {Strike::Fire,1.35f,27,27,135}
+    {Strike::Fire,.16f,18,18,16}, {Strike::Fire,1.35f,27,27,135},
+    {Strike::Fire,.15f,36,36,32}, {Strike::Fire,.10f,38,38,24}
 };
 static_assert(std::size(guns)==int(Weapon::Count)-int(Weapon::Pistol));
 
@@ -36,6 +37,7 @@ class Walker {
     bool lowHit=false, fatal=false;
     Weapon equipped=Weapon::None;
     bool lowSwing=false;
+    float minimiKick=0, minimiVelocity=0, minimiDip=0;
     Vector3 grip{}, gripRight{}, gripUp{}, gripForward{};
     void drawWeapon() const;
     Strike strike=Strike::LeftPunch;
@@ -59,6 +61,7 @@ public:
     bool fallen() const { return fatal && impactAge>=fallDuration; }
     void equip(Weapon item) { if(!attacking()) equipped=item; }
     Weapon weapon() const { return equipped; }
+    bool automatic() const { return equipped==Weapon::Lewis || equipped==Weapon::Minimi; }
     bool ranged() const { return equipped>=Weapon::Pistol; }
     Vector3 muzzle() const;
     const WeaponAttack* weaponAttack() const {
@@ -77,8 +80,8 @@ public:
     Point facing() const;
     bool atContact() const { return contact; }
     Strike currentStrike() const { return strike; }
-    void update(Vector3 base, float dx, float dz, float dt, float slopeX, float slopeZ, Point look={});
-    void draw(bool shadowPass,bool studio=false) const;
+    void update(Vector3 base, float dx, float dz, float dt, float slopeX, float slopeZ, Point look={},bool firstPerson=false);
+    void draw(bool shadowPass,bool studio=false,const Matrix* hands=nullptr) const;
     static void drawPickup(Weapon item,Vector3 base);
     friend void testWalker();
 };

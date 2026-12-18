@@ -241,6 +241,7 @@ void drawTrees(const World& world,Point focus,Point back,float radius,bool cutaw
 void buildBanks(World& world) {
     world.banks.clear();
     for(auto& lake:world.water) {
+        if(lake.marine) continue;
         Point a=lake.ring.back();
         for(Point b:lake.ring) {
             Point d=b-a;

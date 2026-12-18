@@ -1,5 +1,6 @@
 #include "navigation.h"
 #include "character.h"
+#include <raymath.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -7,6 +8,30 @@
 
 namespace {
 float length(Point p) { return hypotf(p.x,p.z); }
+}
+
+void MouseLook::face(Point forward) {
+    yaw=atan2f(-forward.x,-forward.z);
+    pitch=-.09f;
+}
+
+void MouseLook::turn(Vector2 delta) {
+    constexpr float sensitivity=.0024f;
+    yaw=remainderf(yaw-delta.x*sensitivity,2*PI);
+    pitch=std::clamp(pitch-delta.y*sensitivity,-1.45f,1.45f);
+}
+
+Point MouseLook::back() const { return {sinf(yaw),cosf(yaw)}; }
+
+FirstPersonView MouseLook::view(Point player,float ground,float stature) const {
+    Point b=back();
+    Vector3 eye{player.x,ground+.11f+1.62f*stature,player.z};
+    Vector3 direction{-b.x*cosf(pitch),sinf(pitch),-b.z*cosf(pitch)};
+    // Keep the eye stable and rotate the animated hands and muzzle together.
+    Matrix offset=MatrixTranslate(-eye.x-.09f*b.x,.045f-eye.y,-eye.z-.09f*b.z);
+    Matrix rotation=MatrixRotate({b.z,0,-b.x},pitch);
+    Matrix hands=MatrixMultiply(MatrixMultiply(offset,rotation),MatrixTranslate(eye.x,eye.y,eye.z));
+    return {{eye,Vector3Add(eye,direction),{0,1,0},72,CAMERA_PERSPECTIVE},{eye,direction},hands};
 }
 
 // The camera sits behind its target, so screen up points away from it.
@@ -45,6 +70,19 @@ std::optional<Point> pickGround(const MapStream& map,Ray ray) {
 }
 
 void testNavigation() {
+    MouseLook mouse;
+    mouse.face({0,-1});
+    mouse.turn({120,-100});
+    auto view=mouse.view({12,-5},3,1);
+    if(view.sight.direction.x<=0 || view.sight.direction.y<=0 ||
+       fabsf(view.camera.position.y-4.73f)>.001f)
+        throw std::runtime_error("Inverted first-person mouse look or incorrect eye height");
+    for(float dy:{-10000.f,10000.f}) {
+        mouse.turn({0,dy});
+        auto ray=mouse.view({},0,1).sight;
+        if(ray.direction.y*dy>=0 || fabsf(ray.direction.y)>=1 || fabsf(Vector3Length(ray.direction)-1)>.001f)
+            throw std::runtime_error("Invalid first-person pitch limit");
+    }
     World world;
     world.trees.push_back({{0,2},9,1});
     for(int z=0;z<=Terrain::cells;z++) for(int x=0;x<=Terrain::cells;x++)
@@ -56,6 +94,8 @@ void testNavigation() {
             throw std::runtime_error("Terrain cursor ray");
     }
     for(Point back:Path{{0,1},{0,-1},{1,0},{-1,0},{.6f,.8f}}) {
+        mouse.face(back*(-1));
+        if(length(mouse.back()-back)>.001f) throw std::runtime_error("View switch changed facing");
         Point down=back*.09f;
         Point right{down.z,-down.x};
         if(length(movementStep(back,0,1,false,.05f)+down)>.0001f ||

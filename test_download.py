@@ -49,6 +49,7 @@ class MapHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         data = self.rfile.read(int(self.headers["Content-Length"]))
         query = parse_qs(data.decode())["data"][0]
+        assert "way[natural=coastline]" in query
         bounds = re.search(r"way\[building\]\(([^)]+)\)", query)
         south, west, north, east = map(float, bounds[1].split(","))
         if west > 0:

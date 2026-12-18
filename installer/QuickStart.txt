@@ -1,0 +1,24 @@
+MAPWALKER
+
+Open MapWalker from Start. Pick Character to choose a survivor, then
+choose Offline district to play immediately without a connection.
+
+Move with W A S D. Hold Shift to run. Aim with the mouse and left-click
+to attack. Press F to collect supplies and use the number keys to equip
+weapons. Press V to switch between overhead and first-person views.
+In overhead view use Q and E to rotate and the wheel to zoom.
+Press M or Esc for the menu. Close the window to quit.
+
+Real locations need internet access on first use. Searches and map
+locations are sent to online map services. Searches, downloaded maps
+and street imagery can reveal places you visited. The Start shortcut
+saves these in the maps folder under %LOCALAPPDATA%\Programs\MapWalker.
+Uninstalling from Windows Settings leaves that cache in place. You can
+delete the maps folder with the game closed to clear it.
+
+Press F8 for image credits. Map data copyright OpenStreetMap contributors,
+available under the Open Database License. See www.openstreetmap.org/copyright
+and opendatacommons.org/licenses/odbl/1-0/.
+Tenerife building data derived from Direccion General del Catastro,
+Ministerio de Hacienda, Spain (INSPIRE building datasets 38023 and 38900).
+See the included README.md and licenses folder for credits and details.

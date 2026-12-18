@@ -193,6 +193,78 @@ World demo() {
     return w;
 }
 
+// OSM coastline ways have water on their right. Slice the section at every
+// bend and border crossing so a strip can contain multiple quays or islands.
+static void addSea(World& w,pugi::xml_node osm) {
+    struct Edge {
+        Point a,b;
+        float x(float z) const { return a.x+(b.x-a.x)*((z-a.z)/(b.z-a.z)); }
+    };
+    vector<Edge> edges;
+    vector<float> rows{-limit,limit};
+    auto split=[&](float z) { if(z>-limit && z<limit) rows.push_back(z); };
+    for(auto way:osm.children("way")) {
+        if(string(way.find_child_by_attribute("tag","k","natural").attribute("v").value())!="coastline") continue;
+        optional<Point> last;
+        for(auto nd:way.children("nd")) {
+            if(!nd.attribute("lat") || !nd.attribute("lon")) { last.reset(); continue; }
+            auto p=projectNode(nd,w.latitude,w.longitude,w.scale);
+            if(last) {
+                Point a=*last,d=p-a;
+                edges.push_back({a,p});
+                split(a.z);
+                split(p.z);
+                if(d.x!=0) for(float side:{-limit,limit}) {
+                    float t=(side-a.x)/d.x;
+                    if(t>0 && t<1) split(a.z+t*d.z);
+                }
+            }
+            last=p;
+        }
+    }
+    if(edges.empty()) return;
+    sort(rows.begin(),rows.end());
+    vector<const Edge*> crossings;
+    for(size_t i=1;i<rows.size();i++) {
+        float top=rows[i-1],bottom=rows[i],mid=(top+bottom)*.5f;
+        if(bottom-top<.0001f) continue;
+        crossings.clear();
+        for(auto& e:edges) if((e.a.z<mid)!=(e.b.z<mid)) crossings.push_back(&e);
+        sort(crossings.begin(),crossings.end(),[&](auto a,auto b){return a->x(mid)<b->x(mid);});
+        bool sea=false;
+        if(!crossings.empty()) sea=crossings[0]->a.z<crossings[0]->b.z;
+        else {
+            // An east-west shore may leave the entire row on one side.
+            float nearest=1e9f;
+            for(auto& e:edges) if((e.a.x<0)!=(e.b.x<0)) {
+                float z=e.a.z-e.a.x*(e.b.z-e.a.z)/(e.b.x-e.a.x);
+                if(abs(z-mid)<nearest) {
+                    nearest=abs(z-mid);
+                    sea=(mid-z)*(e.b.x-e.a.x)>0;
+                }
+            }
+        }
+        float leftTop=-limit,leftBottom=-limit;
+        auto span=[&](float rightTop,float rightBottom) {
+            if(sea && (rightTop>leftTop || rightBottom>leftBottom)) {
+                Path ring{{leftTop,top},{rightTop,top},{rightBottom,bottom},{leftBottom,bottom}};
+                if(leftTop==rightTop) ring.erase(ring.begin());
+                if(leftBottom==rightBottom) ring.pop_back();
+                auto before=w.water.size();
+                addArea(w.water,move(ring));
+                if(w.water.size()>before) w.water.back().marine=true;
+            }
+            leftTop=rightTop;
+            leftBottom=rightBottom;
+        };
+        for(auto edge:crossings) {
+            span(clamp(edge->x(top),-limit,limit),clamp(edge->x(bottom),-limit,limit));
+            sea=edge->b.z<edge->a.z;
+        }
+        span(limit,limit);
+    }
+}
+
 static World parse(const string& xml,double lat,double lon,double scale=1,bool section=false) {
     pugi::xml_document doc;
     if(!doc.load_buffer(xml.data(),xml.size()) || !doc.child("osm") || doc.child("osm").child("remark"))
@@ -245,6 +317,13 @@ static World parse(const string& xml,double lat,double lon,double scale=1,bool s
             else if(tag("leisure")=="park" || tag("natural")=="wood" || tag("landuse")=="grass") addArea(w.parks,move(path));
         }
     }
+    // Original Santa Cruz caches predate coastline downloads. Use one
+    // continuous harbour extract across the preset and its neighbours.
+    pugi::xml_document harbour;
+    if(lat>28.453 && lat<28.485 && lon>-16.261 && lon< -16.219 &&
+       loadHarbourCoast(harbour))
+        addSea(w,harbour.child("osm"));
+    else addSea(w,doc.child("osm"));
     importBuildings(w,doc.child("osm"),lat,lon);
     if(!section && w.blocks.empty() && w.roads.empty() && w.parks.empty() && w.water.empty())
         throw runtime_error("No supported map features here. Try a town centre.");
@@ -305,7 +384,8 @@ static World loadMap(double lat,double lon,double scale,bool section) {
     }
     string bbox="("+to_string(lat-dy)+","+to_string(lon-dx)+","+to_string(lat+dy)+","+to_string(lon+dx)+");";
     string ways="[out:xml][timeout:25];(way[building]"+bbox+"way[\"building:part\"]"+bbox+
-                "way[highway]"+bbox+"way[leisure=park]"+bbox+"way[natural=water]"+bbox;
+                "way[highway]"+bbox+"way[leisure=park]"+bbox+"way[natural=water]"+bbox+
+                "way[natural=coastline]"+bbox;
     string extra="rel[building]"+bbox+"rel[\"building:part\"]"+bbox+"node[entrance]"+bbox+
                  "node[natural=tree]"+bbox+"way[natural=wood]"+bbox+"way[landuse=grass]"+bbox;
     auto endpoint=getenv("MAPWALKER_OVERPASS");
@@ -444,6 +524,18 @@ void testWorld() {
     testArchitecture();
     testPlaza();
     testTerrain();
+    auto shore=parse(R"(<osm>
+        <way><nd lat="-.004" lon=".001"/><nd lat="0" lon=".001"/>
+            <tag k="natural" v="coastline"/></way>
+        <way><nd lat="0" lon=".001"/><nd lat=".004" lon=".001"/>
+            <tag k="natural" v="coastline"/></way>
+    </osm>)",0,0);
+    if(!shore.walkable({90,20}) || shore.walkable({140,20}) || shore.walkable({140,-20}))
+        throw runtime_error("Open coastline or reversed sea side");
+    auto harbour=parse("<osm/>",28.467531,-16.246993,cos(28.467531*.017453292519943295),true);
+    if(harbour.water.empty() || !harbour.walkable({170,110}) || harbour.walkable({220,110}) ||
+       !harbour.walkable({240,-80}) || harbour.walkable({110,-230}))
+        throw runtime_error("Santa Cruz harbour coastline missing or quay submerged");
     auto garden=parse(R"(<osm>
         <node id="123" lat="0" lon="0"><tag k="natural" v="tree"/>
         <tag k="height" v="11"/><tag k="leaf_type" v="needleleaved"/></node>

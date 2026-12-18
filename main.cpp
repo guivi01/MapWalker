@@ -60,6 +60,7 @@ struct LandBuilder {
         w.baseCount=w.land.size();
         for(auto& a:w.parks) surface(a,0,{109,150,72,255},Finish::Grass);
         for(auto& a:w.water) {
+            if(a.marine) continue;
             auto prev=a.ring.back();
             for(auto p:a.ring) {
                 float width=.78f+.23f*sinf(prev.x*1.1f+prev.z);
@@ -104,6 +105,10 @@ struct LandBuilder {
 void buildLand(World& w) {
     LandBuilder{w}.build();
     if(w.plazaOrigin || w.concepcionOrigin) paveLagunaPlaza(w);
+    // Quays follow the mapped coast. Do not paint roads or artificial
+    // pond banks over the sea or along the internal strip boundaries.
+    for(auto& a:w.water) if(a.marine)
+        LandBuilder{w}.surface(a,0,{33,103,138,255},Finish::Sea);
     buildBanks(w);
     w.landBatches.clear();
     for(size_t first=0;first<w.land.size();) {
@@ -267,11 +272,11 @@ static float drawRadius(float zoom) {
     return .5f*zoom*hypotf(float(GetScreenWidth())/GetScreenHeight(),hypotf(1,1/slopeFor(zoom)));
 }
 
-static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,const PhotoLayer& photos,float zoom,bool shadowPass,bool reflection=false) {
+static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,const PhotoLayer& photos,float zoom,bool shadowPass,bool reflection=false,const FirstPersonView* eyes=nullptr) {
     float cameraSlope=slopeFor(zoom)-plazaBlend(stream.active(),p,zoom)*160/300;
     bool visible=!shadowPass && !reflection;
     float y=stream.height(p);
-    float radius=drawRadius(zoom);
+    float radius=eyes?180.f:drawRadius(zoom);
     auto& active=stream.active();
     unordered_map<int64_t,const World*> owners;
     // Complete all ground layers before drawing objects that cross a seam.
@@ -286,7 +291,7 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
         rlTranslatef(offset.x,dy,offset.z);
         if(pass==0) drawLand(w,shadowPass,view);
         else {
-            drawTrees(w,local,back,radius,visible,zoom,view,cameraSlope);
+            drawTrees(w,local,back,radius,visible && !eyes,zoom,view,cameraSlope);
             drawBanks(w,local,radius,view);
             for(auto& b:w.blocks) {
                 if(w.geographic && b.id) {
@@ -306,7 +311,7 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
                 float reach=radius+(abs(diff)+b.height)/cameraSlope+2;
                 if(local.x<b.lo.x-reach || local.x>b.hi.x+reach ||
                    local.z<b.lo.z-reach || local.z>b.hi.z+reach) continue;
-                if(visible && diff+b.height>0 && b.intersects(local+back*(max(0.f,diff+b.base-2.4f)/cameraSlope),
+                if(visible && !eyes && diff+b.height>0 && b.intersects(local+back*(max(0.f,diff+b.base-2.4f)/cameraSlope),
                                                               local+back*((diff+b.height)/cameraSlope))) {
                     continue;
                 }
@@ -316,7 +321,7 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
         rlPopMatrix();
     }
     if(visible) encounter.drawBlood(stream,p,radius);
-    if(visible && !encounter.dead() && zoom>14) {
+    if(visible && !eyes && !encounter.dead() && zoom>14) {
         auto disc=[&](float radius,float lift,Color color) {
             Point prev=p+Point{radius,0};
             for(int i=1;i<=32;i++) {
@@ -331,7 +336,7 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
         disc(.96f,.13f,mint);
     }
     encounter.draw(stream,p,radius,shadowPass);
-    walker.draw(shadowPass);
+    walker.draw(shadowPass,false,visible && eyes?&eyes->hands:nullptr);
 }
 
 static bool button(int x,int y,int width,const char* label) {
@@ -551,8 +556,19 @@ static int run(int argc,char** argv) {
     Walker walker;
     bool menu=!benchmark;
     SurvivorPicker picker;
-    bool previewRoster=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="roster";
-    if(previewRoster) picker.open(Survivor::Helix);
+    string preview=smoke && argc==3?argv[2]:"";
+    bool projectiles=preview=="projectiles";
+    bool minimiPreview=preview=="minimi";
+    bool eyePreview=preview=="firstperson";
+    bool harbourPreview=preview=="harbour";
+    bool firstPerson=eyePreview,captured=false;
+    MouseLook mouse;
+    Survivor previewCharacter=Survivor::Count;
+    // --smoke flux already exercises the in-world player.
+    for(int i=int(Survivor::Flux)+1;i<int(Survivor::Count);i++)
+        if(preview==TextToLower(survivorName(Survivor(i)))) previewCharacter=Survivor(i);
+    bool previewRoster=preview=="roster" || previewCharacter!=Survivor::Count;
+    if(previewRoster) picker.open(preview=="roster"?Survivor::Helix:previewCharacter);
     if(smoke && argc>=4) {
         world=loadWorld(stod(argv[2]),stod(argv[3]));
         player=world.spawn;
@@ -564,7 +580,32 @@ static int run(int argc,char** argv) {
     vector<Place> matches;
     future<vector<Place>> lookup;
     int selected=0;
-    if(bloodPreview) {
+    if(harbourPreview) {
+        world=loadWorld(28.467531,-16.246993);
+        player={185,110};
+        menu=false;
+        firstPerson=true;
+        mouse.face({1,.15f});
+        mouse.pitch=-.18f;
+        zoom=155;
+        yaw=-PI/2;
+    } else if(eyePreview) {
+        menu=false;
+        player={0,-4};
+        mouse.face({0,1});
+        walker.equip(Weapon::Minimi);
+    } else if(minimiPreview) {
+        menu=false;
+        player={0,-4};
+        zoom=2.6f;
+        yaw=-PI/2;
+        walker.equip(Weapon::Minimi);
+    } else if(projectiles) {
+        menu=false;
+        player={0,-4};
+        zoom=8;
+        yaw=-PI/2;
+    } else if(bloodPreview) {
         menu=false;
         player={};
         zoom=5.5f;
@@ -582,7 +623,7 @@ static int run(int argc,char** argv) {
         yaw=-1.17f;
     } else if(packPreview) {
         menu=false;
-        zoom=7.f;
+        zoom=10.f;
         yaw=0;
     } else if(combat) {
         player={0,0};
@@ -628,9 +669,23 @@ static int run(int argc,char** argv) {
         matches=searchPlaces(field);
     }
     MapStream stream(move(world));
+    if(harbourPreview) {
+        stream.update(player,0);
+        while(stream.busy()) {
+            WaitTime(.002);
+            stream.update(player,0,true);
+        }
+        if(!stream.sections().count({1,0}) || !stream.canEnter(player) ||
+           stream.canEnter({220,110}) || stream.canEnter({270,110}))
+            throw runtime_error("Santa Cruz harbour or eastern water section unavailable");
+        Point edge=player;
+        stream.advance(edge,{40,0});
+        if(edge.x<190 || edge.x>200) throw runtime_error("Incorrect quay collision");
+    }
     auto battle=make_unique<Encounter>();
     auto& encounter=*battle;
-    bool live=!smoke || checkBattle || bloodPreview || levelPreview;
+    bool live=!smoke || checkBattle || bloodPreview || levelPreview || projectiles || minimiPreview || eyePreview;
+    if(projectiles || minimiPreview || eyePreview) encounter.setupProjectilePreview();
     if(!smoke || levelPreview) encounter.beginLevel(stream,player);
     if(patrolPreview)
         for(int i=0;i<200;i++) encounter.update(stream,player,walker,.05f);
@@ -687,6 +742,10 @@ static int run(int argc,char** argv) {
         if(picker.active) {
             picker.frame(walker);
             if(previewRoster) {
+                if(previewCharacter!=Survivor::Count) {
+                    TakeScreenshot((preview+".png").c_str());
+                    break;
+                }
                 TakeScreenshot("roster.png");
                 picker.lineup();
                 TakeScreenshot("lineup.png");
@@ -727,9 +786,21 @@ static int run(int argc,char** argv) {
                 shadowSeconds=sceneSeconds=0;
             }
         }
-        float frameTime=(benchmark || bloodPreview || checkBattle || combat)?1.f/30:gait?1.f/30:GetFrameTime();
+        float frameTime=(projectiles || minimiPreview || eyePreview)?1.f/60:(benchmark || bloodPreview || checkBattle || combat || gait)?1.f/30:GetFrameTime();
         float dt=min(frameTime,.05f);
-        if(!menu) {
+        bool playing=!smoke && !menu && !encounter.dead() && !encounter.won() && IsWindowFocused();
+        if(playing && IsKeyPressed(KEY_V)) {
+            firstPerson=!firstPerson;
+            if(firstPerson) mouse.face(walker.facing());
+        }
+        bool eyesActive=firstPerson && !encounter.dead() && !encounter.won();
+        bool capture=playing && eyesActive;
+        if(capture!=captured) {
+            if(capture) DisableCursor();
+            else EnableCursor();
+            captured=capture;
+        } else if(captured) mouse.turn(GetMouseDelta());
+        if(!menu && !eyesActive) {
             yaw+=(IsKeyDown(KEY_E)-IsKeyDown(KEY_Q))*dt*1.8f;
             if(IsKeyPressed(KEY_C)) {
                 if(zoom<10) zoom=previousZoom;
@@ -737,8 +808,7 @@ static int run(int argc,char** argv) {
             }
             zoom=clamp(zoom*powf(.88f,GetMouseWheelMove()),2.8f,180.f);
         }
-        Point back{sin(yaw),cos(yaw)};
-        bool playing=!smoke && !menu && !encounter.dead() && !encounter.won() && IsWindowFocused();
+        Point back=eyesActive?mouse.back():Point{sin(yaw),cos(yaw)};
         if(playing) {
             int forward=IsKeyPressed(KEY_RIGHT_BRACKET) || IsKeyDown(KEY_RIGHT_BRACKET);
             int backward=IsKeyPressed(KEY_LEFT_BRACKET) || IsKeyDown(KEY_LEFT_BRACKET);
@@ -751,7 +821,13 @@ static int run(int argc,char** argv) {
         Vector2 pixel=GetMousePosition();
         Point look{};
         int hovered=-1;
-        if(playing) {
+        if(eyesActive) {
+            look=back*(-1);
+            if(!walker.ranged() && playing) {
+                auto sight=mouse.view(player,stream.height(player),walker.stature()).sight;
+                hovered=encounter.hover(stream,sight);
+            }
+        } else if(playing) {
             Ray ray=GetScreenToWorldRay(pixel,streetCamera(stream.active(),player,back,zoom,stream.height(player)));
             hovered=encounter.hover(stream,ray);
             auto goal=pickGround(stream,ray);
@@ -765,7 +841,20 @@ static int run(int argc,char** argv) {
             }
             if(length(look)<.025f) look=walker.facing();
         }
-        if(bloodPreview) {
+        if(eyePreview) {
+            if(frames==3) lastMove=int(encounter.fight(walker,stream,player));
+        } else if(minimiPreview) {
+            look={0,8};
+            bool firing=(frames>=18 && frames<48) || (frames>=78 && frames<120);
+            if(firing && !walker.attacking()) encounter.fight(walker,stream,player,-1,8);
+        } else if(projectiles) {
+            look={0,8};
+            if(frames==6 || frames==38 || frames==100) {
+                walker.equip(frames==6?Weapon::Pistol:frames==38?Weapon::Shotgun:Weapon::Launcher);
+                walker.aim(look);
+                lastMove=int(encounter.fight(walker,stream,player,-1,frames==100?3.6f:8.f));
+            }
+        } else if(bloodPreview) {
             if(frames==0 || frames==90) {
                 walker=Walker{};
                 encounter.setupBloodPreview(frames==90);
@@ -797,14 +886,16 @@ static int run(int argc,char** argv) {
             lastMove=frames/moveFrames;
             yaw=lastMove%2?-1.07f:1.07f;
             if(frames%moveFrames==2) walker.attack(Strike(lastMove));
-        } else if((playing && IsCursorOnScreen() && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ||
+        } else if((playing && (captured || IsCursorOnScreen()) && !walker.attacking() &&
+                   (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) ||
+                    (walker.automatic() && IsMouseButtonDown(MOUSE_BUTTON_LEFT)))) ||
                   (checkBattle && frames==24)) {
             if(length(look)>0) walker.aim(look);
             lastMove=int(encounter.fight(walker,stream,player,hovered,length(look)));
         }
         if(combat) back={sin(yaw),cos(yaw)};
         Point moved{};
-        if((playing || gait) && !walker.attacking()) {
+        if((playing || gait) && (!walker.attacking() || (eyesActive && walker.ranged()))) {
             Point d=movementStep(back,float(IsKeyDown(KEY_D)-IsKeyDown(KEY_A)),
                                  float(IsKeyDown(KEY_W)-IsKeyDown(KEY_S)),
                                  IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT),dt);
@@ -820,7 +911,7 @@ static int run(int argc,char** argv) {
                 moved=player-before-shift;
             }
         }
-        stream.update(player,GetTime(),menu || job.valid());
+        stream.update(player,GetTime(),menu || job.valid() || harbourPreview);
         photos.update(stream);
         const World& scene=stream.active();
         Point offset=stream.origin();
@@ -828,12 +919,21 @@ static int run(int argc,char** argv) {
         float elevation=stream.height(player);
         float slopeX=stream.height(player+Point{.5f,0})-stream.height(player-Point{.5f,0});
         float slopeZ=stream.height(player+Point{0,.5f})-stream.height(player-Point{0,.5f});
-        walker.update(at(player,elevation),moved.x,moved.z,live && menu?0:frameTime,slopeX,slopeZ,look);
+        FirstPersonView eyeView{};
+        if(eyesActive) eyeView=mouse.view(player,elevation,walker.stature());
+        const auto* eyes=eyesActive?&eyeView:nullptr;
+        float sceneZoom=eyes?65.f:zoom;
+        walker.update(at(player,elevation),moved.x,moved.z,live && menu?0:frameTime,slopeX,slopeZ,look,eyesActive);
         if(live && !menu) {
-            encounter.update(stream,player,walker,dt);
-            encounter.prepare(player,drawRadius(zoom));
+            encounter.update(stream,player,walker,dt,eyes);
+            encounter.prepare(player,drawRadius(sceneZoom));
         }
-        Camera3D cam=streetCamera(scene,player,back,zoom,elevation);
+        Camera3D cam=eyes?eyes->camera:streetCamera(scene,player,back,zoom,elevation);
+        if(projectiles) cam={{-10,5,-2},{0,1,0},{0,1,0},6.8f,CAMERA_ORTHOGRAPHIC};
+        if(minimiPreview) {
+            float angle=1.21f*cosf(PI*frames/149.f);
+            cam={{5*sinf(angle),2.6f,-3.65f+5*cosf(angle)},{0,1.28f,-3.65f},{0,1,0},1.92f,CAMERA_ORTHOGRAPHIC};
+        }
         int width=GetScreenWidth(),height=GetScreenHeight();
         BeginDrawing();
         SkyLight sky=gameClock.sky();
@@ -841,11 +941,11 @@ static int run(int argc,char** argv) {
         double renderStart=benchmark?GetTime():0;
         if(lit) {
             lighting.setSky(sky);
-            lighting.beginShadow(player,zoom,sky.angle,elevation,sky.slope);
-            render(stream,player,back,walker,encounter,photos,zoom,true);
+            lighting.beginShadow(player,sceneZoom,sky.angle,elevation,sky.slope);
+            render(stream,player,back,walker,encounter,photos,sceneZoom,true,false,eyes);
             lighting.endShadow();
             if(benchmark) shadowSeconds+=GetTime()-renderStart;
-            float range=zoom*hypotf(float(width)/height,1.32f)*.5f;
+            float range=sceneZoom*hypotf(float(width)/height,1.32f)*.5f;
             float nearest=range+1,waterLevel=0;
             for(auto& [key,section]:stream.sections()) {
                 Point local=player-stream.offset(key);
@@ -858,7 +958,7 @@ static int run(int argc,char** argv) {
                 }
             }
             if(nearest<=range && lighting.beginReflection(cam,waterLevel)) {
-                render(stream,player,back,walker,encounter,photos,zoom,false,true);
+                render(stream,player,back,walker,encounter,photos,sceneZoom,false,true,eyes);
                 lighting.endReflection();
             }
         }
@@ -866,11 +966,24 @@ static int run(int argc,char** argv) {
         ClearBackground(ColorLerp(horizon,{235,144,101,255},sky.twilight));
         BeginMode3D(cam);
         if(lit) lighting.beginScene(benchmark?3.f:float(GetTime()));
-        render(stream,player,back,walker,encounter,photos,zoom,false);
+        render(stream,player,back,walker,encounter,photos,sceneZoom,false,false,eyes);
         if(lit) lighting.endScene();
+        encounter.drawShots(stream,cam);
         EndMode3D();
         if(!lit) DrawRectangle(0,0,width,height,Fade({6,15,45,255},.66f*(1-sky.daylight)));
         if(benchmark) sceneSeconds+=GetTime()-renderStart;
+        if(minimiPreview) {
+            EndDrawing();
+            TakeScreenshot(TextFormat("minimi%03i.png",frames));
+            if(++frames==150) break;
+            continue;
+        }
+        if(projectiles) {
+            EndDrawing();
+            TakeScreenshot(TextFormat("projectile%03i.png",frames));
+            if(++frames==216) break;
+            continue;
+        }
         DrawRectangle(18,18,385,69,ink);
         DrawText("MAPWALKER",34,29,22,mint);
         const char* position=scene.geographic?
@@ -895,7 +1008,9 @@ static int run(int argc,char** argv) {
             int count=0;
             for(int i=0;i<int(Weapon::Count);i++) if(all || encounter.owns(Weapon(i))) ++count;
             DrawRectangle(width-242,18,224,showMove?77:45+21*((count+1)/2),ink);
-            DrawText(walker.ranged()?"Left click   Fire":"Left click   Attack",width-226,32,16,paper);
+            const char* hint=walker.automatic()?"Hold left click   Fire":
+                walker.ranged()?"Left click   Fire":"Left click   Attack";
+            DrawText(hint,width-226,32,16,paper);
             if(showMove && lastMove>=0) {
                 const char* label=walker.ranged()?weaponNames[int(walker.weapon())]:moveNames[lastMove];
                 DrawText(label,width-226,57,23,mint);
@@ -909,7 +1024,11 @@ static int run(int argc,char** argv) {
             }
         }
         DrawRectangle(0,height-38,width,38,ink);
-        DrawText("WASD walk    Shift run    Q/E rotate    Wheel zoom    C close-up    [ ] time    M places",16,height-26,15,paper);
+        const char* controls=eyes?"V overhead    Mouse look    WASD move    Shift run    F collect    M menu":
+            "V first person    WASD walk    Shift run    Q/E rotate    Wheel zoom    C close-up    [ ] time    M places";
+        if(width<1040) controls=eyes?"V overhead   Mouse look   WASD move   Shift run   F collect":
+            "V first person   WASD move   Q/E rotate   C close-up";
+        DrawText(controls,16,height-26,width<1120?12:15,paper);
         DrawText("OpenStreetMap contributors | ODbL",width-294,height-26,15,mint);
         if(scene.surveyedBuildings>0)
             DrawText("Buildings: D.G. del Catastro",width-294,height-13,11,mint);
@@ -982,21 +1101,56 @@ static int run(int argc,char** argv) {
             if(button(x+294,y+490,278,"Resume   [Esc]")) menu=false;
         } else if(job.valid()) DrawText("Loading map...",width-185,30,20,ink);
 
-        bool dot=playing && !encounter.dead() && IsCursorOnScreen();
+        bool dot=(playing || eyePreview) && !encounter.dead() && !encounter.won() && (eyes || IsCursorOnScreen());
         if(checkBattle) {
             dot=true;
             // Aim at the hips because the torso swings clear during hit reactions.
             pixel=frames<23?Vector2{810,180}:GetWorldToScreen(at(encounter.position(0),.85f),cam);
         }
         if(dot) {
-            if(!smoke && !IsCursorHidden()) HideCursor();
-            hovered=encounter.hover(stream,GetScreenToWorldRay(pixel,cam));
+            if(!smoke && !captured && !IsCursorHidden()) HideCursor();
+            float hitDistance=0;
+            if(eyes) pixel={width*.5f,height*.5f};
+            hovered=eyes?encounter.hover(stream,eyes->sight,&hitDistance):encounter.hover(stream,GetScreenToWorldRay(pixel,cam));
             if(checkBattle && ((frames==21 && hovered!=-1) || (frames==39 && hovered!=0)))
                 throw runtime_error("Incorrect battle cursor target");
-            DrawCircleV(pixel,6,{12,23,23,240});
-            DrawCircleV(pixel,4.5f,hovered>=0?Color{255,54,57,255}:Color{59,255,110,255});
-        } else if(!smoke && IsCursorHidden()) ShowCursor();
+            Color aim=hovered>=0?Color{255,54,57,255}:Color{59,255,110,255};
+            if(eyes) {
+                for(Vector2 axis:{Vector2{1,0},Vector2{-1,0},Vector2{0,1},Vector2{0,-1}}) {
+                    Vector2 inner{pixel.x+axis.x*5,pixel.y+axis.y*5},outer{pixel.x+axis.x*12,pixel.y+axis.y*12};
+                    DrawLineEx(inner,outer,4,ink);
+                    DrawLineEx(inner,outer,2,aim);
+                }
+                DrawCircleV(pixel,1.5f,aim);
+            } else {
+                DrawCircleV(pixel,6,{12,23,23,240});
+                DrawCircleV(pixel,4.5f,aim);
+            }
+        } else if(!smoke && !captured && IsCursorHidden()) ShowCursor();
         EndDrawing();
+        if(harbourPreview) {
+            if(frames==2) { TakeScreenshot("harbour.png"); firstPerson=false; }
+            if(frames==4) { TakeScreenshot("harbour-overhead.png"); break; }
+            ++frames;
+            continue;
+        }
+        if(eyePreview) {
+            if(frames==2) {
+                if(hovered!=0) throw runtime_error("First-person crosshair missed the target");
+                TakeScreenshot("firstperson.png");
+            }
+            if(frames==4) TakeScreenshot("firstperson-fire.png");
+            if(frames==14) { mouse.turn({200,160}); walker.equip(Weapon::None); }
+            if(frames==24) {
+                if(hovered!=-1) throw runtime_error("First-person crosshair followed the target");
+                TakeScreenshot("firstperson-fists.png");
+                walker.equip(Weapon::BaseballBat);
+            }
+            if(frames==26) { TakeScreenshot("firstperson-bat.png"); walker.equip(Weapon::Machete); }
+            if(frames==28) { TakeScreenshot("firstperson-blade.png"); break; }
+            ++frames;
+            continue;
+        }
         if(gunPreview) {
             TakeScreenshot(TextFormat("gun%d.png",frames+4));
             if(++frames==int(std::size(guns))) break;
@@ -1033,6 +1187,7 @@ static int run(int argc,char** argv) {
             if(++frames==57) break;
         } else if(smoke && ++frames==3) { TakeScreenshot("smoke.png"); break; }
     }
+    if(captured) EnableCursor();
     stream.stop();
     battle.reset();
     picker.unload();

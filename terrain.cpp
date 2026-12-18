@@ -112,6 +112,7 @@ void fitScene(World& world,const vector<Border>& borders) {
     auto& terrain=world.terrain;
     // Level the grid cells touching ponds and blend the adjacent bank.
     for(auto& lake:world.water) {
+        if(lake.marine) { lake.height=-terrain.seaLevelOffset; continue; }
         float level=0;
         for(auto p:lake.ring) level+=terrain.at(p);
         lake.height=level/lake.ring.size();
@@ -121,6 +122,21 @@ void fitScene(World& world,const vector<Border>& borders) {
             float weight=clamp((30-distanceToEdge(p,lake))/15,0.f,1.f);
             auto& h=terrain.node(x,z);
             h+=(lake.height-h)*weight;
+        }
+    }
+    // All sea strips share one absolute level. Apply the nearest shore's
+    // blend only once so tessellation does not change the terrain slope.
+    if(any_of(world.water.begin(),world.water.end(),[](const Area& a){return a.marine;})) {
+        for(int z=0;z<=Terrain::cells;z++) for(int x=0;x<=Terrain::cells;x++) {
+            Point p{x*Terrain::step-limit,z*Terrain::step-limit};
+            float gap=30;
+            for(auto& a:world.water) {
+                if(!a.marine || p.x<a.lo.x-gap || p.x>a.hi.x+gap || p.z<a.lo.z-gap || p.z>a.hi.z+gap) continue;
+                gap=min(gap,distanceToEdge(p,a));
+                if(gap<15) break;
+            }
+            auto& h=terrain.node(x,z);
+            h-=(h+terrain.seaLevelOffset)*min(1.f,(30-gap)/15);
         }
     }
     // Share the exact edge elevations, including any shoreline adjustments.

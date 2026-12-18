@@ -4,9 +4,12 @@
 #include "zombies.h"
 #include <memory>
 #include <random>
+#include <vector>
+
+struct FirstPersonView;
 
 class Encounter {
-    enum class Supply { Bandage, Dressing, Pouch, FirstAid, Trauma, Bat, Machete, Pistol, Shotgun, BBGun, Launcher, Count };
+    enum class Supply { Bandage, Dressing, Pouch, FirstAid, Trauma, Bat, Machete, Pistol, Shotgun, BBGun, Launcher, Lewis, Minimi, Count };
     struct Pack {
         const char* name;
         int healing;
@@ -19,7 +22,8 @@ class Encounter {
         {"Medic pouch",30,.24f}, {"First aid case",40,.32f}, {"Trauma bag",50,.46f},
         {"Baseball bat",0,.16f,{},Weapon::BaseballBat}, {"Machete",0,.16f,{},Weapon::Machete},
         {"Pistol",0,.26f,{},Weapon::Pistol}, {"Shotgun",0,.26f,{},Weapon::Shotgun},
-        {"BB gun",0,.31f,{},Weapon::BBGun}, {"Grenade launcher",0,.33f,{},Weapon::Launcher}
+        {"BB gun",0,.31f,{},Weapon::BBGun}, {"Grenade launcher",0,.33f,{},Weapon::Launcher},
+        {"Lewis gun",0,.37f,{},Weapon::Lewis}, {"M249 Minimi",0,.35f,{},Weapon::Minimi}
     }};
     int nearbyPack(const MapStream& map,Point player) const;
     static void drawPack(Supply type,Vector3 base);
@@ -54,11 +58,12 @@ class Encounter {
         Weapon item=Weapon::None;
         Point start{},end{};
         float height=0,endHeight=0,age=0,flight=0;
-    } shot;
+        bool wall=false,pellet=false;
+    };
+    std::vector<Shot> shots;
     float aimDistance=0;
-    void hit(Enemy& e,Point origin,int amount,Strike move);
-    void fire(const MapStream& map,Point player,const Walker& walker);
-    void drawShot(const MapStream& map) const;
+    void hit(Enemy& e,Point origin,int amount,Strike move,float visualDelay=0);
+    void fire(const MapStream& map,Point player,const Walker& walker,const FirstPersonView* view);
     int waveSize() const { return 4+level; }
     int health(bool low) const { return (low?50:80)+(level-1)*(low?6:10); }
     int damage(bool low) const { return (low?10:15)+(level-1)*(low?1:2); }
@@ -79,7 +84,7 @@ class Encounter {
     std::mt19937 effectsRng{3571}; // Visual variation must not change combat rolls.
     float deathAge=0;
     Point playerPool{};
-    void bleed(Point origin,Point direction,float height,bool lethal);
+    void bleed(Point origin,Point direction,float height,bool lethal,float delay=0);
     void advanceBlood(const MapStream& map,float dt);
     float random(float lo,float hi);
     bool spawn(Enemy& e,const MapStream& map,Point player,int index);
@@ -88,6 +93,7 @@ class Encounter {
     void pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Point player,float dt);
     friend void testEncounter();
 public:
+    void setupProjectilePreview();
     explicit Encounter(unsigned seed=std::random_device{}()):rng(seed) {}
     void reset();
     void placePacks(const MapStream& map,Point player,bool preview=false);
@@ -100,12 +106,13 @@ public:
     void rebase(Point delta);
     bool dead() const { return hp<=0; }
     bool blocked(Point from,Point to) const;
-    int hover(const MapStream& map,Ray ray) const;
+    int hover(const MapStream& map,Ray ray,float* hitDistance=nullptr) const;
     Point position(int index) const { return enemies[index].p; }
     Strike fight(Walker& walker,const MapStream& map,Point player,int hovered=-1,float cursorDistance=0);
-    void update(const MapStream& map,Point player,Walker& walker,float dt);
+    void update(const MapStream& map,Point player,Walker& walker,float dt,const FirstPersonView* view=nullptr);
     void prepare(Point player,float radius);
     void draw(const MapStream& map,Point player,float radius,bool shadowPass) const;
+    void drawShots(const MapStream& map,Camera camera) const;
     void drawBlood(const MapStream& map,Point player,float radius) const;
     void hud(const MapStream& map,Camera camera,Point player,bool fallen,int minutes) const;
 };

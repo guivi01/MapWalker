@@ -1,10 +1,12 @@
 # MapWalker
 
-A C++17 walking prototype with an angled orthographic camera. Start MapWalker and choose **Offline district** for a fictional neighbourhood, select a city preset, or paste decimal latitude and longitude such as `51.5115, -0.128` and press Enter. You can also type or paste a place, landmark, postcode or street address. Press Enter to search, then click one of up to four matches or use Up/Down and Enter. Clear resets the field.
+A C++17 walking prototype with overhead and first-person cameras. Start MapWalker and choose **Offline district** for a fictional neighbourhood, select a city preset, or paste decimal latitude and longitude such as `51.5115, -0.128` and press Enter. You can also type or paste a place, landmark, postcode or street address. Press Enter to search, then click one of up to four matches or use Up/Down and Enter. Clear resets the field.
 
-Flux faces the mouse cursor while you move independently. **W** moves up the screen, **A** left, **S** down and **D** right, even when you rotate the camera. Hold **Shift** to run. **Left-click** to attack. The green dot turns red over a zombie, even outside attack range.
+In the default overhead view, your character faces the mouse cursor while you move independently. **W** moves up the screen, **A** left, **S** down and **D** right, even when you rotate the camera. Hold **Shift** to run. **Left-click** to attack. The green dot turns red over a zombie, even outside attack range.
 
-Rotate with Q/E and zoom with the wheel. Press C to toggle a close-up of Flux. Use Q/E to see the outfit from different angles. The 24-hour clock above the radar starts at 09:00. One real second advances one game minute during active play. Tap `[` to rewind 15 minutes or `]` to advance 15 minutes. Hold either key to move three game hours per second after a short delay. The clock pauses in the menu, while the game is unfocused and after victory or defeat. Changing the time affects lighting and leaves combat speed unchanged. Press M to open the menu and Escape to toggle it. Close the window to quit. Closing the game waits for pending requests. A map request can take 40 seconds, plus one lighter retry after HTTP 502 or 504.
+Press **V** during play to switch to first person. Move the mouse to turn and look up or down. **W/S** move forward and back, **A/D** strafe, and **Shift** runs. Aim with the centre crosshair and left-click to attack. You can move while firing. **F** collects supplies and **1–9** select weapons. **Esc** or **M** opens the menu and releases the mouse. Press **V** again to restore the previous overhead angle and zoom.
+
+In overhead view, rotate with Q/E and zoom with the wheel. Press C to toggle a close-up of Flux. Use Q/E to see the outfit from different angles. The 24-hour clock above the radar starts at 09:00. One real second advances one game minute during active play. Tap `[` to rewind 15 minutes or `]` to advance 15 minutes. Hold either key to move three game hours per second after a short delay. The clock pauses in the menu, while the game is unfocused and after victory or defeat. Changing the time affects lighting and leaves combat speed unchanged. Press M to open the menu and Escape to toggle it. Close the window to quit. Closing the game waits for pending requests. A map request can take 40 seconds, plus one lighter retry after HTTP 502 or 504.
 
 ## Choose a character
 
@@ -20,7 +22,7 @@ Submitting a new text query sends it to [Photon](https://github.com/komoot/photo
 
 ## Carrying equipment
 
-Flux starts unarmed. Look for gold weapon labels, move within 1.5 metres and press **F** to collect and equip a weapon. Press **1** for empty hands, **2** for the baseball bat or **3** for the machete. The highlighted option shows what Flux is carrying. Press **C** for a close-up. Left-click once per swing. Aim and weapon selection stay locked until recovery ends. Flux automatically swings low at a crawler in reach. Restarting or changing locations resets the selection.
+Flux starts unarmed. Look for gold weapon labels, move within 1.5 metres and press **F** to collect and equip a weapon. Press **1** for empty hands, **2** for the baseball bat or **3** for the machete. The highlighted option shows what Flux is carrying. Press **C** for a close-up. Left-click once per swing. Weapon selection stays locked until recovery ends. In overhead view, aim also stays locked during the swing. Flux automatically swings low at a crawler in reach. Restarting or changing locations resets the selection.
 
 Run `MapWalker --smoke bat` or `MapWalker --smoke machete` in separate empty directories to save a close-up of each item as `smoke.png`.
 
@@ -33,7 +35,7 @@ Flux steps into a two-handed bat sweep that stuns for 0.55 seconds. The machete 
 
 ## Ranged weapons
 
-Collect a gold-labelled weapon with **F**. Use its number key to re-equip it. Aim with the cursor and left-click once per shot. Ammo is unlimited. You keep collected weapons between waves until you restart or change locations.
+Collect a gold-labelled weapon with **F**. Use its number key to re-equip it. Aim with the cursor or first-person crosshair. Hold the left mouse button for automatic fire with the Lewis gun or M249 Minimi, or click once for a single shot. Other guns fire once per click. Ammo is unlimited. You keep collected weapons between waves until you restart or change locations.
 
 | Key | Weapon | Damage | Range | Time per shot |
 | --- | --- | ---: | ---: | ---: |
@@ -41,8 +43,12 @@ Collect a gold-labelled weapon with **F**. Use its number key to re-equip it. Ai
 | **5** | Shotgun | 40–100 | 12 m | 0.87 s |
 | **6** | BB gun | 16 | 18 m | 0.16 s |
 | **7** | Grenade launcher | 67–135 | 27 m | 1.35 s |
+| **8** | Lewis gun | 32 | 36 m | 0.15 s |
+| **9** | M249 Minimi | 24 | 38 m | 0.10 s |
 
-Pistol and BB shots stop at the first zombie in their path. The shotgun hits a cone of zombies and deals more damage up close. Grenades arc toward the clicked spot and explode after a short flight. They damage zombies within 3.4 metres, with the strongest effect at the centre. Cover blocks shots and blast damage. Run `MapWalker --smoke guns` in an empty directory to capture the four models in `gun4.png` through `gun7.png`.
+Pistol, Lewis gun, M249 and BB shots stop at the first zombie in their path. The shotgun hits a cone of zombies and deals more damage up close. Hits register when the gun fires, with short streaks showing the path of the shot. Grenades follow a gravity-driven arc toward the clicked spot and explode on arrival, about 0.4–1.13 seconds after launch depending on distance. They damage zombies within 3.4 metres, with the strongest effect at the centre. Cover blocks shots and blast damage.
+
+Run `MapWalker --smoke firstperson` in an empty directory to check crosshair targeting and capture the M249, fists, bat and machete at eye level. Run `MapWalker --smoke guns` in an empty directory to capture the six models in `gun4.png` through `gun9.png`. Run `MapWalker --smoke minimi` to capture two bursts and recovery at 60 fps in `minimi000.png` through `minimi149.png`. Use `MapWalker --smoke projectiles` to capture a 60 fps sequence of pistol, shotgun and grenade fire in `projectile000.png` through `projectile215.png`.
 
 ## Flux's unarmed strikes
 
@@ -82,7 +88,7 @@ Look for green crosses within 15 metres. Walk within 1.5 metres of a pack and pr
 | First aid case | 40 HP |
 | Trauma bag | 50 HP |
 
-Every level reshuffles the five single-use packs and six weapons. Look for one weapon within 5 to 9 metres of the level start. The remaining weapons and health packs are scattered up to 45 metres away, sometimes around corners. Tight spaces can bring supplies closer together. Run `MapWalker --smoke packs` or `MapWalker --smoke level` in an empty directory to capture the supply models or level start in `smoke.png`.
+Every level reshuffles the five single-use packs and eight weapons. Look for one weapon within 5 to 9 metres of the level start. The remaining weapons and health packs are scattered up to 45 metres away, sometimes around corners. Tight spaces can bring supplies closer together. Run `MapWalker --smoke packs` or `MapWalker --smoke level` in an empty directory to capture the supply models or level start in `smoke.png`.
 
 ## Continuous walking
 
@@ -144,7 +150,7 @@ Select **San Francisco** to walk the Lombard Street switchbacks. The Windows bui
 
 For a real location the game checks maps/ for cached elevation tiles. Missing tiles are requested by geographic tile number from the [AWS Terrain Tiles dataset](https://registry.opendata.aws/terrain-tiles/) using the [Terrarium PNG encoding](https://github.com/tilezen/joerd/blob/master/docs/formats.md). This reveals the general location to the tile provider even if the street map was already cached. Set MAPWALKER_TERRARIUM to `offline` for cached elevation only, or set it to another trusted Terrarium base URL. A missing tile can add up to six seconds per request. If coverage is incomplete, the game identifies the flat fallback in the HUD.
 
-Elevation is approximate. The game interpolates source pixels onto a 10 m grid with no vertical exaggeration. The terrain, player, roads and parks use the same triangle heights. Movement speed follows distance along the slope. Building floors stay horizontal and foundations extend downhill. Water surfaces use the average shoreline elevation with a transition around the banks. The reflection pass uses one visible water level per frame. Steep slopes, retaining walls and individual steps may differ from the real street.
+Elevation is approximate. The game interpolates source pixels onto a 10 m grid with no vertical exaggeration. The terrain, player, roads and parks use the same triangle heights. Movement speed follows distance along the slope. Building floors stay horizontal and foundations extend downhill. Ponds use the average shoreline elevation with a transition around the banks. Coastal water uses sea level across map sections. The reflection pass uses one visible water level per frame. Steep slopes, retaining walls and individual steps may differ from the real street.
 
 Elevation credits are listed in [Mapzen terrain attributions](https://github.com/tilezen/joerd/blob/master/docs/attribution.md). US terrain uses USGS 3DEP, with global GMTED2010 and SRTM courtesy of the U.S. Geological Survey. European terrain uses EU-DEM layers produced using Copernicus data and information funded by the European Union. UK terrain data � Environment Agency copyright and/or database right 2015. All rights reserved.
 
@@ -158,7 +164,7 @@ Tagged height takes priority over estimates from floor counts and roof levels. T
 
 When tags are missing, MapWalker compares buildings of similar use within 120 metres in the loaded section. It uses the median of at least three floor-count estimates and a majority of at least two matching material or roof tags. Only original map data contributes to these estimates. Mapped building parts can inherit wall finishes from the parent outline.
 
-Regional defaults cover the Paris, London, Edinburgh, Aberdeen, San Francisco, Tokyo and Tenerife areas. These are approximate geographic zones. Examples include painted siding and projecting bays, stone and sash windows, standing-seam roofs, ceramic cladding and balcony railings. Elsewhere, building use and nearby tagged examples guide the design. Colour variations are seeded by building ID. Windows, balconies and trim are procedural, and fine detail is hidden at wider zoom. The game does not download street photographs or external landmark models. The game does not yet model interiors, coastlines or bridge crossings.
+Regional defaults cover the Paris, London, Edinburgh, Aberdeen, San Francisco, Tokyo and Tenerife areas. These are approximate geographic zones. Examples include painted siding and projecting bays, stone and sash windows, standing-seam roofs, ceramic cladding and balcony railings. Elsewhere, building use and nearby tagged examples guide the design. Colour variations are seeded by building ID. Windows, balconies and trim are procedural, and fine detail is hidden at wider zoom. The game does not download street photographs or external landmark models. The game does not yet model interiors or bridge crossings.
 
 Run `MapWalker --fetch 48.853 2.3499` to see counts of rendered sections, tagged roof shapes, explicit heights, courtyard holes and entrance matches for a location.
 
@@ -169,6 +175,10 @@ The desktop GLSL 3.30 shaders in lighting.cpp generate stone, brick, plaster, ti
 The game clock drives the light direction, elevation and colour. Dawn and dusk fall around 06:00 and 18:00 in every location. Moonlight, cool shadows and scattered warm windows keep night scenes visible. Run `MapWalker --smoke night` to preview the radar and lighting at 22:00. A 3072 by 3072 filtered depth map captures building shells, trees and the player. Hidden building sections continue casting shadows when the camera cuts them away. Window and trim panels receive light but do not cast individual shadows. Shadow detail decreases as the camera zooms out. If shader or depth target initialisation fails, the game logs a warning and uses a screen tint for nightfall.
 
 ## Landscape
+
+New map requests include [OpenStreetMap coastline ways](https://wiki.openstreetmap.org/wiki/Tag:natural%3Dcoastline). The game fills the seaward side of each shoreline and stops walking at the water. Older caches outside Santa Cruz and sections without coastline geometry may still lack the sea.
+
+The Santa Cruz harbour uses the bundled `assets/santa-cruz-coast.osm` extract, including when playing with older cached streets. CMake copies it beside the executable. Source © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), distributed under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). The Overpass query was `[out:xml][timeout:20];way[natural=coastline](28.450,-16.265,28.488,-16.215);out geom;`. Run `MapWalker --smoke harbour` with the Santa Cruz and eastern harbour sections available to check the quay collision and capture `harbour.png` and `harbour-overhead.png`.
 
 Choose **Offline district** and walk northeast from the starting crossroads to find a garden pond. Ground shading distinguishes paving stones, gravel paths, asphalt, grass and soil. Recognised OpenStreetMap road surface tags override the road defaults.
 

@@ -18,13 +18,14 @@ struct Area {
     float height=0;
     std::vector<std::array<Point,3>> triangles;
     Point lo,hi;
+    bool marine=false;
     bool contains(Point p) const;
     bool intersects(Point start,Point end) const;
 };
 struct Vertex { Point p; float y; };
 // Values 0 and 1 are reserved for ordinary raylib texture coordinates.
 enum class Finish { Plain=2, Stone, Brick, Plaster, Timber, Slate, Tile, Metal, Glass, Concrete,
-                    Grass, Paving, Asphalt, Gravel, Water, Leaves, Soil, Siding, Ceramic, Membrane, Railing };
+                    Grass, Paving, Asphalt, Gravel, Water, Leaves, Soil, Siding, Ceramic, Membrane, Railing, Sea };
 struct Face { Vertex a,b,c; std::uint32_t rgb; Finish finish=Finish::Plain; };
 // Face ranges for one exterior wall. A photograph replaces its generated
 // windows and trim without disturbing the adjoining walls or roof geometry.

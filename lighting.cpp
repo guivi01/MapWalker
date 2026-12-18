@@ -121,7 +121,7 @@ vec3 material(vec3 n) {
     vec2 uv=vec2(dot(anchored,across),dot(anchored,up));
     vec2 footprint=max(fwidth(uv),vec2(.0001));
     float pixel=max(footprint.x,footprint.y);
-    if(finish==2) return tint;
+    if(finish==2 || finish==23) return tint;
     if(finish==22) {
         // Cut out the gaps in balcony ironwork. Fade fine bars at distance.
         float bar=abs(fract(uv.x/.145)-.5)*.145;
@@ -218,7 +218,7 @@ float visibility(vec3 n,float facing) {
     }
     return sum/9.;
 }
-vec3 pond(float light) {
+vec3 waterSurface(float light) {
     vec2 p=world.xz+origin.xz;
     float t=elapsed;
     float fade=1.-smoothstep(.08,.36,length(fwidth(p)));
@@ -226,12 +226,29 @@ vec3 pond(float light) {
     vec2 wave=vec2(sin(dot(p,vec2(1.1,4.4))+1.65*t+curl*4.),
                    cos(dot(p,vec2(5.7,-1.9))-1.9*t+curl*3.));
     wave+=fade*vec2(noise(p*vec2(3.,11.)+t*.66),noise(p*vec2(8.,4.)-t*.72))*1.8;
+    bool sea=finish==23;
+    float pixel=length(fwidth(p));
+    if(sea) {
+        // Long swells and short wind ripples fade at different distances.
+        vec2 q=mat2(.92,.39,-.39,.92)*p;
+        float swell=noise(q*vec2(.42,.12)+vec2(.28,.06)*t);
+        float chop=noise(q*vec2(1.7,.53)-vec2(.57,.18)*t);
+        wave=vec2(swell,curl)*(1.-smoothstep(.5,3.,pixel))*1.6+
+             vec2(chop,-chop)*fade*2.1+wave*.25*fade;
+    }
     vec3 normal=normalize(vec3(wave.x*.091,1.,wave.y*.09));
-    vec2 uv=(mirrorMatrix*vec4(world,1.)).xy*.5+.5;
-    vec3 reflection=mirrorMatrix[3][3]==0.?vec3(.60,.79,.89):
+    vec4 mirror=mirrorMatrix*vec4(world,1.);
+    vec2 uv=mirror.xy/max(.0001,mirror.w)*.5+.5;
+    vec3 reflection=mirror.w<=0.?vec3(.60,.79,.89):
                     texture(reflected,clamp(uv+wave*.0038,.002,.998)).rgb;
     vec3 body=mix(vec3(.035,.21,.23),vec3(.10,.43,.42),.5+noise(p*.155));
     float fresnel=pow(1.-max(0.,dot(normal,toEye)),3.);
+    if(sea) {
+        float haze=smoothstep(.25,4.,pixel);
+        body=mix(vec3(.018,.19,.30),vec3(.04,.36,.44),.5+noise(p*.05));
+        body=mix(body,vec3(.13,.31,.43),haze);
+        fresnel*=.43;
+    }
     vec3 water=mix(body,reflection,.34+fresnel*.53);
     float glint=pow(max(dot(normal,normalize(sun+toEye)),0.),115.);
     return water*(.71+light*.43+.048*wave.x)+vec3(1.,.93,.73)*glint*light*.85;
@@ -248,7 +265,7 @@ void main() {
     vec3 direct=mix(vec3(.16,.21,.33),vec3(.58,.515,.414),day);
     direct=mix(direct,vec3(.80,.36,.15),dusk);
     vec3 lit=base*(ambient+direct*light);
-    if(finish==16) lit=pond(light)*mix(vec3(.26,.39,.57),vec3(1.),day);
+    if(finish==16 || finish==23) lit=waterSurface(light)*mix(vec3(.26,.39,.57),vec3(1.),day);
     // The pale glass panes are scattered by the facade generator.
     if(finish==10 && tint.r>.46 && tint.r<.52)
         lit=mix(lit,vec3(1.,.74,.40),.87*(1.-day));
@@ -450,13 +467,17 @@ ViewBounds::ViewBounds(Point offset,float height) {
     clip=MatrixMultiply(rlGetMatrixModelview(),rlGetMatrixProjection());
     clip.m12+=clip.m0*offset.x+clip.m4*height+clip.m8*offset.z;
     clip.m13+=clip.m1*offset.x+clip.m5*height+clip.m9*offset.z;
+    clip.m15+=clip.m3*offset.x+clip.m7*height+clip.m11*offset.z;
 }
 
 bool ViewBounds::visible(Point p,float y,float xh,float yh,float zh) const {
-    // Orthographic w is one. Project the box half-extents onto each screen
-    // axis, with a small margin for floating point rounding at section seams.
+    // Test the box against w +/- x and w +/- y before the perspective divide.
+    auto plane=[&](float a,float b,float c,float d) {
+        return a*p.x+b*y+c*p.z+d+fabsf(a)*xh+fabsf(b)*yh+fabsf(c)*zh>=-.0001f;
+    };
     auto inside=[&](float a,float b,float c,float d) {
-        return fabsf(a*p.x+b*y+c*p.z+d)<=1.0001f+fabsf(a)*xh+fabsf(b)*yh+fabsf(c)*zh;
+        return plane(clip.m3+a,clip.m7+b,clip.m11+c,clip.m15+d) &&
+               plane(clip.m3-a,clip.m7-b,clip.m11-c,clip.m15-d);
     };
     return inside(clip.m0,clip.m4,clip.m8,clip.m12) && inside(clip.m1,clip.m5,clip.m9,clip.m13);
 }

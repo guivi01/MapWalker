@@ -1,6 +1,8 @@
 #include "encounter.h"
+#include "navigation.h"
 #include "lighting.h"
 #include <rlgl.h>
+#include <raymath.h>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -30,7 +32,7 @@ void Encounter::reset() {
     preparation=clearTime=0;
     victory=false;
     inventory={true};
-    shot={};
+    shots.clear();
     immunity=0;
     deathAge=0;
     drops.clear();
@@ -53,6 +55,17 @@ void Encounter::setupBattleCheck() {
     }
 }
 
+void Encounter::setupProjectilePreview() {
+    reset();
+    rng.seed(87);
+    for(auto& e:enemies) e.respawn=30;
+    auto& target=enemies[0];
+    target.p={0,4};
+    target.yaw=PI;
+    target.hp=175;
+    target.stun=10;
+}
+
 void Encounter::setupBloodPreview(bool playerDeath) {
     reset();
     rng.seed(87);
@@ -65,8 +78,10 @@ void Encounter::setupBloodPreview(bool playerDeath) {
 }
 
 void Encounter::rebase(Point delta) {
-    shot.start=shot.start+delta;
-    shot.end=shot.end+delta;
+    for(auto& shot:shots) {
+        shot.start=shot.start+delta;
+        shot.end=shot.end+delta;
+    }
     for(auto& d:drops) d.p=d.p+delta;
     if(dead()) playerPool=playerPool+delta;
     for(auto& pack:packs) if(pack.position) pack.position=*pack.position+delta;
@@ -78,7 +93,7 @@ void Encounter::rebase(Point delta) {
 }
 
 void Encounter::beginLevel(const MapStream& map,Point player) {
-    shot={};
+    shots.clear();
     enemies={};
     auto previous=roster;
     std::shuffle(roster.begin(),roster.end(),rng);
@@ -94,7 +109,8 @@ void Encounter::beginLevel(const MapStream& map,Point player) {
 void Encounter::placePacks(const MapStream& map,Point player,bool preview) {
     for(auto& pack:packs) pack.position.reset();
     if(preview) {
-        for(int i=0;i<int(packs.size());i++) packs[i].position=player+Point{(i-5)*.92f,.95f};
+        float middle=(packs.size()-1)*.5f;
+        for(int i=0;i<int(packs.size());i++) packs[i].position=player+Point{(i-middle)*1.14f,-2.8f};
         return;
     }
     // The first weapon is within walking distance during preparation. Later
@@ -372,14 +388,14 @@ void Encounter::pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Po
     if(!e.aggressive) e.wander=0;
 }
 
-void Encounter::hit(Enemy& e,Point origin,int amount,Strike move) {
+void Encounter::hit(Enemy& e,Point origin,int amount,Strike move,float visualDelay) {
     e.hp=std::max(0,e.hp-amount);
     Point wound=e.crawling?e.p+forward(e.yaw)*.46f:e.p;
-    bleed(wound,wound-origin,e.crawling?.37f:move>=Strike::BatSwing?1.23f:1.52f,!e.hp);
+    bleed(wound,wound-origin,e.crawling?.37f:move>=Strike::BatSwing?1.23f:1.52f,!e.hp,visualDelay);
     e.stun=move==Strike::BatSwing?.55f:.31f;
     e.source=e.attackBlend>.5f?e.attack:e.locomotion();
     e.sourceTime=e.attackBlend>.5f?e.attackTime:e.moving<.5f?e.idleTime:e.phase;
-    e.reactionTime=0;
+    e.reactionTime=-visualDelay;
     e.attackBlend=0;
     e.windup=0;
     if(e.hp>0)
@@ -401,16 +417,43 @@ void Encounter::hit(Enemy& e,Point origin,int amount,Strike move) {
 
 namespace {
 constexpr float blastRadius=3.4f;
+constexpr float gravity=9.81f;
+Vector3 trajectory(Vector3 start,Vector3 end,float flight,float age) {
+    float t=std::clamp(age,0.f,flight);
+    auto p=Vector3Lerp(start,end,t/flight);
+    p.y+=.5f*gravity*t*(flight-t);
+    return p;
+}
 }
 
-void Encounter::fire(const MapStream& map,Point player,const Walker& walker) {
+void Encounter::fire(const MapStream& map,Point player,const Walker& walker,const FirstPersonView* view) {
     auto item=walker.weapon();
     auto stats=walker.weaponAttack();
     auto muzzle=walker.muzzle();
     Point dir=walker.facing();
     float range=item==Weapon::Launcher?std::min(aimDistance,stats->reach):stats->reach;
+    int aimed=-1;
+    float hitDistance=0,flat=1;
+    bool groundHit=false;
+    if(view) {
+        muzzle=Vector3Transform(muzzle,view->hands);
+        auto ray=view->sight;
+        flat=hypotf(ray.direction.x,ray.direction.z);
+        dir={ray.direction.x/flat,ray.direction.z/flat};
+        aimed=hover(map,ray,&hitDistance);
+        range=stats->reach*flat;
+        if(auto ground=pickGround(map,ray);ground && distance(*ground-player)<range) {
+            range=distance(*ground-player);
+            groundHit=true;
+        }
+        if(item==Weapon::Launcher) {
+            if(aimed>=0) range=std::min(range,distance(enemies[aimed].p-player));
+            else if(!groundHit) range=stats->reach;
+        }
+    }
     // Clip the shot at the first obstruction, including shots aimed through a wall.
-    if(!map.clearPath(player,player+dir*range)) {
+    bool wall=!map.clearPath(player,player+dir*range);
+    if(wall) {
         float lo=0,hi=range;
         for(int i=0;i<12;i++) {
             float mid=(lo+hi)*.5f;
@@ -419,14 +462,23 @@ void Encounter::fire(const MapStream& map,Point player,const Walker& walker) {
         }
         range=lo;
     }
-    shot={item,{muzzle.x,muzzle.z},player+dir*range};
+    Shot shot{item,{muzzle.x,muzzle.z},player+dir*range};
+    shot.wall=wall;
     shot.height=muzzle.y-map.height(shot.start);
     shot.endHeight=1.15f;
+    if(view) {
+        shot.endHeight=view->sight.position.y+view->sight.direction.y*range/flat-map.height(shot.end);
+        shot.wall=wall || groundHit;
+    }
     if(item==Weapon::Launcher) {
-        shot.flight=.23f+range*.024f;
-        shot.endHeight=.18f;
+        shot.flight=.4f+range*.027f;
+        shot.endHeight=.065f;
+        shots.push_back(shot);
         return;
     }
+    // Damage is resolved at trigger contact. Stretch only the visible travel
+    // so even a close shot reads for a couple of frames.
+    constexpr float minFlight=.052f;
     Enemy* nearest=nullptr;
     float closest=range;
     for(auto& e:enemies) {
@@ -434,45 +486,190 @@ void Encounter::fire(const MapStream& map,Point player,const Walker& walker) {
         Point d=e.p-player;
         float depth=d.x*dir.x+d.z*dir.z;
         float side=fabsf(d.x*dir.z-d.z*dir.x);
+        if(view) {
+            // Single rounds follow the centre ray. The shotgun also catches
+            // nearby silhouettes inside its spread, including on slopes.
+            if(aimed>=0 && &e==&enemies[aimed] && hitDistance*flat<=range) {
+                if(item==Weapon::Shotgun) hit(e,player,stats->damage-int(hitDistance*5),Strike::Fire,minFlight);
+                nearest=&e;
+                closest=hitDistance*flat;
+                continue;
+            }
+            if(item!=Weapon::Shotgun || depth<=0 || depth>range || !map.clearPath(player,e.p)) continue;
+            float height=view->sight.position.y+view->sight.direction.y*depth/flat-map.height(e.p);
+            float vertical=std::max(0.f,fabsf(height-(e.crawling?.35f:1.f))-(e.crawling?.3f:.88f));
+            if(hypotf(side,vertical)<.32f+.25f*depth)
+                hit(e,player,stats->damage-int(depth*5),Strike::Fire,minFlight);
+            continue;
+        }
         float width=(e.crawling?.5f:.36f)+(item==Weapon::Shotgun?.25f*depth:0.f);
         if(depth<=0 || depth>range || side>width || !map.clearPath(player,e.p)) continue;
         if(depth<=closest) { nearest=&e; closest=depth; }
-        if(item==Weapon::Shotgun) hit(e,player,stats->damage-int(depth*5),Strike::Fire);
+        if(item==Weapon::Shotgun) hit(e,player,stats->damage-int(depth*5),Strike::Fire,minFlight);
     }
     if(nearest) {
+        shot.wall=false;
         shot.end=nearest->p;
         shot.endHeight=nearest->crawling?.35f:1.2f;
-        if(item!=Weapon::Shotgun) hit(*nearest,player,stats->damage,Strike::Fire);
+        if(view) {
+            shot.end=player+dir*closest;
+            shot.endHeight=view->sight.position.y+view->sight.direction.y*hitDistance-map.height(shot.end);
+        }
+    }
+    float speed=item==Weapon::BBGun?135.f:350.f;
+    shot.flight=std::max(minFlight,distance(shot.end-shot.start)/speed);
+    if(nearest && item!=Weapon::Shotgun) hit(*nearest,player,stats->damage,Strike::Fire,shot.flight);
+    shots.push_back(shot);
+    if(item==Weapon::Shotgun) {
+        shot.pellet=true;
+        shot.wall=false;
+        Point right{dir.z,-dir.x};
+        for(int i=1;i<=7;i++) {
+            float angle=i*2.4f,spread=.068f*sqrtf(float(i))*closest;
+            auto end=player+dir*closest+right*(spread*cosf(angle));
+            if(!map.clearPath(player,end)) continue;
+            auto pellet=shot;
+            pellet.end=end;
+            pellet.endHeight=std::max(.12f,shot.endHeight+spread*.44f*sinf(angle));
+            pellet.flight+=i*.002f;
+            shots.push_back(pellet);
+        }
     }
 }
 
-void Encounter::drawShot(const MapStream& map) const {
-    Vector3 a{shot.start.x,map.height(shot.start)+shot.height,shot.start.z};
-    Vector3 b{shot.end.x,map.height(shot.end)+shot.endHeight,shot.end.z};
-    Color light=shot.item==Weapon::BBGun?SKYBLUE:GOLD;
-    if(shot.age<.07f) DrawSphereEx(a,.105f,5,8,light);
-    if(shot.item!=Weapon::Launcher) {
-        DrawCylinderEx(a,b,.013f,.005f,5,light);
-    } else if(shot.age<shot.flight) {
-        float t=shot.age/shot.flight;
-        DrawSphereEx({a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t+9*t*(1-t),a.z+(b.z-a.z)*t},.12f,6,9,ORANGE);
-    } else {
-        float t=(shot.age-shot.flight)/.33f;
-        DrawSphereEx(b,(1-t)*1.2f,8,12,t<.35f?YELLOW:ORANGE);
-        DrawCircle3D(b,blastRadius*t,{1,0,0},90,ORANGE);
+void Encounter::drawShots(const MapStream& map,Camera camera) const {
+    if(shots.empty()) return;
+    auto view=Vector3Normalize(Vector3Subtract(camera.position,camera.target));
+    auto right=Vector3Normalize(Vector3CrossProduct(camera.up,view));
+    auto up=Vector3CrossProduct(view,right);
+    // Soft particles use the default shader after scene lighting. Keep the
+    // opaque depth test so smoke and flashes disappear behind buildings.
+    auto puff=[&](Vector3 p,float radius,Color color,float opacity) {
+        if(opacity<=0 || radius<=0) return;
+        auto edge=[&](float a) {
+            return Vector3Add(p,Vector3Add(Vector3Scale(right,radius*cosf(a)),Vector3Scale(up,radius*sinf(a))));
+        };
+        Vector3 prev=edge(0);
+        rlBegin(RL_TRIANGLES);
+        for(int i=1;i<=12;i++) {
+            auto next=edge(i*PI/6);
+            rlColor4ub(color.r,color.g,color.b,(unsigned char)(255*std::min(opacity,1.f)));
+            rlVertex3f(p.x,p.y,p.z);
+            rlColor4ub(color.r,color.g,color.b,0);
+            rlVertex3f(prev.x,prev.y,prev.z);
+            rlVertex3f(next.x,next.y,next.z);
+            prev=next;
+        }
+        rlEnd();
+    };
+    constexpr Color amber{255,152,49,255},hot{255,243,194,255},dust{155,139,119,255};
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    for(const auto& shot:shots) {
+        Vector3 a{shot.start.x,map.height(shot.start)+shot.height,shot.start.z};
+        Vector3 b{shot.end.x,map.height(shot.end)+shot.endHeight,shot.end.z};
+        float age=shot.age,impact=age-shot.flight;
+        bool launcher=shot.item==Weapon::Launcher,bb=shot.item==Weapon::BBGun;
+        auto axis=Vector3Normalize(Vector3Subtract(b,a));
+        if(launcher && impact<0) {
+            auto p=trajectory(a,b,shot.flight,age);
+            auto velocity=Vector3Scale(Vector3Subtract(b,a),1/shot.flight);
+            velocity.y+=gravity*(shot.flight*.5f-age);
+            axis=Vector3Normalize(velocity);
+            auto along=[&](float offset){return Vector3Add(p,Vector3Scale(axis,offset));};
+            DrawCylinderEx(along(-.10f),along(.045f),.052f,.052f,10,{65,70,53,255});
+            DrawCylinderEx(along(-.08f),along(-.05f),.055f,.055f,10,{201,150,61,255});
+            DrawCylinderEx(along(.045f),along(.11f),.052f,.018f,10,{150,143,119,255});
+        }
+        if(!bb && !shot.pellet && age<.155f) {
+            float flash=std::max(0.f,1-age/.046f);
+            float size=shot.item==Weapon::Shotgun?.42f:launcher?.21f:.29f;
+            if(flash>0) {
+                auto tip=Vector3Add(a,Vector3Scale(axis,size*flash));
+                puff(a,size*1.6f,amber,.72f*flash);
+                DrawCylinderEx(a,tip,size*.21f,.004f,7,Fade(hot,flash));
+                puff(Vector3Lerp(a,tip,.45f),size*.6f,hot,flash);
+            }
+            auto smoke=Vector3Add(a,Vector3Scale(axis,.12f+age*1.8f));
+            smoke.y+=age*.55f;
+            puff(smoke,.09f+age*1.6f,LIGHTGRAY,.42f*(1-age/.155f));
+        }
+        if(!launcher) {
+            // Short exposure streak with a tapered tail, never a muzzle-to-hit beam.
+            float t=age/shot.flight;
+            if(t<1) {
+                float head=.16f+.84f*t;
+                auto to=Vector3Lerp(a,b,head);
+                float span=std::min(.145f,(bb?.26f:1.35f)/std::max(.01f,Vector3Distance(a,b)));
+                auto from=Vector3Lerp(a,b,head-span);
+                float width=shot.pellet?.009f:bb?.014f:.019f;
+                if(Vector3DistanceSqr(from,to)>1e-8f)
+                    DrawCylinderEx(from,to,width*.18f,width,5,Fade(bb?LIGHTGRAY:hot,shot.pellet?.57f:.88f));
+                puff(to,width*3,bb?WHITE:hot,.8f);
+            }
+            if(shot.wall && impact>=0) {
+                auto p=Vector3Subtract(b,Vector3Scale(axis,impact*.85f));
+                p.y+=impact*.6f;
+                puff(p,.07f+impact, dust,.85f*(1-impact/.24f));
+            }
+        } else if(impact<0) {
+            for(int i=1;i<=6;i++) {
+                float lag=i*.011f;
+                if(lag<age) puff(trajectory(a,b,shot.flight,age-lag),.046f+lag,
+                                 LIGHTGRAY,.23f*(1-lag/.08f));
+            }
+        } else {
+            // Stable directions keep each particle on its own path at any frame rate.
+            float t=impact,fade=1-t/1.15f;
+            for(int i=0;i<15;i++) {
+                float angle=i*2.4f,speed=1.8f+.67f*(i%5);
+                Vector3 dir{cosf(angle),0,sinf(angle)};
+                auto cloud=Vector3Add(b,Vector3Scale(dir,speed*t/(1+1.65f*t)));
+                cloud.y+=t*(.45f+.48f*(i%6));
+                cloud.x+=.32f*t*t;
+                puff(cloud,.17f+(.68f+.12f*(i%4))*sqrtf(t),i%3?DARKGRAY:dust,fade);
+                if(i%3==0) {
+                    auto ground=Vector3Add(b,Vector3Scale(dir,blastRadius*(1-expf(-4*t))));
+                    ground.y+=.15f*t;
+                    puff(ground,.18f+.88f*t,dust,.65f*fade);
+                }
+                if(t<.43f) {
+                    auto spark=Vector3Add(b,Vector3Scale(dir,speed*2*t));
+                    spark.y+=t*(1.3f+i%5-gravity*.5f*t);
+                    if(spark.y>b.y) {
+                        auto tail=Vector3Lerp(b,spark,.81f);
+                        tail.y+=.075f*t;
+                        if(t>.001f) DrawCylinderEx(tail,spark,.005f,.018f,4,Fade(amber,1-t/.43f));
+                        puff(spark,.085f,hot,1-t/.43f);
+                    }
+                }
+            }
+            if(t<.32f) {
+                float heat=1-t/.32f;
+                for(int i=0;i<8;i++) {
+                    float r=.12f+(2+i%3)*t;
+                    Vector3 flame{b.x+r*cosf(i*2.4f),b.y+.13f+t*(1+2*(i%4)),b.z+r*sinf(i*2.4f)};
+                    puff(flame,.42f+1.45f*t,i%2?amber:ORANGE,heat);
+                    puff(flame,.29f+.55f*t,hot,heat*heat);
+                }
+                puff({b.x,b.y+.28f+2*t,b.z},1.6f,hot,heat*heat);
+            }
+        }
     }
+    rlDrawRenderBatchActive();
+    rlEnableDepthMask();
 }
 
-void Encounter::update(const MapStream& map,Point player,Walker& walker,float dt) {
+void Encounter::update(const MapStream& map,Point player,Walker& walker,float dt,const FirstPersonView* view) {
     advanceBlood(map,dt);
     immunity=std::max(0.f,immunity-dt);
     if(dead()) {
-        shot={};
+        shots.clear();
         deathAge+=dt;
         return;
     }
     if(victory) return;
-    if(shot.item!=Weapon::None) {
+    for(auto& shot:shots) {
         float before=shot.age;
         shot.age+=dt;
         if(shot.item==Weapon::Launcher && before<shot.flight && shot.age>=shot.flight) {
@@ -482,9 +679,17 @@ void Encounter::update(const MapStream& map,Point player,Walker& walker,float dt
                     hit(e,shot.end,guns[int(Weapon::Launcher)-int(Weapon::Pistol)].damage-int(20*gap),Strike::Fire);
             }
         }
-        if(shot.age>=shot.flight+(shot.item==Weapon::Launcher?.33f:.09f)) shot={};
     }
-    if(walker.atContact() && walker.ranged()) fire(map,player,walker);
+    shots.erase(std::remove_if(shots.begin(),shots.end(),[](const Shot& s) {
+        return s.age>=s.flight+(s.item==Weapon::Launcher?1.15f:s.wall?.24f:.11f);
+    }),shots.end());
+    // Advance existing reactions before firing, so a new shot and its visual
+    // reaction share the same time origin even at low frame rates.
+    for(auto& e:enemies) if(e.reaction!=ZombieMotion::Count) {
+        e.reactionTime+=dt;
+        if(e.hp>0 && e.reactionTime>=.5f) e.reaction=ZombieMotion::Count;
+    }
+    if(walker.atContact() && walker.ranged()) fire(map,player,walker,view);
     if(preparation>0) {
         preparation=std::max(0.f,preparation-dt);
         if(preparation>0) return;
@@ -510,10 +715,6 @@ void Encounter::update(const MapStream& map,Point player,Walker& walker,float dt
     }
     for(int i=0;i<waveSize();i++) {
         auto& e=enemies[i];
-        if(e.reaction!=ZombieMotion::Count) {
-            e.reactionTime+=dt;
-            if(e.hp>0 && e.reactionTime>=.5f) e.reaction=ZombieMotion::Count;
-        }
         if(e.hp==0) {
             if(e.defeated && !e.visible()) continue;
             if((e.respawn-=dt)<=0) {
@@ -561,7 +762,7 @@ void Encounter::prepare(Point player,float radius) {
         if(e.reaction!=ZombieMotion::Count) {
             bool returning=e.hp>0 && e.reactionTime>.35f;
             rigs[i]->react(returning?travel:e.source,returning?clock:sample(e.source,e.sourceTime),
-                           e.reaction,e.reactionTime);
+                           e.reaction,std::max(0.f,e.reactionTime));
             continue;
         }
         // Chain attacks from the previous resting pose without snapping the feet.
@@ -579,7 +780,7 @@ Encounter::Placement Encounter::placement(const MapStream& map,const Enemy& e) c
     return {{e.p.x,map.height(e.p)-sink,e.p.z},0};
 }
 
-int Encounter::hover(const MapStream& map,Ray ray) const {
+int Encounter::hover(const MapStream& map,Ray ray,float* hitDistance) const {
     int selected=-1;
     float nearest=1e9f;
     for(int i=0;i<capacity;i++) {
@@ -587,11 +788,13 @@ int Encounter::hover(const MapStream& map,Ray ray) const {
         if(!e.hp || !e.posed) continue;
         auto pose=placement(map,e);
         auto hit=rigs[i]->pick(ray,pose.position,e.yaw,pose.tilt);
-        if(hit.hit && hit.distance<nearest) {
+        if(hit.hit && hit.distance<nearest &&
+           (!hitDistance || map.clearPath({ray.position.x,ray.position.z},e.p))) {
             nearest=hit.distance;
             selected=i;
         }
     }
+    if(hitDistance) *hitDistance=nearest;
     return selected;
 }
 
@@ -613,7 +816,7 @@ void Encounter::drawPack(Supply type,Vector3 base) {
     };
     switch(type) {
     case Supply::Bat: case Supply::Machete: case Supply::Pistol: case Supply::Shotgun:
-    case Supply::BBGun: case Supply::Launcher: break; // Handled by drawPickup.
+    case Supply::BBGun: case Supply::Launcher: case Supply::Lewis: case Supply::Minimi: break; // Handled by drawPickup.
     case Supply::Bandage:
         DrawCylinder(base,.102f,.102f,.14f,20,ivory);
         DrawCylinder({base.x,base.y+.045f,base.z},.104f,.104f,.05f,20,green);
@@ -659,24 +862,25 @@ void Encounter::drawPack(Supply type,Vector3 base) {
     }
 }
 
-void Encounter::bleed(Point origin,Point direction,float height,bool lethal) {
+void Encounter::bleed(Point origin,Point direction,float height,bool lethal,float delay) {
     auto sample=[&](float a,float b){ return std::uniform_real_distribution<float>(a,b)(effectsRng); };
     float heading=atan2f(direction.x,direction.z);
     for(int i=0;i<(lethal?26:16);i++) {
         Point v=forward(heading+sample(-1.38f,1.38f))*sample(.55f,2.8f);
-        drops.push_back({origin,v,height+sample(-.09f,.09f),sample(-.65f,2.15f),sample(.012f,.037f)});
+        drops.push_back({origin,v,height+sample(-.09f,.09f),sample(-.65f,2.15f),sample(.012f,.037f),-delay});
     }
 }
 
 void Encounter::advanceBlood(const MapStream& map,float dt) {
     for(auto& d:drops) {
         d.age+=dt;
-        if(d.height<=0) continue;
+        if(d.height<=0 || d.age<=0) continue;
+        float step=std::min(d.age,dt);
         // Keep height relative to the terrain, including when the active tile changes.
         float base=map.height(d.p);
-        d.p=d.p+d.velocity*dt;
-        d.height+=base-map.height(d.p)+(d.vertical-4.905f*dt)*dt;
-        d.vertical-=9.81f*dt;
+        d.p=d.p+d.velocity*step;
+        d.height+=base-map.height(d.p)+(d.vertical-4.905f*step)*step;
+        d.vertical-=9.81f*step;
     }
     drops.erase(std::remove_if(drops.begin(),drops.end(),[](const Drop& d){return d.age>=3;}),drops.end());
 }
@@ -723,7 +927,7 @@ void Encounter::drawBlood(const MapStream& map,Point player,float radius) const 
     }
     rlTexCoord2f(0,0);
     rlEnd();
-    for(auto& d:drops) if(d.height>0 && distance(d.p-player)<radius+2) {
+    for(auto& d:drops) if(d.age>=0 && d.height>0 && distance(d.p-player)<radius+2) {
         Vector3 head=ground(d.p,d.height);
         Vector3 tail{head.x-.035f*d.velocity.x,head.y-.035f*d.vertical,head.z-.035f*d.velocity.z};
         DrawCylinderEx(head,tail,d.size,d.size*.22f,5,{188,8,16,255});
@@ -731,7 +935,6 @@ void Encounter::drawBlood(const MapStream& map,Point player,float radius) const 
 }
 
 void Encounter::draw(const MapStream& map,Point player,float radius,bool shadowPass) const {
-    if(!shadowPass && shot.item!=Weapon::None) drawShot(map);
     ViewBounds view;
     for(int i=0;i<int(packs.size());i++) {
         auto p=packs[i].position;
@@ -748,11 +951,11 @@ void Encounter::draw(const MapStream& map,Point player,float radius,bool shadowP
         if(!view.visible(e.p,pose.position.y,2.5f,2.5f,2.5f)) continue;
         Vector2 grade{};
         if(!e.hp) {
-            float amount=std::min(1.f,e.reactionTime*2);
+            float amount=std::clamp(e.reactionTime*2,0.f,1.f);
             grade.x=amount*(map.height(e.p+Point{.5f,0})-map.height(e.p-Point{.5f,0}));
             grade.y=amount*(map.height(e.p+Point{0,.5f})-map.height(e.p-Point{0,.5f}));
         }
-        bool flash=e.reaction!=ZombieMotion::Count && e.reactionTime<.075f;
+        bool flash=e.reaction!=ZombieMotion::Count && e.reactionTime>=0 && e.reactionTime<.075f;
         rigs[i]->drawWorld(pose.position,e.yaw,pose.tilt,flash,grade,shadowPass);
     }
 }
@@ -806,14 +1009,20 @@ void Encounter::radar(Camera camera,Point player,int minutes) const {
 void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen,int minutes) const {
     constexpr Color dark{17,30,37,234},pale{242,246,230,255},red{247,91,68,255};
     int w=GetScreenWidth(),h=GetScreenHeight();
+    auto behind=[&](Vector3 p) {
+        return camera.projection==CAMERA_PERSPECTIVE &&
+            Vector3DotProduct(Vector3Subtract(p,camera.position),Vector3Subtract(camera.target,camera.position))<.05f;
+    };
     if(immunity>.48f) DrawRectangle(0,0,w,h,Fade(red,(immunity-.48f)*.75f));
     for(auto& e:enemies) {
         if(!e.hp || (!e.aggressive && e.stun<=0) || distance(player-e.p)>15 ||
             !map.clearPath(player,e.p)) continue;
-        auto screen=GetWorldToScreen({e.p.x,map.height(e.p)+(e.crawling?1.08f:2.28f),e.p.z},camera);
+        Vector3 label{e.p.x,map.height(e.p)+(e.crawling?1.08f:2.28f),e.p.z};
+        if(behind(label)) continue;
+        auto screen=GetWorldToScreen(label,camera);
         int x=int(screen.x)-23,y=int(screen.y);
         DrawRectangle(x,y,46,7,dark);
-        DrawRectangle(x+1,y+1,44*e.hp/health(e.crawling),5,red);
+        DrawRectangle(x+1,y+1,std::min(44,44*e.hp/health(e.crawling)),5,red);
         if(e.windup>0) DrawRectangle(x,y+8,int(46*(1-e.windup/zombieContact)),4,GOLD);
     }
     if(!dead() && !victory) {
@@ -822,7 +1031,9 @@ void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen,
         for(const auto& pack:packs) {
             if(!pack.position || distance(*pack.position-player)>15) continue;
             Point p=*pack.position;
-            auto screen=GetWorldToScreen({p.x,map.height(p)+pack.height+.24f,p.z},camera);
+            Vector3 anchor{p.x,map.height(p)+pack.height+.24f,p.z};
+            if(behind(anchor) || (camera.projection==CAMERA_PERSPECTIVE && !map.clearPath(player,p))) continue;
+            auto screen=GetWorldToScreen(anchor,camera);
             int x=int(screen.x),y=int(screen.y);
             if(pack.weapon!=Weapon::None) {
                 const char* label=weaponNames[int(pack.weapon)];
@@ -871,6 +1082,11 @@ void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen,
 
 
 void testEncounter() {
+    Vector3 from{1,1.4f,2},to{3,.1f,14};
+    if(Vector3Distance(trajectory(from,to,.8f,0),from)>.001f ||
+       Vector3Distance(trajectory(from,to,.8f,.81f),to)>.001f ||
+       fabsf(trajectory(from,to,.8f,.4f).y-1.5348f)>.001f)
+        throw std::runtime_error("Incorrect grenade trajectory");
     Encounter game(41);
     Walker w;
     MapStream map(World{});
@@ -1056,7 +1272,8 @@ void testEncounter() {
         tick(20);
         if(e.hp!=80) throw std::runtime_error("Weapon hit after target moved away");
     }
-    for(auto item:{Weapon::Pistol,Weapon::BBGun,Weapon::Shotgun,Weapon::Launcher}) {
+    for(int i=int(Weapon::Pistol);i<int(Weapon::Count);i++) {
+        auto item=Weapon(i);
         setup({0,6});
         e.stun=3;
         auto& other=game.enemies[1];
@@ -1068,16 +1285,20 @@ void testEncounter() {
         w.equip(item);
         if(game.fight(w,map,{},0)!=Strike::Fire) throw std::runtime_error("No ranged attack");
         tick(1);
-        if(e.hp!=80) throw std::runtime_error("Shot before trigger");
+        if(e.hp!=(item==Weapon::Minimi?56:80)) throw std::runtime_error("Incorrect trigger timing");
         tick(10);
         if(item==Weapon::Launcher) {
             if(e.hp!=80 || other.hp!=80) throw std::runtime_error("Early explosion");
             game.rebase({-500,0});
             tick(30,{-500,0});
             if(e.hp || other.hp || game.kills!=2) throw std::runtime_error("Blast missed after rebase");
+            if(game.shots.size()!=1 || game.shots.front().age<game.shots.front().flight)
+                throw std::runtime_error("Missing blast animation");
+            tick(50,{-500,0});
+            if(!game.shots.empty() || game.kills!=2) throw std::runtime_error("Lingering or repeated blast");
         } else if(item==Weapon::Shotgun) {
             if(e.hp!=10 || other.hp!=10) throw std::runtime_error("Shotgun spread or falloff");
-        } else if(e.hp!=(item==Weapon::Pistol?35:64) || other.hp!=80)
+        } else if(e.hp!=80-w.weaponAttack()->damage || other.hp!=80)
             throw std::runtime_error("Incorrect single-target shot");
         if(outside.hp!=80) throw std::runtime_error("Stray ranged hit");
         setup({0,40});
@@ -1087,6 +1308,39 @@ void testEncounter() {
         tick(50);
         if(e.hp!=80) throw std::runtime_error("Shot exceeded range");
     }
+    // A missed centre ray must not fall back to a hit along the ground plane.
+    setup({0,6});
+    w.equip(Weapon::Pistol);
+    MouseLook mouse;
+    mouse.face({0,1});
+    mouse.turn({0,-230});
+    auto eyes=mouse.view({},0,w.stature());
+    game.fight(w,map,{});
+    for(int i=0;i<2;i++) {
+        w.update({},0,0,.04f,0,0,{0,1},true);
+        game.update(map,{},w,.04f,&eyes);
+    }
+    if(e.hp!=80 || game.shots.size()!=1 || game.shots.front().endHeight<10)
+        throw std::runtime_error("First-person shot ignored pitch");
+    // Hold the trigger for two cycles, then release it.
+    setup({0,10});
+    e.stun=3;
+    w.equip(Weapon::Lewis);
+    for(int i=0;i<12;i++) {
+        if(!w.attacking()) game.fight(w,map,{},0);
+        tick(1);
+    }
+    tick(12);
+    if(e.hp!=16 || w.attacking()) throw std::runtime_error("Incorrect Lewis burst or recovery");
+    setup({0,10});
+    e.stun=3;
+    w.equip(Weapon::Minimi);
+    for(int i=0;i<12;i++) {
+        if(!w.attacking()) game.fight(w,map,{},0);
+        tick(1);
+    }
+    tick(12);
+    if(e.hp!=8 || w.attacking()) throw std::runtime_error("Incorrect M249 burst or recovery");
     setup({3,4},true);
     w.equip(Weapon::Pistol);
     game.fight(w,map,{},0);
@@ -1167,7 +1421,8 @@ void testEncounter() {
     game.fight(w,map,{});
     tick(36);
     if(e.hp!=80) throw std::runtime_error("Weapon hit through wall");
-    for(auto item:{Weapon::Pistol,Weapon::Shotgun,Weapon::BBGun,Weapon::Launcher}) {
+    for(int i=int(Weapon::Pistol);i<int(Weapon::Count);i++) {
+        auto item=Weapon(i);
         setup({0,.86f});
         e.stun=2; // Keep the target behind the wall throughout the flight.
         w.equip(item);
