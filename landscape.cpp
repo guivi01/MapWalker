@@ -1,4 +1,5 @@
 #include "landscape.h"
+#include "lighting.h"
 #include <raylib.h>
 #include <rlgl.h>
 #include <array>
@@ -32,7 +33,7 @@ Crown<sides,rings> crownShape(int variant) {
 
 // Alternate branch tips and recesses, then rotate successive tiers so
 // the silhouette follows the branch structure instead of stacked cones.
-void pine(const Tree& tree,float ground) {
+void pine(const Tree& tree,float ground,unsigned foliageTint) {
     float h=tree.height;
     rlBegin(RL_TRIANGLES);
     rlTexCoord2f(float(Finish::Leaves),0);
@@ -47,10 +48,12 @@ void pine(const Tree& tree,float ground) {
                            base+(.13f*cosf(7.1f*k+layer)+(k%2?.35f:0))*r,
                            tree.p.z+spread*sinf(angle)};
         };
+        Color shade=GetColor(((31u+4*layer)<<24)|((76+7*layer)<<16)|((57+2*layer)<<8)|255);
+        if(foliageTint) shade=ColorLerp(shade,GetColor((foliageTint<<8)|255),.28f);
         for(int i=0;i<32;i++) {
             auto a=rim(i),b=rim(i+1);
             float y=base+h*.228f;
-            rlColor4ub(31+4*layer,76+7*layer,57+2*layer,255);
+            rlColor4ub(shade.r,shade.g,shade.b,255);
             rlNormal3f((a.x-tree.p.x)/r,.48f,(a.z-tree.p.z)/r);
             rlVertex3f(a.x,a.y,a.z);
             rlNormal3f(0,1,0);
@@ -62,6 +65,86 @@ void pine(const Tree& tree,float ground) {
             rlVertex3f(a.x,a.y,a.z);
             rlVertex3f(b.x,b.y,b.z);
             rlVertex3f(tree.p.x,base-.12f*r,tree.p.z);
+        }
+    }
+    rlTexCoord2f(0,0);
+    rlNormal3f(0,1,0);
+    rlEnd();
+}
+
+// A fan emerges from a narrow stem, folds along the ribs and splits
+// into fingers. Use fewer folds when the crown is small on screen.
+void fanPalm(const Tree& tree,float ground,bool close) {
+    float h=tree.height;
+    float radius=tree.radius();
+    if(close) for(int i=1;i<=22;i++) {
+        float t=i/23.f;
+        float r=radius*(1.08f-.41f*t);
+        DrawCylinder({tree.p.x,ground+h*.79f*t,tree.p.z},r*.95f,r,.067f,8,{132,108,81,255});
+    }
+    rlBegin(RL_TRIANGLES);
+    rlTexCoord2f(float(Finish::Leaves),0);
+    auto triangle=[](Vector3 a,Vector3 b,Vector3 c) {
+        for(auto v:{a,b,c,c,b,a}) rlVertex3f(v.x,v.y,v.z);
+    };
+    int fingers=close?11:7;
+    for(int i=0;i<35;i++) {
+        float a=(tree.seed%360)*DEG2RAD+i*2.39996f;
+        float x=cosf(a),z=sinf(a),age=i/34.f;
+        float angle=1.14f-age*2.11f;
+        float reach=std::min(h*.267f,3.45f)*(1+.08f*sinf(17*i));
+        auto leaf=[&](float t,float s,float fold) {
+            float along=reach*(t*cosf(angle)-.085f*s*s);
+            float side=reach*s*.32f;
+            float y=ground+h*.78f+reach*(t*sinf(angle)+.46f*t*(1-t)+fold-.10f*s*s);
+            return Vector3{tree.p.x+x*along-z*side,y,tree.p.z+z*along+x*side};
+        };
+        auto joint=leaf(.37f,0,0);
+        rlNormal3f(x*.4f,.75f,z*.4f);
+        rlColor4ub(115,126,63,255);
+        triangle(leaf(0,-.06f,0),leaf(0,.06f,0),joint);
+        for(int j=0;j<fingers;j++) {
+            float s=2.f*j/fingers-1,mid=s+1.f/fingers;
+            auto l=leaf(.76f-.095f*s*s,s,0);
+            auto r=leaf(.76f-.095f*(s+2.f/fingers)*(s+2.f/fingers),s+2.f/fingers,0);
+            auto tip=leaf(.99f-.19f*mid*mid+.04f*cosf(i+3.f*j),mid,-.037f);
+            float light=1.15f-.42f*age+(j%2?.07f:-.055f);
+            rlNormal3f(x*age-z*mid*.45f,.85f-age*.4f,z*age+x*mid*.45f);
+            rlColor4ub(80*light,131*light,61*light,255);
+            triangle(joint,l,r);
+            triangle(l,tip,r);
+        }
+    }
+    rlTexCoord2f(0,0);
+    rlNormal3f(0,1,0);
+    rlEnd();
+}
+
+// Tapered, arched leaves with a raised centre rib. The outer ring droops
+// below the crown and the younger inner leaves point upwards.
+void palm(const Tree& tree,float ground,Color green) {
+    float h=tree.height;
+    rlBegin(RL_TRIANGLES);
+    rlTexCoord2f(float(Finish::Leaves),0);
+    for(int i=0;i<19;i++) {
+        float angle=(tree.seed%360)*DEG2RAD+i*2.39996f;
+        float x=cosf(angle),z=sinf(angle),age=i/18.f;
+        float reach=.12f+.26f*age;
+        auto leaf=[&](float t,int side) {
+            float width=.047f*sinf(t*PI)*side;
+            float y=.78f+(.42f-.18f*age)*t-(.20f+.25f*age)*t*t-.42f*fabsf(width);
+            return Vector3{tree.p.x+h*(x*t*reach-z*width),ground+h*y,tree.p.z+h*(z*t*reach+x*width)};
+        };
+        auto shade=ColorBrightness(green,.15f-.38f*age);
+        rlColor4ub(shade.r,shade.g,shade.b,255);
+        for(int j=0;j<7;j++) {
+            float t=j/7.f,next=(j+1)/7.f;
+            for(int s:{-1,1}) {
+                auto a=leaf(t,0),b=leaf(next,0),c=leaf(next,s),d=leaf(t,s);
+                rlNormal3f(x*t*.65f-z*s*.35f,.85f,z*t*.65f+x*s*.35f);
+                // Wind both ways so leaves also appear in the reflection.
+                for(auto v:{a,b,c,a,c,d,c,b,a,d,c,a}) rlVertex3f(v.x,v.y,v.z);
+            }
         }
     }
     rlTexCoord2f(0,0);
@@ -86,31 +169,59 @@ void foliage(Vector3 pos,float width,float height,Color color,unsigned variant) 
 }
 }
 
-void drawTrees(const World& world,Point focus,Point back,float radius,bool cutaway,float zoom) {
+void drawTrees(const World& world,Point focus,Point back,float radius,bool cutaway,float zoom,const ViewBounds& view,float cameraSlope) {
     static constexpr Color greens[]={{82,129,54,255},{111,145,54,255},{54,119,72,255},
                                       {79,132,65,255},{128,151,66,255},{65,116,65,255}};
+    float focusHeight=world.terrain.at(focus);
     for(auto& tree:world.trees) {
         Point d=tree.p-focus;
         float h=tree.height,dist=d.x*d.x+d.z*d.z;
         if(dist>(radius+h*1.5f)*(radius+h*1.5f)) continue;
         float along=d.x*back.x+d.z*back.z;
         float ground=world.terrain.at(tree.p);
+        if(!view.visible(tree.p,ground+.5f*h,.53f*h,.6f*h+.22f,.53f*h)) continue;
         Vector3 foot{tree.p.x,ground-.22f,tree.p.z};
         float lateral=d.x*back.z-d.z*back.x;
-        float vertical=(world.terrain.at(focus)+1.3f+1.2f*along-ground-.64f*h)/1.56205f;
-        float clearance=(tree.conifer?.21f:.35f)*h+.45f;
+        float vertical=(focusHeight+1.3f+cameraSlope*along-ground-.64f*h)/hypotf(1,cameraSlope);
+        bool fan=tree.form==CrownType::FanPalm;
+        bool isPalm=fan || tree.form==CrownType::Palm;
+        bool narrow=tree.form==CrownType::Column;
+        float clearance=(narrow?.13f:tree.conifer?.21f:.35f)*h+.45f;
         bool obscures=cutaway && along>0 && vertical*vertical+lateral*lateral<clearance*clearance;
         // Keep a short visible stump at the solid obstacle when hiding foliage.
         DrawCylinder(foot,obscures?tree.radius()*.89f:h*.014f,tree.radius(),
-                     obscures?.96f:h*.64f+.22f,7,{100,75,51,255});
+                     obscures?.96f:h*(isPalm?.79f:.64f)+.22f,7,{100,75,51,255});
         if(obscures) continue;
         unsigned seed=tree.seed;
         if(tree.conifer) {
-            pine(tree,ground);
+            pine(tree,ground,world.foliage);
             continue;
         }
         Color green=greens[seed%6];
+        if(world.foliage) green=ColorLerp(green,GetColor((world.foliage<<8)|255),.48f);
         auto crown=zoom>95 || dist>110*110 ? foliage<5,3> : foliage<8,5>;
+        if(fan) { fanPalm(tree,ground,zoom<65 && dist<80*80); continue; }
+        if(isPalm) { palm(tree,ground,green); continue; }
+        if(narrow) {
+            for(int layer=0;layer<4;layer++) {
+                float width=(.115f-.014f*layer)*h;
+                crown({foot.x,ground+h*(.30f+.17f*layer),foot.z},width,.195f*h,
+                      ColorBrightness(green,-.31f+.055f*layer),seed+layer);
+            }
+            continue;
+        }
+        if(tree.form==CrownType::Round) {
+            // Broad domed crown over a forked trunk, with an open lower canopy.
+            crown({foot.x,ground+h*.755f,foot.z},.32f*h,.245f*h,green,seed);
+            for(unsigned i=0;i<5;i++) {
+                float a=(seed%360)*DEG2RAD+i*2*PI/5;
+                Vector3 tip{foot.x+.225f*h*cosf(a),ground+h*(.595f+.025f*(i%3)),foot.z+.225f*h*sinf(a)};
+                if(dist<80*80)
+                    DrawCylinderEx({foot.x,ground+.37f*h,foot.z},tip,h*.023f,h*.008f,5,{98,73,51,255});
+                crown(tip,h*.204f,h*.18f,ColorBrightness(green,-.20f+.035f*i),seed+i);
+            }
+            continue;
+        }
         crown({foot.x,ground+h*.746f,foot.z},.233f*h,.26f*h,green,seed);
         for(unsigned i=0;i<6;i++) {
             float a=(seed%360)*DEG2RAD+i*2.39996f;
@@ -152,10 +263,10 @@ void buildBanks(World& world) {
     }
 }
 
-void drawBanks(const World& world,Point focus,float radius) {
+void drawBanks(const World& world,Point focus,float radius,const ViewBounds& view) {
     for(auto& patch:world.banks) {
         auto [p,out,level,cluster]=patch;
-        if(hypotf(p.x-focus.x,p.z-focus.z)>radius+2) continue;
+        if(!view.visible(p,level,1,1,1) || hypotf(p.x-focus.x,p.z-focus.z)>radius+2) continue;
         if(patch.radius()>0) {
             auto rock=patch.stone();
             DrawSphereEx({rock.x,patch.centreY(),rock.z},patch.radius(),4,6,{120,114,95,255});

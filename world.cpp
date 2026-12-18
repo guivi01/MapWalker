@@ -1,3 +1,4 @@
+#include "facades.h"
 #include "architecture.h"
 #include <boost/property_tree/json_parser.hpp>
 #include <sstream>
@@ -198,7 +199,6 @@ static World parse(const string& xml,double lat,double lon,double scale=1,bool s
         throw runtime_error("Incomplete map response. Try again later.");
     World w;
     w.latitude=lat; w.longitude=lon; w.scale=scale; w.geographic=true;
-    importBuildings(w,doc.child("osm"),lat,lon);
     for(auto node:doc.child("osm").children("node")) {
         auto value=[&](const char* key) {return node.find_child_by_attribute("tag","k",key).attribute("v");};
         if(string(value("natural").value())!="tree") continue;
@@ -206,8 +206,16 @@ static World parse(const string& xml,double lat,double lon,double scale=1,bool s
         if(abs(p.x)>limit || abs(p.z)>limit) continue;
         unsigned seed=node.attribute("id").as_uint();
         float h=value("height").as_float();
-        w.trees.push_back({p,h>0?clamp(h,2.f,28.f):6.f+seed%6,seed,
-                           string(value("leaf_type").value())=="needleleaved"});
+        string leaf=value("leaf_type").value();
+        string species=string(value("genus").value())+" "+value("species").value()+" "+value("taxon").value();
+        auto named=[&](const char* name){ return species.find(name)!=string::npos; };
+        bool palm=named("Phoenix") || named("Washingtonia") || named("Cocos") ||
+                  named("Trachycarpus") || named("Arecaceae") || leaf=="palm";
+        bool column=named("Cupressus sempervirens") || named("Populus nigra Italica");
+        bool pine=leaf=="needleleaved" || named("Pinus") || named("Abies") || named("Picea");
+        auto form=palm?CrownType::Palm:column?CrownType::Column:pine?CrownType::Pine:CrownType::Default;
+        w.trees.push_back({p,h>0?clamp(h,2.f,28.f):6.f+seed%6,seed,form==CrownType::Pine,
+                           form,!leaf.empty() || species!="  ",h>0});
     }
     for(auto way:doc.child("osm").children("way")) {
         if(way.find_child_by_attribute("tag","k","building") || way.find_child_by_attribute("tag","k","building:part")) continue;
@@ -237,10 +245,37 @@ static World parse(const string& xml,double lat,double lon,double scale=1,bool s
             else if(tag("leisure")=="park" || tag("natural")=="wood" || tag("landuse")=="grass") addArea(w.parks,move(path));
         }
     }
+    importBuildings(w,doc.child("osm"),lat,lon);
     if(!section && w.blocks.empty() && w.roads.empty() && w.parks.empty() && w.water.empty())
         throw runtime_error("No supported map features here. Try a town centre.");
     plantParks(w);
-    if(!section) w.place();
+    if(w.plazaOrigin || w.concepcionOrigin) plantLagunaPlaza(w);
+    if(!section) {
+        w.place();
+        if(abs(lat-28.467531)<.000001 && abs(lon+16.246993)<.000001) {
+            for(Point p:Path{{10,117},{15,113},{7,122},{12,106}}) {
+                if(w.walkable(p)) { w.spawn=p; w.santaCruzView=true; break; }
+            }
+        }
+        // The Concepción shortcut uses the western neighbour of the
+        // cathedral cache. Start on the open, north side of the nave.
+        if(abs(lat-28.488871)<.0000005 && abs(lon+16.321307)<.0000005) {
+            for(const auto& b:w.blocks) if(b.id==119181568) {
+                for(Point offset:Path{{8,-17},{14,-20},{9,-19},{19,-21},{4,-22}}) {
+                    Point p=(b.lo+b.hi)*.5f+offset;
+                    if(w.walkable(p)) { w.spawn=p; w.concepcionView=true; break; }
+                }
+                break;
+            }
+        }
+        // At the cathedral preset start in Plaza de los Remedios, facing the portico.
+        if(abs(lat-28.488871)<.00001 && abs(lon+16.316197)<.00001) {
+            for(float distance:{9.f,7.f,11.f,5.f}) {
+                Point p=Point{-31.72f,-15.29f}-Point{.939f,.344f}*distance;
+                if(w.walkable(p)) { w.spawn=p; w.cathedralView=true; break; }
+            }
+        }
+    }
     return w;
 }
 
@@ -279,7 +314,11 @@ static World loadMap(double lat,double lon,double scale,bool section) {
     try {
         body=download(url,ways+extra+");out geom;",false);
     } catch(const GatewayError&) {
-        body=download(url,ways+");out geom;",false);
+        // The Cabildo and many large blocks are relations. Retain these
+        // on the lighter retry even when trees and entrances are omitted.
+        string buildings=nearTenerifeSurvey(lat,lon)
+            ? "rel[building]"+bbox : "";
+        body=download(url,ways+buildings+");out geom;",false);
     }
     World w=parse(body,lat,lon,scale,section);
     error_code ec;
@@ -293,7 +332,7 @@ static World loadMap(double lat,double lon,double scale,bool section) {
 
 World loadWorld(double lat,double lon) {
     auto world=loadMap(lat,lon,cos(lat*.017453292519943295),false);
-    loadTerrain(world,lat,lon,{});
+    loadScenery(world,{});
     buildLand(world);
     return world;
 }
@@ -303,7 +342,7 @@ World loadSection(double lat,double lon,double scale,const vector<Border>& borde
     streamCancel=&cancel;
     World world=loadMap(lat,lon,scale,true);
     if(cancel) throw runtime_error("Cancelled");
-    loadTerrain(world,lat,lon,borders);
+    loadScenery(world,borders);
     if(cancel) throw runtime_error("Cancelled");
     buildLand(world);
     return world;
@@ -346,9 +385,8 @@ static string download(string url,const string& query,bool search) {
     return body;
 }
 
-vector<Place> searchPlaces(const string& query) {
-    auto endpoint=getenv("MAPWALKER_PHOTON");
-    istringstream input(download(endpoint?endpoint:"https://photon.komoot.io/api/",query,true));
+static vector<Place> parsePlaces(const string& json) {
+    istringstream input(json);
     boost::property_tree::ptree root;
     vector<Place> places;
     try {
@@ -381,16 +419,40 @@ vector<Place> searchPlaces(const string& query) {
     }
     return places;
 }
+vector<Place> searchPlaces(const string& query) {
+    if(auto endpoint=getenv("MAPWALKER_PHOTON")) return parsePlaces(download(endpoint,query,true));
+    uint64_t hash=14695981039346656037ull;
+    for(unsigned char ch:query) hash=(hash^ch)*1099511628211ull;
+    string path="maps/search/"+to_string(hash)+".json";
+    {
+        ifstream file(path,ios::binary);
+        if(file) try {
+            auto places=parsePlaces(string(istreambuf_iterator<char>(file),{}));
+            if(!places.empty()) return places;
+        } catch(const runtime_error&) {}
+    }
+    string json=download("https://photon.komoot.io/api/",query,true);
+    auto places=parsePlaces(json);
+    if(!places.empty()) {
+        error_code ec;
+        filesystem::create_directories("maps/search",ec);
+        ofstream(path,ios::binary)<<json;
+    }
+    return places;
+}
 void testWorld() {
     testArchitecture();
+    testPlaza();
     testTerrain();
     auto garden=parse(R"(<osm>
         <node id="123" lat="0" lon="0"><tag k="natural" v="tree"/>
         <tag k="height" v="11"/><tag k="leaf_type" v="needleleaved"/></node>
+        <node id="124" lat=".0004" lon="0"><tag k="natural" v="tree"/>
+        <tag k="species" v="Phoenix canariensis"/></node>
         <way><nd lat="0" lon=".0002"/><nd lat="0" lon=".0005"/>
         <tag k="highway" v="footway"/><tag k="surface" v="paving_stones"/></way>
     </osm>)",0,0);
-    if(garden.trees.size()!=1 || !garden.trees[0].conifer || garden.trees[0].height!=11 ||
+    if(garden.trees.size()!=2 || garden.trees[1].form!=CrownType::Palm || !garden.trees[1].mappedType || !garden.trees[0].conifer || garden.trees[0].height!=11 ||
        garden.roads.size()!=1 || garden.roads[0].surface!=Finish::Paving)
         throw runtime_error("Mapped landscape regression");
     if(garden.walkable({}) || !garden.walkable(garden.spawn))

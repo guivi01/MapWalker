@@ -11,7 +11,7 @@ def check_model(path):
     assert magic == b'glTF' and version == 2 and size == len(data)
     doc = json.loads(data[20:20 + length])
     assert len(doc['skins'][0]['joints']) == 15
-    assert {a['name'] for a in doc['animations']} == {'Walk', 'Run', 'Crawl', 'Swipe', 'Slam', 'Bite', 'Rake', 'Snap', 'Recoil', 'Stagger', 'Flinch', 'Fall', 'Buckle', 'Collapse'}
+    assert {a['name'] for a in doc['animations']} == {'Walk', 'Run', 'Crawl', 'Swipe', 'Slam', 'Bite', 'Rake', 'Snap', 'Recoil', 'Stagger', 'Flinch', 'Fall', 'Buckle', 'Collapse', 'Idle', 'Rest'}
 
     def samples(index):
         accessor = doc['accessors'][index]
@@ -22,6 +22,7 @@ def check_model(path):
         stride = view.get('byteStride', 4*n)
         return [unpack_from('<' + 'f'*n, data, offset+i*stride) for i in range(accessor['count'])]
 
+    attacks = {}
     for clip in doc['animations']:
         moving = set()
         for channel in clip['channels']:
@@ -42,10 +43,25 @@ def check_model(path):
                 moving.add(doc['nodes'][target['node']]['name'])
         assert {'Arm.L', 'Arm.R', 'Thigh.L', 'Thigh.R', 'Head', 'Spine'} <= moving, moving
         if clip['name'] in ('Swipe','Slam','Bite','Rake','Snap'):
+            # Compare the entire upper body at contact and during wind-up.
+            keys = []
+            for channel in clip['channels']:
+                target = channel['target']
+                joint = doc['nodes'][target['node']]['name']
+                if target['path']=='rotation' and joint in ('Spine','Head','Arm.R','Arm.L','Forearm.R','Forearm.L'):
+                    poses = samples(clip['samplers'][channel['sampler']]['output'])
+                    keys.append((joint,tuple(round(x,3) for i in (8,14,19) for x in poses[i])))
+            attacks[clip['name']] = tuple(sorted(keys))
             assert len(times)==31 and abs(times[14][0]-14/30)<1e-5
         print(path.stem, clip['name'], round(times[-1][0], 3), 'seconds')
 
 
+    return attacks
+
 if __name__ == '__main__':
-    for name in ('Shiver', 'Haze', 'Chime', 'Shroud', 'Murk'):
-        check_model(Path(__file__).parent/'zombies'/(name+'.glb'))
+    library = {}
+    for name in ('Shiver', 'Haze', 'Chime', 'Shroud', 'Murk', 'MunicipalPatrol', 'MetropolitanResponse', 'RuralGuard'):
+        library[name] = check_model(Path(__file__).parent/'zombies'/(name+'.glb'))
+    for name in ('MunicipalPatrol','MetropolitanResponse','RuralGuard'):
+        for attack, signature in library[name].items():
+            assert signature and all(signature != other[attack] for key,other in library.items() if key != name), (name,attack)

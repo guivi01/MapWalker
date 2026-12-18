@@ -1,6 +1,7 @@
 #pragma once
 #include "world.h"
 
-void drawTrees(const World& world,Point focus,Point back,float radius,bool cutaway,float zoom);
+class ViewBounds;
+void drawTrees(const World& world,Point focus,Point back,float radius,bool cutaway,float zoom,const ViewBounds& view,float cameraSlope);
 void buildBanks(World& world);
-void drawBanks(const World& world,Point focus,float radius);
+void drawBanks(const World& world,Point focus,float radius,const ViewBounds& view);

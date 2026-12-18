@@ -1,0 +1,134 @@
+#pragma once
+#include "character.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+// A separate walker keeps selection previews independent of the paused run.
+class SurvivorPicker {
+    static constexpr int count=int(Survivor::Count);
+    std::array<RenderTexture2D,count> portraits{};
+    RenderTexture2D stage{};
+    Walker model;
+    int choice=0;
+    float angle=.32f;
+    bool walking=false;
+    static constexpr Color backdrop{19,34,44,255},tile{43,65,76,255},text{248,244,225,255},
+                           accent{133,236,186,255},muted{166,194,201,255};
+
+    void capture(RenderTexture2D target,bool portrait) {
+        BeginTextureMode(target);
+        ClearBackground(BLANK);
+        float y=portrait?1.73f*model.stature():1.04f;
+        Camera3D camera{{0,y+.3f,6},{0,y,0},{0,1,0},portrait?.56f:2.36f,CAMERA_ORTHOGRAPHIC};
+        BeginMode3D(camera);
+        model.draw(false,true);
+        EndMode3D();
+        EndTextureMode();
+    }
+    static void show(RenderTexture2D target,Rectangle dest) {
+        auto t=target.texture;
+        DrawTexturePro(t,{0,0,float(t.width),-float(t.height)},dest,{},0,WHITE);
+    }
+    static void centered(const char* label,int x,int y,int size,Color color) {
+        DrawText(label,x-MeasureText(label,size)/2,y,size,color);
+    }
+public:
+    bool active=false;
+    void open(Survivor current) {
+        active=true;
+        choice=int(current);
+        model=Walker{};
+        angle=.32f;
+        walking=false;
+    }
+    void prepare() {
+        if(!stage.id) {
+            stage=LoadRenderTexture(480,720);
+            SetTextureFilter(stage.texture,TEXTURE_FILTER_BILINEAR);
+            for(int i=0;i<count;i++) {
+                portraits[i]=LoadRenderTexture(216,192);
+                SetTextureFilter(portraits[i].texture,TEXTURE_FILTER_BILINEAR);
+                model.select(Survivor(i));
+                model.update({},0,0,0,0,0,{.18f,1});
+                capture(portraits[i],true);
+            }
+        }
+    }
+    void lineup() {
+        BeginDrawing();
+        ClearBackground(backdrop);
+        for(int i=0;i<count;i++) {
+            int x=80+160*(i%8),y=400*(i/8);
+            Walker figure;
+            figure.select(Survivor(i));
+            figure.update({},0,0,0,0,0,{.32f,1});
+            DrawEllipse(x,y+336,50,10,{10,23,32,255});
+            float offset=(640-x)*5.6f/800;
+            float mid=1.04f+(y+180-400)*5.6f/800;
+            Camera3D camera{{offset,mid,6},{offset,mid,0},{0,1,0},5.6f,CAMERA_ORTHOGRAPHIC};
+            BeginMode3D(camera);
+            figure.draw(false,true);
+            EndMode3D();
+            centered(survivorName(Survivor(i)),x,y+354,20,text);
+        }
+        EndDrawing();
+    }
+    void unload() {
+        if(!stage.id) return;
+        for(auto p:portraits) UnloadRenderTexture(p);
+        UnloadRenderTexture(stage);
+    }
+    void frame(Walker& player) {
+        prepare();
+        int w=GetScreenWidth(),h=GetScreenHeight();
+        int cell=std::min({(h-138)/4,(w-72)/6,184});
+        int x=(w-cell*6)/2,y=(h-cell*4)/2+10;
+        int cx=x+cell*5;
+        auto rect=[&](int i) {
+            return Rectangle{float(x+i%4*cell),float(y+i/4*cell),float(cell-8),float(cell-8)};
+        };
+        int hover=-1;
+        for(int i=0;i<count;i++) if(CheckCollisionPointRec(GetMousePosition(),rect(i))) hover=i;
+        bool click=IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+        if(click && hover>=0) choice=hover;
+        int step=IsKeyPressed(KEY_RIGHT)-IsKeyPressed(KEY_LEFT)+4*(IsKeyPressed(KEY_DOWN)-IsKeyPressed(KEY_UP));
+        choice=(choice+step+count)%count;
+        if(IsKeyPressed(KEY_SPACE)) walking=!walking;
+        float dt=std::min(.05f,GetFrameTime());
+        angle+=dt*2.3f*(IsKeyDown(KEY_E)-IsKeyDown(KEY_Q));
+        Point face{sinf(angle),cosf(angle)};
+        float stride=walking?Walker::walkSpeed*dt:0;
+        model.select(Survivor(choice));
+        model.update({},face.x*stride,face.z*stride,dt,0,0,face);
+        capture(stage,false);
+        BeginDrawing();
+        ClearBackground(backdrop);
+        DrawText("Choose your character",x,y-55,30,text);
+        int size=cell<135?16:19;
+        for(int i=0;i<count;i++) {
+            auto r=rect(i);
+            bool selected=i==choice;
+            DrawRectangleRounded(r,.11f,6,selected?accent:i==hover?Color{65,93,104,255}:tile);
+            int middle=int(r.x+r.width/2);
+            float ph=r.height-size-13,pw=ph*1.125f;
+            show(portraits[i],{middle-pw/2,r.y+4,pw,ph});
+            centered(survivorName(Survivor(i)),middle,int(r.y+r.height-size-5),size,selected?backdrop:text);
+        }
+        centered(survivorName(model.survivor()),cx,y-53,27,accent);
+        float sh=cell*3.3f;
+        DrawEllipse(cx,int(y+sh*.94f),cell*.63f,cell*.098f,{10,23,32,255});
+        show(stage,{cx-sh/3,y+0.f,sh*2/3,sh});
+        centered(walking?"Space   Stop":"Space   Walk",cx,int(y+cell*3.31f),16,muted);
+        Rectangle apply{float(cx-cell+10),float(y+cell*4-49),float(2*cell-20),41};
+        bool over=CheckCollisionPointRec(GetMousePosition(),apply);
+        DrawRectangleRounded(apply,.24f,6,over?text:accent);
+        centered("Select   [Enter]",cx,int(apply.y+11),18,backdrop);
+        DrawText("Arrows   Browse       Q / E   Rotate       Esc   Back",x,y+cell*4+12,16,muted);
+        if((over && click) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
+            player.select(model.survivor());
+            active=false;
+        } else if(IsKeyPressed(KEY_ESCAPE)) active=false;
+        EndDrawing();
+    }
+};

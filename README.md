@@ -2,13 +2,21 @@
 
 A C++17 walking prototype with an angled orthographic camera. Start MapWalker and choose **Offline district** for a fictional neighbourhood, select a city preset, or paste decimal latitude and longitude such as `51.5115, -0.128` and press Enter. You can also type or paste a place, landmark, postcode or street address. Press Enter to search, then click one of up to four matches or use Up/Down and Enter. Clear resets the field.
 
-Flux faces the mouse cursor. **W** moves forward toward the cursor, **S** moves backward, and **A** and **D** strafe to Flux’s left and right. Hold **Shift** to run. **Left-click** to attack. The green dot turns red over a zombie, even outside attack range.
+Flux faces the mouse cursor while you move independently. **W** moves up the screen, **A** left, **S** down and **D** right, even when you rotate the camera. Hold **Shift** to run. **Left-click** to attack. The green dot turns red over a zombie, even outside attack range.
 
-Rotate with Q/E and zoom with the wheel. Press C to toggle a close-up of Flux. Use Q/E to see the outfit from different angles. Hold [ or ] while walking or standing still to rotate the sun. Press M to open the menu and Escape to toggle it. Close the window to quit. Closing the game waits for pending requests. A map request can take 40 seconds, plus one lighter retry after HTTP 502 or 504.
+Rotate with Q/E and zoom with the wheel. Press C to toggle a close-up of Flux. Use Q/E to see the outfit from different angles. The 24-hour clock above the radar starts at 09:00. One real second advances one game minute during active play. Tap `[` to rewind 15 minutes or `]` to advance 15 minutes. Hold either key to move three game hours per second after a short delay. The clock pauses in the menu, while the game is unfocused and after victory or defeat. Changing the time affects lighting and leaves combat speed unchanged. Press M to open the menu and Escape to toggle it. Close the window to quit. Closing the game waits for pending requests. A map request can take 40 seconds, plus one lighter retry after HTTP 502 or 504.
+
+## Choose a character
+
+Open **Character** at the top of the places menu, either at startup or by pressing **M** during play. Click a portrait or use the arrow keys. Hold **Q/E** to turn the preview and press **Space** to toggle walking. Click **Select** or press **Enter** to confirm. **Esc** cancels. Resume the game or choose a location.
+
+Flux is the default. Cinder, Vex, Quartz, Zephyr, Onyx, Ember, Sable, Drift, Summit, Helix, Glint, Slate, Prism, Flint and Volt share the same movement, combat and health rules. Switching preserves your current gear, health and progress. Your character stays selected across restarts and location changes until you close the game.
+
+Run `MapWalker --smoke roster` in an empty directory to capture the selector and the full-body lineup as `roster.png` and `lineup.png`.
 
 ## Search
 
-Submitting a text query sends it to [Photon](https://github.com/komoot/photon) at https://photon.komoot.io/api/. Searches require internet access. No queries are sent while typing. Set MAPWALKER_PHOTON to a trusted Photon-compatible search endpoint to change providers. Selecting a match loads the map around its coordinates. Coordinate entry bypasses Photon. The default game font has limited support for non-Latin text.
+Submitting a new text query sends it to [Photon](https://github.com/komoot/photon) at https://photon.komoot.io/api/. Successful nonempty results are saved in `maps/search/` and reused for the same query, including offline. Saved results can reveal searched addresses. Custom Photon endpoints bypass this cache. No queries are sent while typing. Set MAPWALKER_PHOTON to a trusted Photon-compatible search endpoint to change providers. Selecting a match loads the map around its coordinates. Coordinate entry bypasses Photon. The default game font has limited support for non-Latin text.
 
 ## Carrying equipment
 
@@ -21,7 +29,20 @@ Run `MapWalker --smoke bat` or `MapWalker --smoke machete` in separate empty dir
 | Baseball bat | 65 | 1.73 m | 1.37 m | 0.88 s |
 | Machete | 45 | 1.54 m | 1.24 m | 0.58 s |
 
-The bat sweeps across the body and stuns for 0.55 seconds. The machete slashes down from above and stuns for 0.31 seconds. Each swing can hit one zombie at the halfway point. Run `MapWalker --preview-weapons` in an empty directory to capture both standing and low attacks at 30 fps.
+Flux steps into a two-handed bat sweep that stuns for 0.55 seconds. The machete cuts diagonally from the shoulder and stuns for 0.31 seconds. Against crawlers, Flux bends his knees and lowers the swing. Each swing can hit one zombie at the halfway point. Run `MapWalker --preview-weapons` in an empty directory to capture both standing and low attacks at 30 fps.
+
+## Ranged weapons
+
+Collect a gold-labelled weapon with **F**. Use its number key to re-equip it. Aim with the cursor and left-click once per shot. Ammo is unlimited. You keep collected weapons between waves until you restart or change locations.
+
+| Key | Weapon | Damage | Range | Time per shot |
+| --- | --- | ---: | ---: | ---: |
+| **4** | Pistol | 45 | 30 m | 0.36 s |
+| **5** | Shotgun | 40–100 | 12 m | 0.87 s |
+| **6** | BB gun | 16 | 18 m | 0.16 s |
+| **7** | Grenade launcher | 67–135 | 27 m | 1.35 s |
+
+Pistol and BB shots stop at the first zombie in their path. The shotgun hits a cone of zombies and deals more damage up close. Grenades arc toward the clicked spot and explode after a short flight. They damage zombies within 3.4 metres, with the strongest effect at the centre. Cover blocks shots and blast damage. Run `MapWalker --smoke guns` in an empty directory to capture the four models in `gun4.png` through `gun7.png`.
 
 ## Flux's unarmed strikes
 
@@ -35,7 +56,11 @@ Clear ten levels on your chosen map. Each level starts with eight seconds to col
 
 Level 1 has five zombies. Each new level adds one zombie and increases movement speed by 5% of base speed. Upright zombies gain 10 HP and 2 damage per level, while crawlers gain 6 HP and 1 damage. Level 10 has 14 zombies moving at 145% of base speed.
 
-Zombies spawn on open ground with a clear path to you, typically 8 to 14 metres away. In cramped areas they can appear closer. Zombies that lose contact for eight seconds can reappear nearby with their remaining health. They chase when they have a clear path within 14 metres. Hold Shift to sprint away or break contact behind a building. Red bars show nearby enemy health. A yellow bar fills as a zombie winds up. Standing zombies swipe, slam or bite. Crawlers rake with one arm or snap forward. Zombies switch moves on consecutive attempts. Move out of range or land a strike to interrupt it.
+Zombies spread out across nearby streets and open ground, typically 16 to 53 metres away. Cramped areas can bring them closer. Roamers spot you within 14 metres, patrols within 11 metres and guards near supplies within 8 metres. All need a clear line of sight to start chasing. Losing sight of you lets them resume their routines. If you walk over 115 metres away they can relocate to the new area with their remaining health.
+
+The radar rotates with the camera. Gold squares mark weapons, green crosses show health packs and red dots mark zombies. A ring around a zombie means it is chasing you. The radar covers 55 metres and keeps distant enemies on its rim. Run `MapWalker --smoke patrol` for an overview of a live wave.
+
+Hold Shift to sprint away or break contact behind a building. Red bars show nearby enemy health. A yellow bar fills as a zombie winds up. Standing zombies swipe, slam or bite. Crawlers rake with one arm or snap forward. Zombies switch moves on consecutive attempts. Move out of range or land a strike to interrupt it.
 
 Confirmed hits spray blood in the direction of the blow. Droplets land on the terrain and clear after three seconds. A pool spreads beneath each fallen character. Zombie pools recede during the last second before the body disappears. Flux's pool stays until the encounter resets. Run `MapWalker --preview-blood` in an empty folder to capture two combat examples at 30 fps.
 
@@ -57,7 +82,7 @@ Look for green crosses within 15 metres. Walk within 1.5 metres of a pack and pr
 | First aid case | 40 HP |
 | Trauma bag | 50 HP |
 
-Every level replaces unused supplies with a fresh set of five single-use packs, a bat and a machete near Flux where space permits. Run `MapWalker --smoke packs` or `MapWalker --smoke level` in an empty directory to capture the supply models or level start in `smoke.png`.
+Every level reshuffles the five single-use packs and six weapons. Look for one weapon within 5 to 9 metres of the level start. The remaining weapons and health packs are scattered up to 45 metres away, sometimes around corners. Tight spaces can bring supplies closer together. Run `MapWalker --smoke packs` or `MapWalker --smoke level` in an empty directory to capture the supply models or level start in `smoke.png`.
 
 ## Continuous walking
 
@@ -71,11 +96,47 @@ Run `MapWalker --smoke edge` for an offline screenshot across a section join. Ru
 
 ## Map data
 
+### Local scenery
+
+While elevation loads for each real map section, MapWalker checks `maps/streets/` for saved street photos. On a miss, the game sends the section centre to [KartaView](https://kartaview.org/doc/faq) and requests up to four public, blurred images from its CDN. This can happen even for an older saved map. No account or token is required. The photo requests share a five-second timeout. Set `MAPWALKER_STREETS_OFFLINE=1` to allow cached photos only. A custom Overpass endpoint disables street sampling. The demo stays offline.
+
+MapWalker runs [CLIP ViT-B/32](https://huggingface.co/Xenova/clip-vit-base-patch32) locally during map loading. It compares wide and tight crops from both sides of the street with descriptions of architectural features and tree shapes. The scores are cached by photo content in `maps/streets/*.clip2`. A repeat visit can skip both downloading and running the model. The game never uploads photos for analysis.
+
+Strong matches influence nearby visible objects within 85 metres in the camera direction. Possible features include brick or stone sash windows, iron balconies, projecting bays, stucco terraces, curtain walls, and gables on low buildings with an inferred pitched roof. Tree forms include palms, pines, columnar trees and broad rounded crowns. Mapped tree types, explicit wall finishes, building footprints, heights and tagged roof shapes take priority. These are estimates of appearance. They cannot verify an individual species, architectural period or exact correspondence between a photograph and a building. Ambiguous views retain the procedural defaults and local colour sampling.
+
+Where heading, field of view and GPS accuracy are available, it also tests wall visibility and warps suitably framed photographs onto up to eight walls per section. This assumes a level camera 1.8 m above ground. Cars, vegetation, lighting, GPS error and unknown camera tilt can affect results. When the field of view is missing, direction matching assumes 80 degrees and exact wall projection is skipped. Insufficient evidence leaves the generated scenery in place.
+
+Press **F8** for image credits. Street photographs and rectified textures are [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) from KartaView contributors under the [KartaView terms](https://kartaview.org/terms). Retain attribution and share-alike licensing when sharing adapted imagery.
+
+Each `.kv` file stores the selected JPEGs, source credits and camera metadata for one section, or a record of no eligible coverage. Failed requests can be retried on later visits. These files reveal visited locations and have no automatic expiry. Move a file out of the folder to refresh that section. `--fetch LAT LON` reports cache status, sample and projected wall counts, and RGB values (zero means no colour estimate). `--check-facades` verifies texture orientation on the GPU.
+
+Run `MapWalker --smoke scenery` to render a synthetic comparison street. `--fetch LAT LON` also reports how many photos were classified, how many used cached scores and how many objects received an inferred form.
+
+### Building with local vision
+
+Windows x64 builds fetch the SHA-256 checked ONNX Runtime 1.22.0 archive and quantized image model during CMake configuration. These files are copied next to the executable along with the label vectors and licenses. For an offline rebuild, retain `build/ort.zip` and `build/vision.onnx`. Other platforms can enable `-DMAPWALKER_VISION=ON -DORT_ROOT=/path/to/onnxruntime` with a matching native runtime. Set `-DMAPWALKER_VISION=OFF` for a build without the classifier.
+
+The game needs no Python installation. To change the labels, update `assets/scenery_labels.py` and the matching indices in `vision.cpp`, then bump the score cache suffix. With NumPy, ONNX Runtime and tokenizers installed, run `python assets/scenery_labels.py build` with the same model repository's `tokenizer.json` and `onnx/text_model_quantized.onnx` saved as `build/tokenizer.json` and `build/text.onnx`. The script verifies both hashes and generates `assets/scenery.bin`.
+
+### Street maps
+
 Selecting an uncached place sends a 500 m square bounding box, and walking near edges automatically sends nearby uncached bounding boxes to the [VK Maps Overpass service](https://maps.vk.com/osm/tools/overpass/) by default. Set MAPWALKER_OVERPASS to a trusted Overpass interpreter URL to change providers. Public servers may reject requests or be unavailable. See [server policies](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances) before wider deployment. Use a dedicated provider or your own instance for production.
 
 The game keeps successful XML responses in maps/ under the working directory. Return to the same coordinates to play offline. New maps use the .v2.xml suffix. Older .xml maps still work offline but may lack building parts. To refresh a place, move both versions for those coordinates out of maps/ before selecting it. This cache reveals which coordinates you visited.
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License. The offline district is generated locally.
+
+## La Laguna and Santa Cruz de Tenerife
+
+Choose **Iglesia de la Concepción** for a view from the pedestrian square, or **Catedral de La Laguna** for Plaza de los Remedios. Choose **Santa Cruz de Tenerife** to start on Plaza de España facing the Cabildo. Walk away or zoom in to leave the opening camera view. The [municipal history of the Cabildo](https://www.santacruzdetenerife.es/web/noticias-y-agenda/cronista-oficial/cronicas/detalle-cronica/bic-xxii-cabildo-insular) and [Plaza de España](https://www.santacruzdetenerife.es/web/servicios-municipales/atencion-ciudadana/omic/noticias/noticia/plaza-espana) informed the arcades, clock tower, monument and colonnades.
+
+La Concepción has three naves, chapel roofs, a timber gallery and a square stone tower with four clock faces, an open bell stage and an octagonal lookout. The [Canary Islands education service](https://www3.gobiernodecanarias.org/medusa/ecoescuela/recursosdigitales/files/formidable/6/parroquia-de-la-concepcion-la-laguna.pdf) describes the church and its tower. The upper arcade reaches approximately 28 m in the game, with a roof and cross above it. The [tower description](https://blogdesemi.blogspot.com/2011/03/torre-de-la-concepcion.html) informed the arrangement of openings. The municipal guides to [Nava](https://turismo.aytolalaguna.es/palacio-de-nava/), [Salazar](https://turismo.aytolalaguna.es/palacio-salazar/) and [Lercaro](https://turismo.aytolalaguna.es/palacio-lercaro/) informed the historic street treatments.
+
+Building footprints, floor counts and construction years derive from the [Dirección General del Catastro, Ministerio de Hacienda, Spain](https://www.catastro.hacienda.gob.es/INSPIRE/Buildings/38/38023-SAN%20CRISTOBAL%20DE%20LA%20LAGUNA/A.ES.SDGC.BU.38023.zip), author and owner of the INSPIRE building data for La Laguna (38023) and [Santa Cruz de Tenerife (38900)](https://www.catastro.hacienda.gob.es/INSPIRE/Buildings/38/38900-SANTA%20CRUZ%20DE%20TENERIFE/A.ES.SDGC.BU.38900.zip). MapWalker combines these records with OpenStreetMap. Where several cadastral buildings fit one large unnamed block, the game can separate the houses and courtyards. Elsewhere it retains the mapped outlines and uses the dominant floor count to fill missing levels. Building heights, roof profiles, colours, balconies, windows and street furniture are estimates. The survey covers both municipalities. Buildings with no mapped outline can appear where their survey footprints clear existing buildings, water and roads. Small outbuildings are simplified or omitted. Street maps still stream in 500 m sections as you move, and uncached sections need a network connection.
+
+CMake copies `assets/tenerife.bin` beside the executable. To update it with Python 3.10+, pyproj and Shapely 2.1+, run `python assets/laguna_survey.py A.ES.SDGC.BU.38023.zip A.ES.SDGC.BU.38900.zip` and rebuild. Run `MapWalker --check-district` from the directory containing the nine cached `maps/*.v2.xml` sections to check the building meshes without network access.
+
+Select **Catedral de La Laguna, Tenerife** to start in the plaza facing the cathedral. The opening view widens to include the lantern and both belfries. Walk away or zoom in to return to normal framing. MapWalker uses the OpenStreetMap outline for collision and an original exterior model based on [the municipal tourism photograph](https://turismo.aytolalaguna.es/iglesia-catedral-de-san-cristobal-de-la-laguna/). The plaza includes fan palms, paired benches, stone-edged flower beds and a paved approach. The opposite street uses the mapped building footprints with custom windows, shopfronts and the Ateneo facade. The [plaza reference](https://airial.travel/attractions/spain/la-laguna/plaza-de-los-remedios-CZCvTgNj) informed the finishes. Tower heights, furnishings and facade details are visual approximations. Run `MapWalker --check-laguna` to check the spawn and project the cathedral mesh into the opening camera without opening a window.
 
 ## Elevation and slopes
 
@@ -95,7 +156,9 @@ The importer in architecture.cpp reads [OpenStreetMap Simple 3D Buildings](https
 
 Tagged height takes priority over estimates from floor counts and roof levels. The generator uses roof shape, height, angle, orientation and direction where supported. Flat, gabled, skillion, hipped, pyramidal, gambrel, mansard, cone and dome forms are approximations. Irregular footprints may have simplified ridges. Mapped colours tint the surface and material tags select its texture. Mapped entrance nodes position doors when they coincide with an outline vertex.
 
-Missing information comes from building use, a Paris-specific style, and stable variations based on the OSM identifier. Window spacing, door styling, arches and trim are generated. Fine trim is hidden at wider zoom. These are stylised meshes without photographic textures or external landmark models. The game does not yet model interiors, coastlines or bridge crossings.
+When tags are missing, MapWalker compares buildings of similar use within 120 metres in the loaded section. It uses the median of at least three floor-count estimates and a majority of at least two matching material or roof tags. Only original map data contributes to these estimates. Mapped building parts can inherit wall finishes from the parent outline.
+
+Regional defaults cover the Paris, London, Edinburgh, Aberdeen, San Francisco, Tokyo and Tenerife areas. These are approximate geographic zones. Examples include painted siding and projecting bays, stone and sash windows, standing-seam roofs, ceramic cladding and balcony railings. Elsewhere, building use and nearby tagged examples guide the design. Colour variations are seeded by building ID. Windows, balconies and trim are procedural, and fine detail is hidden at wider zoom. The game does not download street photographs or external landmark models. The game does not yet model interiors, coastlines or bridge crossings.
 
 Run `MapWalker --fetch 48.853 2.3499` to see counts of rendered sections, tagged roof shapes, explicit heights, courtyard holes and entrance matches for a location.
 
@@ -103,7 +166,7 @@ Run `MapWalker --fetch 48.853 2.3499` to see counts of rendered sections, tagged
 
 The desktop GLSL 3.30 shaders in lighting.cpp generate stone, brick, plaster, timber, concrete, slate, terracotta, standing-seam metal and glass finishes in metres. Material selection uses mapped tags when available and architectural defaults elsewhere. These are generated textures, so the game needs no imagery downloads.
 
-Sunlight has a manually adjustable compass direction and fixed elevation. It does not use the local clock. A 3072 by 3072 filtered depth map captures building shells, trees and the player. Hidden building sections continue casting shadows when the camera cuts them away. Window and trim panels receive light but do not cast individual shadows. Shadow detail decreases as the camera zooms out. If shader or depth target initialisation fails, the game logs a warning and uses unlit colours.
+The game clock drives the light direction, elevation and colour. Dawn and dusk fall around 06:00 and 18:00 in every location. Moonlight, cool shadows and scattered warm windows keep night scenes visible. Run `MapWalker --smoke night` to preview the radar and lighting at 22:00. A 3072 by 3072 filtered depth map captures building shells, trees and the player. Hidden building sections continue casting shadows when the camera cuts them away. Window and trim panels receive light but do not cast individual shadows. Shadow detail decreases as the camera zooms out. If shader or depth target initialisation fails, the game logs a warning and uses a screen tint for nightfall.
 
 ## Landscape
 
@@ -117,7 +180,7 @@ Run `MapWalker --smoke pond` for a hidden offline garden screenshot or `MapWalke
 
 ## Build and check
 
-Install raylib 6, libcurl, libpng, Boost.PropertyTree headers and pugixml. Use CMake 3.20+ and a C++17 compiler. On this Windows machine the Release build uses these PowerShell commands from the project root.
+Install raylib 6, libcurl, libpng, libjpeg-turbo 3 (TurboJPEG), Boost.PropertyTree headers and pugixml. Use CMake 3.20+ and a C++17 compiler. On this Windows machine the Release build uses these PowerShell commands from the project root.
 
 ```powershell
 cmake -S . -B build -A x64 -DCMAKE_TOOLCHAIN_FILE=E:/Development/Libraries/vcpkg/scripts/buildsystems/vcpkg.cmake -DCMAKE_PREFIX_PATH=E:/Development/Libraries/raylib-6.0_win64_msvc16
@@ -131,13 +194,15 @@ On other desktops with the CMake packages installed use `cmake -S . -B build -DC
 
 
 
+Run `MapWalker --benchmark` in an empty directory to measure uncapped frame times in the offline street, pond and overview scenes. Each view warms up for six frames and measures 36 frames at 1280 by 800, then saves a screenshot. The reported render and shadow times measure CPU submission, including any driver waits. They are not GPU timer queries. The benchmark excludes live encounters and network downloads. Normal play retains the 60 FPS limit.
+
 Run `MapWalker --check-layers` with a graphics context available to check road and footpath pixels across 24 camera positions, angles and zoom settings. For visual inspection, `MapWalker --smoke 48.853 2.3499 0.58 115` captures Paris with yaw in radians and an orthographic view height in metres.
 
 Run `MapWalker --check-lighting` to verify opposing sunlight directions, shadow contrast and a textured stone wall on the GPU. An optional final argument to `--smoke` sets the sun angle in radians. For example, `MapWalker --smoke 48.853 2.3499 -1.05 180 -2.15` shows a wide view of the cathedral.
 
 ## Editing Flux
 
-Flux walks at 1.8 m/s and runs at 5.6 m/s with Shift held. The game adjusts foot placement to the local slope and drives four spring sections per coat tail from the stride and turn rate. For a repeatable visual check, run `MapWalker --preview-gait` in an empty output directory. It writes 165 frames named `gait000.png` through `gait164.png` at 30 frames per second, including a turn and stop.
+Flux walks at 1.8 m/s and runs at 5.6 m/s with Shift held. Flux shortens his stride when moving sideways or backwards and shifts his weight before strikes. The game adjusts foot placement to the local slope and drives four spring sections per coat tail from the stride and turn rate. For a repeatable visual check, run `MapWalker --preview-gait` in an empty output directory. It writes 165 frames named `gait000.png` through `gait164.png` at 30 frames per second, including a turn and stop.
 
 Open `assets/Flux.blend` and press Space to preview the basic joint rig. Edit the meshes and viewport material colours, keeping each mesh parented to its original joint. Apply modifiers before exporting. The game drives its own walk and run cycles in `character.cpp`.
 
@@ -152,7 +217,7 @@ The game embeds the generated mesh. Players don't need Blender. Run `MapWalker -
 
 ## Zombie library
 
-Open `ZombieGallery.cmd` beside the Windows executable or run `MapWalker --zombies`. Use **1**, **2** and **3** for Walk, Run and Crawl. Preview standing attacks with **4** Swipe, **5** Slam and **6** Bite. Use **7** Rake and **8** Snap for crawling attacks. Press **Tab** to switch to reactions. Use **1** Recoil, **2** Stagger and **3** Flinch for hits, or **4** Fall, **5** Buckle and **6** Collapse for deaths. Hold **Q/E** to rotate, **Space** to pause and **Esc** to leave. The gallery runs separately from the live map.
+Open `ZombieGallery.cmd` beside the Windows executable or run `MapWalker --zombies`. Press **P** to toggle between all eight characters and a close-up of the three officers. Use **1**, **2** and **3** for Walk, Run and Crawl. Preview standing attacks with **4** Swipe, **5** Slam and **6** Bite. Use **7** Rake and **8** Snap for crawling attacks. Press **Tab** to switch to reactions. Use **1** Recoil, **2** Stagger and **3** Flinch for hits, or **4** Fall, **5** Buckle and **6** Collapse for deaths. Select **7** Idle for standing guards or **8** Rest for stationary crawlers. Hold **Q/E** to rotate, **Space** to pause and **Esc** to leave. The gallery runs separately from the live map.
 
 | Character | Walk | Run | Crawl |
 | --- | --- | --- | --- |
@@ -161,9 +226,14 @@ Open `ZombieGallery.cmd` beside the Windows executable or run `MapWalker --zombi
 | Chime | Stiff shuffle with arms extended | Short, rigid strides | Low two-handed pull |
 | Shroud | Lurching stride | Lunging sprint | Long alternating reaches |
 | Murk | Heavy shoulder sway | Stomping charge | Wide, swaying crawl |
+| Municipal Patrol | Left arm reaching | Quick uneven pursuit | Asymmetric hand pulls |
+| Metropolitan Response | Bent-arm stride | Forward-leaning rush | Short, braced pulls |
+| Rural Guard | Uneven arm swing | Heavy pursuit | Long alternating pulls |
 
-Each file in `assets/zombies` pairs an editable Blender rig with a GLB containing three movement loops, five attacks, three hit reactions and three deaths. Each attack lasts one second, with contact at frame 14 of 30. Open a Blender file, select the armature and choose an action in the Dope Sheet's Action Editor. The timeline starts at zero and defaults to the Walk length. Set the end frame to the last key of the selected action to preview the whole loop. Export all actions with vertex colours at 30 fps. Running `blender --background --factory-startup --python-exit-code 1 --python assets/zombies.py` regenerates and overwrites all five pairs. Rebuild to copy the GLBs beside the executable.
+Each level shuffles the eight character types. Any officer can appear from level one, and a full set appears once the wave has at least eight zombies. The three officers keep the same five attack slots, with different poses and timing around the shared contact frame. Municipal Patrol uses a backhand, diagonal hammer blow, collar grab, sideways rake and side snap. Metropolitan Response uses an elbow hook, two-arm shove, clinch bite, straight rake and forward snap. Rural Guard uses a rising swipe, two-fist chop, twisting bite, upward rake and twisting snap.
+
+Each file in `assets/zombies` pairs an editable Blender rig with a GLB containing three movement loops, two idle loops, five attacks, three hit reactions and three deaths. Each attack lasts one second, with contact at frame 14 of 30. Open a Blender file, select the armature and choose an action in the Dope Sheet's Action Editor. The timeline starts at zero and defaults to the Walk length. Set the end frame to the last key of the selected action to preview the whole loop. Export all actions with vertex colours at 30 fps. Running `blender --background --factory-startup --python-exit-code 1 --python assets/zombies.py` regenerates and overwrites all eight pairs. Append `-- MunicipalPatrol MetropolitanResponse RuralGuard` to rebuild only the officers. Rebuild to copy the GLBs beside the executable.
 
 The game uses one `Zombie` per independently posed instance with an active graphics context. Call `load` once with the kind and a compatible shader, `pose` with the motion and elapsed seconds, and `draw` with a position and heading in degrees. The caller controls translation. Keep the shader alive until the instances are destroyed.
 
-Run `python assets/test_zombies.py` to verify all 70 exported clips. With a graphics context, `MapWalker --check-zombies` renders one PNG per mode. `MapWalker --preview-zombies` writes 672 numbered PNGs at 24 fps. Use `MapWalker --preview-reactions` for just the 288 hit and death frames. Run these commands in an empty output directory.
+Run `python assets/test_zombies.py` to verify all 128 exported clips and compare officer attacks. Run `MapWalker --check-officers` for close-ups of the three new rigs. With a graphics context, `MapWalker --check-zombies` renders one PNG per mode. `MapWalker --preview-zombies` writes 768 numbered PNGs at 24 fps. Use `MapWalker --preview-reactions` for just the 288 hit and death frames. Run these commands in an empty output directory.

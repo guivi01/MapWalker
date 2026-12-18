@@ -5,8 +5,16 @@
 
 class MapStream;
 
-enum class Strike { LeftPunch, RightPunch, LeftKick, RightKick, LeftStomp, RightStomp, BatSwing, MacheteSlash };
-enum class Weapon { None, BaseballBat, Machete };
+enum class Survivor {
+    Flux, Cinder, Vex, Quartz, Zephyr, Onyx, Ember, Sable,
+    Drift, Summit, Helix, Glint, Slate, Prism, Flint, Volt, Count
+};
+const char* survivorName(Survivor id);
+
+enum class Strike { LeftPunch, RightPunch, LeftKick, RightKick, LeftStomp, RightStomp, BatSwing, MacheteSlash, Fire };
+enum class Weapon { None, BaseballBat, Machete, Pistol, Shotgun, BBGun, Launcher, Count };
+inline constexpr const char* weaponNames[]={"Fists","Bat","Machete","Pistol","Shotgun","BB gun","Launcher"};
+static_assert(std::size(weaponNames)==int(Weapon::Count));
 
 struct WeaponAttack {
     Strike move;
@@ -15,8 +23,15 @@ struct WeaponAttack {
 };
 inline constexpr WeaponAttack batSwing{Strike::BatSwing,.88f,1.73f,1.37f,65};
 inline constexpr WeaponAttack macheteSlash{Strike::MacheteSlash,.58f,1.54f,1.24f,45};
+inline constexpr WeaponAttack guns[]={
+    {Strike::Fire,.36f,30,30,45}, {Strike::Fire,.87f,12,12,100},
+    {Strike::Fire,.16f,18,18,16}, {Strike::Fire,1.35f,27,27,135}
+};
+static_assert(std::size(guns)==int(Weapon::Count)-int(Weapon::Pistol));
 
 class Walker {
+    static void testRig(Survivor id);
+    Survivor identity=Survivor::Flux;
     float impactAge=2, hitSide=1, hitFront=1;
     bool lowHit=false, fatal=false;
     Weapon equipped=Weapon::None;
@@ -35,13 +50,19 @@ class Walker {
     Section tails[2][4];
     std::vector<Vector3> pose, normals;
 public:
+    Survivor survivor() const { return identity; }
+    void select(Survivor id) { identity=id; }
+    float stature() const;
     static constexpr float fallDuration=1.35f;
     void takeHit(Point attackerOffset,bool low,bool lethal);
     bool reacting() const { return fatal || impactAge<.53f; }
     bool fallen() const { return fatal && impactAge>=fallDuration; }
     void equip(Weapon item) { if(!attacking()) equipped=item; }
     Weapon weapon() const { return equipped; }
+    bool ranged() const { return equipped>=Weapon::Pistol; }
+    Vector3 muzzle() const;
     const WeaponAttack* weaponAttack() const {
+        if(ranged()) return &guns[int(equipped)-int(Weapon::Pistol)];
         return equipped==Weapon::BaseballBat?&batSwing:equipped==Weapon::Machete?&macheteSlash:nullptr;
     }
     bool targetsCrawler() const {
@@ -57,7 +78,7 @@ public:
     bool atContact() const { return contact; }
     Strike currentStrike() const { return strike; }
     void update(Vector3 base, float dx, float dz, float dt, float slopeX, float slopeZ, Point look={});
-    void draw() const;
+    void draw(bool shadowPass,bool studio=false) const;
     static void drawPickup(Weapon item,Vector3 base);
     friend void testWalker();
 };

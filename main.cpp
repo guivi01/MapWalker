@@ -1,7 +1,10 @@
 #include "navigation.h"
+#include "facades.h"
+#include "architecture.h"
 #include "encounter.h"
 #include "zombies.h"
 #include "character.h"
+#include "survivor_picker.h"
 #include "lighting.h"
 #include "streaming.h"
 #include <unordered_map>
@@ -98,14 +101,42 @@ struct LandBuilder {
         }
     }
 };
-void buildLand(World& w) { LandBuilder{w}.build(); buildBanks(w); }
+void buildLand(World& w) {
+    LandBuilder{w}.build();
+    if(w.plazaOrigin || w.concepcionOrigin) paveLagunaPlaza(w);
+    buildBanks(w);
+    w.landBatches.clear();
+    for(size_t first=0;first<w.land.size();) {
+        size_t limit=first<w.baseCount?w.baseCount:w.land.size();
+        size_t end=min(first+16,limit);
+        Vertex lo=w.land[first].a,hi=lo;
+        for(size_t i=first;i<end;i++) {
+            const auto& f=w.land[i];
+            for(auto v:{f.a,f.b,f.c}) {
+                lo.p.x=min(lo.p.x,v.p.x); hi.p.x=max(hi.p.x,v.p.x);
+                lo.p.z=min(lo.p.z,v.p.z); hi.p.z=max(hi.p.z,v.p.z);
+                lo.y=min(lo.y,v.y); hi.y=max(hi.y,v.y);
+            }
+        }
+        w.landBatches.push_back({first,end,{(lo.p+hi.p)*.5f,(lo.y+hi.y)*.5f},
+                                          {(hi.p-lo.p)*.5f,(hi.y-lo.y)*.5f}});
+        first=end;
+    }
+}
 
-static void ground(const World& w,bool shadowPass=false) {
-    drawLand(w.land,w.baseCount,shadowPass);
+static void ground(const World& w) {
+    drawLand(w,false,ViewBounds{});
 }
 
 static float slopeFor(float zoom) {
     return .32f+.88f*clamp((zoom-3)/10,0.f,1.f);
+}
+constexpr float lagunaYaw=-1.52f,lagunaZoom=96;
+constexpr float concepcionYaw=2.17f,concepcionZoom=75;
+static float plazaBlend(const World& world,Point player,float zoom) {
+    if(!world.concepcionView && !world.santaCruzView) return 0;
+    return clamp(1-length(player-world.spawn)/31.f,0.f,1.f)*
+           clamp((zoom-25)/(concepcionZoom-25),0.f,1.f);
 }
 static Camera3D cameraAt(Point player,Point back,float zoom,float y=0) {
     return {at(player+back*300,y+1+300*slopeFor(zoom)),at(player,y+1),{0,1,0},zoom,CAMERA_ORTHOGRAPHIC};
@@ -124,6 +155,12 @@ static int checkLayers() {
         BeginDrawing();
         ClearBackground(BLACK);
         BeginMode3D(cam);
+        // A translated neighbouring section must agree with the active
+        // camera even when the two tiles use different elevation origins.
+        Point offset{500,-500};
+        ViewBounds adjacent(offset,37);
+        if(!adjacent.visible(Point{}-offset,-37,1,1,1) ||
+           adjacent.visible({},0,1,1,1)) ++errors;
         ground(w);
         EndMode3D();
         Image frame=LoadImageFromScreen();
@@ -226,11 +263,15 @@ static int checkWater() {
     return reflected>100 && changed>500?0:1;
 }
 
-static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,float zoom,bool shadowPass,bool reflection=false) {
-    float cameraSlope=slopeFor(zoom);
+static float drawRadius(float zoom) {
+    return .5f*zoom*hypotf(float(GetScreenWidth())/GetScreenHeight(),hypotf(1,1/slopeFor(zoom)));
+}
+
+static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,const PhotoLayer& photos,float zoom,bool shadowPass,bool reflection=false) {
+    float cameraSlope=slopeFor(zoom)-plazaBlend(stream.active(),p,zoom)*160/300;
     bool visible=!shadowPass && !reflection;
     float y=stream.height(p);
-    float radius=.5f*zoom*hypotf(float(GetScreenWidth())/GetScreenHeight(),hypotf(1,1/cameraSlope));
+    float radius=drawRadius(zoom);
     auto& active=stream.active();
     unordered_map<int64_t,const World*> owners;
     // Complete all ground layers before drawing objects that cross a seam.
@@ -240,17 +281,22 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
         float dy=w.terrain.seaLevelOffset-active.terrain.seaLevelOffset;
         float reach=radius+limit+abs(dy-y)/cameraSlope+(shadowPass?170.f:60.f);
         if(abs(local.x)>reach || abs(local.z)>reach) continue;
+        ViewBounds view(offset,dy);
         rlPushMatrix();
         rlTranslatef(offset.x,dy,offset.z);
-        if(pass==0) ground(w,shadowPass);
+        if(pass==0) drawLand(w,shadowPass,view);
         else {
-            drawTrees(w,local,back,radius,visible,zoom);
-            drawBanks(w,local,radius);
+            drawTrees(w,local,back,radius,visible,zoom,view,cameraSlope);
+            drawBanks(w,local,radius,view);
             for(auto& b:w.blocks) {
                 if(w.geographic && b.id) {
                     auto owner=owners.emplace(b.id,&w).first;
                     if(owner->second!=&w) continue;
                 }
+                Point half=(b.hi-b.lo)*.5f;
+                // Include roof overhangs, foundations and facade trim.
+                float top=b.ground+b.height;
+                if(!view.visible(b.lo+half,(top+b.foundation)*.5f,half.x+2,(top-b.foundation)*.5f+2,half.z+2)) continue;
                 if(shadowPass) {
                     // Camera cutaways never change the physical shadow casters.
                     drawBuilding(b,true,false);
@@ -264,7 +310,7 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
                                                               local+back*((diff+b.height)/cameraSlope))) {
                     continue;
                 }
-                drawBuilding(b,false,visible && zoom<85);
+                drawBuilding(b,false,visible && zoom<85,&photos);
             }
         }
         rlPopMatrix();
@@ -284,15 +330,17 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
         disc(1.12f,.10f,ink);
         disc(.96f,.13f,mint);
     }
-    encounter.draw(stream,p,radius);
-    walker.draw();
+    encounter.draw(stream,p,radius,shadowPass);
+    walker.draw(shadowPass);
 }
 
 static bool button(int x,int y,int width,const char* label) {
     Rectangle box{float(x),float(y),float(width),40};
     bool hover=CheckCollisionPointRec(GetMousePosition(),box);
     DrawRectangleRounded(box,.25f,5,hover?paper:mint);
-    DrawText(label,x+14,y+11,18,ink);
+    int font=18;
+    while(font>12 && MeasureText(label,font)>width-20) --font;
+    DrawText(label,x+10,y+20-font/2,font,ink);
     return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 static void eraseLast(string& text) {
@@ -333,8 +381,104 @@ static void editQuery(string& field) {
     if(IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) eraseLast(field);
 }
 
+// Frame the whole cathedral on arrival. Blend back to the usual player-centred
+// view as the player walks away, turns the camera or zooms in.
+static Camera3D streetCamera(const World& world,Point player,Point back,float zoom,float elevation) {
+    if(world.concepcionView || world.santaCruzView) {
+        float blend=plazaBlend(world,player,zoom);
+        player=player-back*((world.santaCruzView?43:12)*blend);
+        auto cam=cameraAt(player,back,zoom,elevation);
+        cam.position.y-=blend*160;
+        return cam;
+    }
+    if(world.cathedralView) {
+        float proximity=clamp(1-length(player-world.spawn)/32.f,0.f,1.f);
+        float facing=clamp(2*(back.x*sinf(lagunaYaw)+back.z*cosf(lagunaYaw))-1,0.f,1.f);
+        player=player-back*(34*proximity*facing*clamp((zoom-25)/(lagunaZoom-25),0.f,1.f));
+    }
+    return cameraAt(player,back,zoom,elevation);
+}
+
+static void checkLagunaView(const World& world) {
+    Point back{sinf(lagunaYaw),cosf(lagunaYaw)};
+    auto camera=streetCamera(world,world.spawn,back,lagunaZoom,world.terrain.at(world.spawn));
+    float low=1,high=0;
+    int count=0;
+    for(auto& b:world.blocks) if(b.id==78229891) {
+        for(auto& f:b.shell) for(auto v:{f.a,f.b,f.c}) {
+            auto p=GetWorldToScreenEx(at(v.p,v.y),camera,1280,800);
+            if(!(p.x>0 && p.x<1280 && p.y>0 && p.y<800)) throw runtime_error("Cathedral outside opening view");
+            low=min(low,p.y/800);
+            high=max(high,p.y/800);
+        }
+        count=int(b.shell.size());
+    }
+    if(count<1000 || !world.walkable(world.spawn)) throw runtime_error("Missing cathedral or obstructed plaza");
+    int palms=0,benches=0,beds=0;
+    for(auto& tree:world.trees) if(tree.form==CrownType::FanPalm) ++palms;
+    for(auto& b:world.blocks) {
+        if(b.kind=="bench") ++benches;
+        if(b.kind=="planter") ++beds;
+    }
+    if(!world.plazaOrigin || !benches || !beds) throw runtime_error("Missing plaza fixtures");
+    cout<<"Plaza fan palms "<<palms<<"   benches "<<benches<<"   planted beds "<<beds<<endl;
+    cout<<"Cathedral triangles "<<count<<"   screen height range "<<low<<" to "<<high<<endl;
+}
+
+// Offline audit of the nine overlapping 500 m cache files. Count each
+// address only once, even if the outline crosses a streaming boundary.
+static void checkDistrict() {
+    constexpr double lat=28.488871,lon=-16.316197;
+    double scale=cos(lat*.017453292519943295);
+    unordered_map<int64_t,float> heights;
+    int parcels=0,tiles=0;
+    for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++) {
+        double y=lat-j*500/111320.,x=lon+i*500/(111320.*scale);
+        string file="maps/"+to_string(y)+", "+to_string(x)+".v2.xml";
+        pugi::xml_document xml;
+        if(!xml.load_file(file.c_str())) throw runtime_error("Missing district cache "+file);
+        World w;
+        w.scale=scale;
+        importBuildings(w,xml.child("osm"),y,x);
+        for(auto& b:w.blocks) {
+            Point centre=(b.lo+b.hi)*.5f+Point{500.f*i,500.f*j};
+            if(abs(centre.x)>500 || abs(centre.z)>500) continue;
+            if(b.shell.empty() || !isfinite(b.height) || b.height<=0) throw runtime_error("Invalid district mesh");
+            for(auto& f:b.shell) for(auto v:{f.a,f.b,f.c})
+                if(!isfinite(v.p.x+v.p.z+v.y)) throw runtime_error("Invalid district vertex");
+            if(!heights.emplace(b.id,b.height).second) continue;
+            if(b.id>=1000000000000LL) ++parcels;
+            if(b.covering==Finish::Tile) ++tiles;
+            if(b.id==119181568 && (!w.concepcionOrigin || b.shell.size()<1500 || b.height<28))
+                throw runtime_error("Missing Concepcion belfry");
+        }
+    }
+    if(!heights.count(119181568) || !heights.count(78229891) || !parcels)
+        throw runtime_error("Incomplete historic centre");
+    cout<<heights.size()<<" unique volumes, "<<parcels<<" cadastral subdivisions, "<<tiles<<" tiled roofs"<<endl;
+}
+
+static void testClock() {
+    GameClock clock(1439);
+    clock.update(1,0);
+    if(clock.minuteOfDay()!=0 || clock.sky().daylight!=0) throw runtime_error("Midnight rollover");
+    clock.update(.1,-1);
+    if(clock.minuteOfDay()!=1425) throw runtime_error("Clock rewind");
+    clock.update(.25,1);
+    clock.update(4,1);
+    if(clock.minuteOfDay()!=720 || clock.sky().daylight!=1) throw runtime_error("Clock fast forward");
+    if(GameClock(360).sky().twilight<.9f || GameClock(1080).sky().twilight<.9f)
+        throw runtime_error("Missing twilight");
+}
+
 static int run(int argc,char** argv) {
-    if(argc==2 && string(argv[1])=="--test") { testWorld(); testStream(); testWalker(); testEncounter(); testNavigation(); return 0; }
+    if(argc==2 && string(argv[1])=="--check-district") { checkDistrict(); return 0; }
+    if(argc==2 && string(argv[1])=="--test-survivors") { testWalker(); return 0; }
+    if(argc==2 && string(argv[1])=="--check-laguna") {
+        checkLagunaView(loadWorld(28.488871,-16.316197));
+        return 0;
+    }
+    if(argc==2 && string(argv[1])=="--test") { testClock(); testFacades(); testWorld(); testStream(); testWalker(); testEncounter(); testNavigation(); return 0; }
     if(argc==4 && string(argv[1])=="--check-stream") { checkStream(stod(argv[2]),stod(argv[3])); return 0; }
     if(argc==4 && string(argv[1])=="--fetch") {
         auto w=loadWorld(stod(argv[2]),stod(argv[3]));
@@ -343,12 +487,17 @@ static int run(int argc,char** argv) {
             parts+=b.part; shapes+=b.mappedShape; heights+=b.mappedHeight;
             holes+=int(b.holes.size()); doors+=int(b.entrances.size());
         }
+        cout<<"Surveyed buildings "<<w.surveyedBuildings<<endl;
         cout<<"Parts "<<parts<<"   tagged roofs "<<shapes<<"   tagged heights "<<heights
             <<"   courtyards "<<holes<<"   mapped entrances "<<doors<<endl;
         auto& grid=w.terrain.grid;
         auto [low,high]=minmax_element(grid.begin(),grid.end());
         cout<<"Terrain "<<(w.terrain.available?"DEM":"flat")<<"   metres "<<*low+w.terrain.seaLevelOffset
             <<" to "<<*high+w.terrain.seaLevelOffset<<"   triangles "<<w.land.size()<<endl;
+        cout<<"KartaView "<<w.sampleStatus<<"   samples "<<w.photoCredits.size()<<"   projected "<<w.photos.size()
+            <<"   walls "<<hex<<w.masonry<<"   foliage "<<w.foliage<<dec<<endl;
+        cout<<"Vision "<<w.visionStatus<<"   styled buildings "<<w.styledBuildings
+            <<"   styled trees "<<w.styledTrees<<endl;
         cout<<w.source<<"   buildings "<<w.blocks.size()<<"   roads "<<w.roads.size()<<endl;
         return 0;
     }
@@ -359,10 +508,12 @@ static int run(int argc,char** argv) {
     }
     if(argc==2) {
         string command=argv[1];
+        if(command=="--check-officers") return zombieGallery(false,true,false,true);
         if(command=="--preview-reactions") return zombieGallery(true,false,true);
         if(command=="--zombies" || command=="--preview-zombies" || command=="--check-zombies")
             return zombieGallery(command=="--preview-zombies",command=="--check-zombies");
     }
+    bool benchmark=argc==2 && string(argv[1])=="--benchmark";
     bool gait=argc==2 && string(argv[1])=="--preview-gait";
     bool guardPreview=argc==2 && string(argv[1])=="--preview-guard";
     bool weaponPreview=argc==2 && string(argv[1])=="--preview-weapons";
@@ -373,28 +524,35 @@ static int run(int argc,char** argv) {
     int lastMove=-1;
     bool bloodPreview=argc==2 && string(argv[1])=="--preview-blood";
     bool checkBattle=argc==2 && string(argv[1])=="--check-battle";
-    bool levelPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="level";
+    bool nightPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="night";
+    bool patrolPreview=nightPreview || (argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="patrol");
+    bool levelPreview=patrolPreview || (argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="level");
     bool packPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="packs";
-    bool smoke=bloodPreview || checkBattle || combat || gait || (argc>=2 && string(argv[1])=="--smoke");
+    bool gunPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="guns";
+    bool smoke=benchmark || bloodPreview || checkBattle || combat || gait || (argc>=2 && string(argv[1])=="--smoke");
     bool checkLight=argc==2 && string(argv[1])=="--check-lighting";
     bool waterCheck=argc==2 && string(argv[1])=="--check-water";
-    bool check=waterCheck || checkLight || (argc==2 && string(argv[1])=="--check-layers");
+    bool checkPhotos=argc==2 && string(argv[1])=="--check-facades";
+    bool check=checkPhotos || waterCheck || checkLight || (argc==2 && string(argv[1])=="--check-layers");
     SetConfigFlags(FLAG_MSAA_4X_HINT|FLAG_WINDOW_RESIZABLE|((smoke || check)?FLAG_WINDOW_HIDDEN:0));
     InitWindow(1280,800,"MapWalker");
     if(!IsWindowReady()) return 1;
     if(check) {
-        int result=waterCheck?checkWater():checkLight?checkLighting():checkLayers();
+        int result=checkPhotos?checkFacades():waterCheck?checkWater():checkLight?checkLighting():checkLayers();
         CloseWindow();
         return result;
     }
     SetWindowMinSize(800,600);
-    SetTargetFPS(60);
+    if(!benchmark) SetTargetFPS(60);
     SetExitKey(KEY_NULL);
     World world=demo();
     Point player{};
     float yaw=.58f,zoom=22,previousZoom=22;
     Walker walker;
-    bool menu=true;
+    bool menu=!benchmark;
+    SurvivorPicker picker;
+    bool previewRoster=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="roster";
+    if(previewRoster) picker.open(Survivor::Helix);
     if(smoke && argc>=4) {
         world=loadWorld(stod(argv[2]),stod(argv[3]));
         player=world.spawn;
@@ -417,9 +575,14 @@ static int run(int argc,char** argv) {
         yaw=2.58f;
     } else if(levelPreview) {
         menu=false;
+        if(patrolPreview) zoom=64;
+    } else if(gunPreview) {
+        menu=false;
+        zoom=2.9f;
+        yaw=-1.17f;
     } else if(packPreview) {
         menu=false;
-        zoom=5.f;
+        zoom=7.f;
         yaw=0;
     } else if(combat) {
         player={0,0};
@@ -438,12 +601,29 @@ static int run(int argc,char** argv) {
         player=walker.weapon()==Weapon::None?Point{21,-17}:Point{};
         zoom=2.8f;
         menu=false;
+    } else if(smoke && argc==3 && string(argv[2])=="scenery") {
+        world=World{};
+        world.source="Scenery preview";
+        world.roads.push_back({{{-100,0},{100,0}},6});
+        addArea(world.parks,{{-40,3},{40,3},{40,22},{-40,22}});
+        CrownType forms[]={CrownType::Palm,CrownType::Pine,CrownType::Column,CrownType::Round};
+        Front fronts[]={Front::Bay,Front::Brick,Front::Ornate,Front::Balcony};
+        for(int i=0;i<4;i++) {
+            float x=(i-1.5f)*11;
+            world.trees.push_back({{x,6},9,unsigned(117*i),forms[i]==CrownType::Pine,forms[i]});
+            demoBuilding(world,{{x-5,-16},{x+5,-16},{x+5,-6},{x-5,-6}},10);
+            auto& b=world.blocks.back();
+            b.allowPhotoStyle=true;
+            adaptBuilding(b,fronts[i]);
+        }
+        buildLand(world);
+        yaw=.12f; zoom=31; menu=false;
     } else if(smoke && argc==3 && string(argv[2])=="pond") {
         player={21,-17};
         yaw=.25f;
         zoom=37;
         menu=false;
-    } else if(smoke && argc==3 && string(argv[2])!="edge") {
+    } else if(smoke && !previewRoster && argc==3 && string(argv[2])!="edge") {
         field=argv[2];
         matches=searchPlaces(field);
     }
@@ -452,6 +632,8 @@ static int run(int argc,char** argv) {
     auto& encounter=*battle;
     bool live=!smoke || checkBattle || bloodPreview || levelPreview;
     if(!smoke || levelPreview) encounter.beginLevel(stream,player);
+    if(patrolPreview)
+        for(int i=0;i<200;i++) encounter.update(stream,player,walker,.05f);
     if(packPreview) encounter.placePacks(stream,player,true);
     if(checkBattle) {
         encounter.setupBattleCheck();
@@ -466,7 +648,9 @@ static int run(int argc,char** argv) {
         }
     }
     auto restart=[&]() {
+        auto current=walker.survivor();
         walker=Walker{};
+        walker.select(current);
         encounter.reset();
         lastMove=-1;
         if(stream.canEnter(stream.active().spawn)) player=stream.active().spawn;
@@ -490,13 +674,35 @@ static int run(int argc,char** argv) {
         job=async(launch::async,loadWorld,lat,lon);
     };
     Daylight lighting;
+    PhotoLayer photos;
     bool lit=lighting.init();
     if(!lit) TraceLog(LOG_WARNING,"Daylight unavailable, using unlit geometry");
-    float sunAngle=smoke && argc>=7?stof(argv[6]):-0.85f;
+    GameClock gameClock(nightPreview?22*60:9*60);
+    float previewAngle=smoke && argc>=7?stof(argv[6]):-0.85f;
     int frames=0;
+    constexpr int warmup=6,samples=36,period=warmup+samples;
+    double started=0,shadowSeconds=0,sceneSeconds=0;
+    const char* views[]={"street","pond","overview"};
     while(!WindowShouldClose()) {
+        if(picker.active) {
+            picker.frame(walker);
+            if(previewRoster) {
+                TakeScreenshot("roster.png");
+                picker.lineup();
+                TakeScreenshot("lineup.png");
+                break;
+            }
+            continue;
+        }
         if(job.valid() && job.wait_for(chrono::seconds(0))==future_status::ready) {
-            try { stream.reset(job.get()); restart(); menu=false; }
+            try {
+                stream.reset(job.get());
+                restart();
+                if(stream.active().santaCruzView) { yaw=2.94f; zoom=113; }
+                if(stream.active().cathedralView) { yaw=lagunaYaw; zoom=lagunaZoom; }
+                if(stream.active().concepcionView) { yaw=concepcionYaw; zoom=concepcionZoom; }
+                menu=false;
+            }
             catch(const exception& e) { message=e.what(); menu=true; }
         }
         if(lookup.valid() && lookup.wait_for(chrono::seconds(0))==future_status::ready) {
@@ -511,10 +717,19 @@ static int run(int argc,char** argv) {
             while(GetCharPressed()) {} // Don't insert the shortcut into the query.
         }
         if(!menu && (encounter.dead() || encounter.won()) && IsKeyPressed(KEY_R)) restart();
-        float frameTime=(bloodPreview || checkBattle || combat)?1.f/30:gait?1.f/30:GetFrameTime();
+        int view=frames/period;
+        if(benchmark) {
+            zoom=view==0?22.f:view==1?37.f:150.f;
+            player=view==1?Point{21,-17}:Point{};
+            yaw=view==1?.25f:.58f;
+            if(frames%period==warmup) {
+                started=GetTime();
+                shadowSeconds=sceneSeconds=0;
+            }
+        }
+        float frameTime=(benchmark || bloodPreview || checkBattle || combat)?1.f/30:gait?1.f/30:GetFrameTime();
         float dt=min(frameTime,.05f);
         if(!menu) {
-            sunAngle+=(IsKeyDown(KEY_RIGHT_BRACKET)-IsKeyDown(KEY_LEFT_BRACKET))*dt;
             yaw+=(IsKeyDown(KEY_E)-IsKeyDown(KEY_Q))*dt*1.8f;
             if(IsKeyPressed(KEY_C)) {
                 if(zoom<10) zoom=previousZoom;
@@ -525,16 +740,19 @@ static int run(int argc,char** argv) {
         Point back{sin(yaw),cos(yaw)};
         bool playing=!smoke && !menu && !encounter.dead() && !encounter.won() && IsWindowFocused();
         if(playing) {
+            int forward=IsKeyPressed(KEY_RIGHT_BRACKET) || IsKeyDown(KEY_RIGHT_BRACKET);
+            int backward=IsKeyPressed(KEY_LEFT_BRACKET) || IsKeyDown(KEY_LEFT_BRACKET);
+            gameClock.update(frameTime,forward-backward);
             if(IsKeyPressed(KEY_F)) encounter.collect(stream,player,walker);
-            if(IsKeyPressed(KEY_ONE)) walker.equip(Weapon::None);
-            if(IsKeyPressed(KEY_TWO) && encounter.owns(Weapon::BaseballBat)) walker.equip(Weapon::BaseballBat);
-            if(IsKeyPressed(KEY_THREE) && encounter.owns(Weapon::Machete)) walker.equip(Weapon::Machete);
+            for(int i=0;i<int(Weapon::Count);i++)
+                if(IsKeyPressed(KEY_ONE+i) && encounter.owns(Weapon(i))) walker.equip(Weapon(i));
         }
+        if(gunPreview) walker.equip(Weapon(int(Weapon::Pistol)+frames));
         Vector2 pixel=GetMousePosition();
         Point look{};
         int hovered=-1;
         if(playing) {
-            Ray ray=GetScreenToWorldRay(pixel,cameraAt(player,back,zoom,stream.height(player)));
+            Ray ray=GetScreenToWorldRay(pixel,streetCamera(stream.active(),player,back,zoom,stream.height(player)));
             hovered=encounter.hover(stream,ray);
             auto goal=pickGround(stream,ray);
             if(hovered>=0) goal=encounter.position(hovered);
@@ -582,12 +800,12 @@ static int run(int argc,char** argv) {
         } else if((playing && IsCursorOnScreen() && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ||
                   (checkBattle && frames==24)) {
             if(length(look)>0) walker.aim(look);
-            lastMove=int(encounter.fight(walker,stream,player,hovered));
+            lastMove=int(encounter.fight(walker,stream,player,hovered,length(look)));
         }
         if(combat) back={sin(yaw),cos(yaw)};
         Point moved{};
         if((playing || gait) && !walker.attacking()) {
-            Point d=movementStep(look,float(IsKeyDown(KEY_D)-IsKeyDown(KEY_A)),
+            Point d=movementStep(back,float(IsKeyDown(KEY_D)-IsKeyDown(KEY_A)),
                                  float(IsKeyDown(KEY_W)-IsKeyDown(KEY_S)),
                                  IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT),dt);
             if(gait) {
@@ -603,6 +821,7 @@ static int run(int argc,char** argv) {
             }
         }
         stream.update(player,GetTime(),menu || job.valid());
+        photos.update(stream);
         const World& scene=stream.active();
         Point offset=stream.origin();
         lighting.origin={offset.x,scene.terrain.seaLevelOffset,offset.z};
@@ -612,15 +831,20 @@ static int run(int argc,char** argv) {
         walker.update(at(player,elevation),moved.x,moved.z,live && menu?0:frameTime,slopeX,slopeZ,look);
         if(live && !menu) {
             encounter.update(stream,player,walker,dt);
-            if(!encounter.dead()) encounter.prepare();
+            encounter.prepare(player,drawRadius(zoom));
         }
-        Camera3D cam=cameraAt(player,back,zoom,elevation);
+        Camera3D cam=streetCamera(scene,player,back,zoom,elevation);
         int width=GetScreenWidth(),height=GetScreenHeight();
         BeginDrawing();
+        SkyLight sky=gameClock.sky();
+        if(smoke && !levelPreview) sky={previewAngle,1.24f,1,0};
+        double renderStart=benchmark?GetTime():0;
         if(lit) {
-            lighting.beginShadow(player,zoom,sunAngle,elevation);
-            render(stream,player,back,walker,encounter,zoom,true);
+            lighting.setSky(sky);
+            lighting.beginShadow(player,zoom,sky.angle,elevation,sky.slope);
+            render(stream,player,back,walker,encounter,photos,zoom,true);
             lighting.endShadow();
+            if(benchmark) shadowSeconds+=GetTime()-renderStart;
             float range=zoom*hypotf(float(width)/height,1.32f)*.5f;
             float nearest=range+1,waterLevel=0;
             for(auto& [key,section]:stream.sections()) {
@@ -634,16 +858,19 @@ static int run(int argc,char** argv) {
                 }
             }
             if(nearest<=range && lighting.beginReflection(cam,waterLevel)) {
-                render(stream,player,back,walker,encounter,zoom,false,true);
+                render(stream,player,back,walker,encounter,photos,zoom,false,true);
                 lighting.endReflection();
             }
         }
-        ClearBackground({165,203,209,255});
+        Color horizon=ColorLerp({13,23,49,255},{165,203,209,255},sky.daylight);
+        ClearBackground(ColorLerp(horizon,{235,144,101,255},sky.twilight));
         BeginMode3D(cam);
-        if(lit) lighting.beginScene();
-        render(stream,player,back,walker,encounter,zoom,false);
+        if(lit) lighting.beginScene(benchmark?3.f:float(GetTime()));
+        render(stream,player,back,walker,encounter,photos,zoom,false);
         if(lit) lighting.endScene();
         EndMode3D();
+        if(!lit) DrawRectangle(0,0,width,height,Fade({6,15,45,255},.66f*(1-sky.daylight)));
+        if(benchmark) sceneSeconds+=GetTime()-renderStart;
         DrawRectangle(18,18,385,69,ink);
         DrawText("MAPWALKER",34,29,22,mint);
         const char* position=scene.geographic?
@@ -656,6 +883,7 @@ static int run(int argc,char** argv) {
                 TextFormat("%.1f m   /   Mapzen terrain",scene.terrain.seaLevelOffset+elevation):
                 "Elevation unavailable   /   Flat map";
             DrawText(info,34,89,16,mint);
+            photos.hud(scene);
         }
         if(!stream.status.empty()) {
             DrawRectangle(18,121,385,32,ink);
@@ -663,28 +891,37 @@ static int run(int argc,char** argv) {
         }
         if(!menu && !gait && !damagePreview) {
             bool showMove=(combat && !guardPreview) || walker.attacking();
-            DrawRectangle(width-242,18,224,showMove?77:67,ink);
-            DrawText("Left click   Attack",width-226,32,16,paper);
-            if(!showMove) {
-                Weapon item=walker.weapon();
-                DrawText("1 Fists",width-226,57,15,item==Weapon::None?mint:paper);
-                if((smoke && !levelPreview && !packPreview) || encounter.owns(Weapon::BaseballBat)) DrawText("2 Bat",width-162,57,15,item==Weapon::BaseballBat?mint:paper);
-                if((smoke && !levelPreview && !packPreview) || encounter.owns(Weapon::Machete)) DrawText("3 Machete",width-108,57,15,item==Weapon::Machete?mint:paper);
+            bool all=smoke && !levelPreview && !packPreview;
+            int count=0;
+            for(int i=0;i<int(Weapon::Count);i++) if(all || encounter.owns(Weapon(i))) ++count;
+            DrawRectangle(width-242,18,224,showMove?77:45+21*((count+1)/2),ink);
+            DrawText(walker.ranged()?"Left click   Fire":"Left click   Attack",width-226,32,16,paper);
+            if(showMove && lastMove>=0) {
+                const char* label=walker.ranged()?weaponNames[int(walker.weapon())]:moveNames[lastMove];
+                DrawText(label,width-226,57,23,mint);
+            } else if(!showMove) {
+                int slot=0;
+                for(int i=0;i<int(Weapon::Count);i++) if(all || encounter.owns(Weapon(i))) {
+                    DrawText(TextFormat("%d %s",i+1,weaponNames[i]),width-230+104*(slot%2),55+21*(slot/2),15,
+                             walker.weapon()==Weapon(i)?mint:paper);
+                    ++slot;
+                }
             }
-            if(lastMove>=0 && showMove)
-                DrawText(moveNames[lastMove],width-226,57,23,mint);
         }
         DrawRectangle(0,height-38,width,38,ink);
-        DrawText("WASD walk    Shift run    Q/E rotate    Wheel zoom    C close-up    [ ] sun    M places",16,height-26,15,paper);
+        DrawText("WASD walk    Shift run    Q/E rotate    Wheel zoom    C close-up    [ ] time    M places",16,height-26,15,paper);
         DrawText("OpenStreetMap contributors | ODbL",width-294,height-26,15,mint);
-        if((live || packPreview) && !menu) encounter.hud(stream,cam,player,walker.fallen());
+        if(scene.surveyedBuildings>0)
+            DrawText("Buildings: D.G. del Catastro",width-294,height-13,11,mint);
+        if((live || packPreview) && !menu) encounter.hud(stream,cam,player,walker.fallen(),gameClock.minuteOfDay());
         if(menu) {
-            int x=(width-620)/2,y=(height-504)/2;
+            int x=(width-620)/2,y=(height-554)/2;
             DrawRectangle(0,0,width,height,{18,33,48,85});
-            DrawRectangleRounded({float(x),float(y),620,504},.06f,6,ink);
+            DrawRectangleRounded({float(x),float(y),620,554},.06f,6,ink);
             x+=24;
             DrawText("Where to walk?",x,y+20,30,paper);
-            DrawText("Auto-loading map",x+401,y+28,17,mint);
+            if(button(x+314,y+14,258,TextFormat("Character   /   %s",survivorName(walker.survivor()))))
+                picker.open(walker.survivor());
             if(!job.valid() && !lookup.valid()) {
                 string before=field;
                 editQuery(field);
@@ -737,9 +974,12 @@ static int run(int argc,char** argv) {
                 else if(button(x+130,y+376,110,"Paris")) request(48.853,2.3499);
                 else if(button(x+250,y+376,110,"Tokyo")) request(35.6595,139.7005);
                 else if(button(x+370,y+376,202,"San Francisco")) request(37.8024,-122.4187);
-                if(button(x,y+440,278,"Offline district")) { stream.reset(demo()); restart(); menu=false; message.clear(); }
-            } else DrawText(job.valid()?"Loading map...":"Searching for places...",x,y+140,20,mint);
-            if(button(x+294,y+440,278,"Resume   [Esc]")) menu=false;
+                else if(button(x,y+426,174,"Catedral La Laguna")) request(28.488871,-16.316197);
+                else if(button(x+184,y+426,161,"La Concepci\xc3\xb3n")) request(28.488871,-16.321307);
+                else if(button(x+355,y+426,217,"Santa Cruz de Tenerife")) request(28.467531,-16.246993);
+                if(button(x,y+490,278,"Offline district")) { stream.reset(demo()); restart(); menu=false; message.clear(); }
+            } else DrawText(job.valid()?"Loading map, terrain and local scenery...":"Searching for places...",x,y+140,20,mint);
+            if(button(x+294,y+490,278,"Resume   [Esc]")) menu=false;
         } else if(job.valid()) DrawText("Loading map...",width-185,30,20,ink);
 
         bool dot=playing && !encounter.dead() && IsCursorOnScreen();
@@ -757,7 +997,19 @@ static int run(int argc,char** argv) {
             DrawCircleV(pixel,4.5f,hovered>=0?Color{255,54,57,255}:Color{59,255,110,255});
         } else if(!smoke && IsCursorHidden()) ShowCursor();
         EndDrawing();
-        if(bloodPreview) {
+        if(gunPreview) {
+            TakeScreenshot(TextFormat("gun%d.png",frames+4));
+            if(++frames==int(std::size(guns))) break;
+            continue;
+        }
+        if(benchmark) {
+            if(++frames%period==0) {
+                cout<<"BENCH "<<views[view]<<" frame_ms="<<(GetTime()-started)*1000/samples
+                    <<" render_ms="<<sceneSeconds*1000/samples<<" shadow_ms="<<shadowSeconds*1000/samples<<endl;
+                TakeScreenshot(TextFormat("bench-%s.png",views[view]));
+                if(view==2) break;
+            }
+        } else if(bloodPreview) {
             TakeScreenshot(TextFormat("blood%03i.png",frames));
             if(++frames==180) break;
         } else if(damagePreview) {
@@ -783,6 +1035,8 @@ static int run(int argc,char** argv) {
     }
     stream.stop();
     battle.reset();
+    picker.unload();
+    photos.reset();
     lighting.close();
     CloseWindow();
     return smoke && !lit ? 1 : 0;

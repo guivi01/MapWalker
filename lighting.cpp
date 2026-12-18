@@ -1,4 +1,5 @@
 #include "lighting.h"
+#include "facades.h"
 #include <rlgl.h>
 #include <raymath.h>
 #include <algorithm>
@@ -17,12 +18,14 @@ in vec4 vertexColor;
 uniform mat4 mvp;
 out vec3 world;
 out vec3 tint;
+out vec2 facadeUV;
 flat out int finish;
 void main() {
     world=vertexPosition;
     surfaceNormal=vertexNormal;
     tint=vertexColor.rgb;
-    finish=int(vertexTexCoord.x+0.5);
+    facadeUV=vertexTexCoord-vec2(32.,0.);
+    finish=vertexTexCoord.x>=31.5?32:int(vertexTexCoord.x+0.5);
     gl_Position=mvp*vec4(world,1.0);
 }
 )glsl";
@@ -32,11 +35,14 @@ constexpr char fragmentShader[]=R"glsl(
 in vec3 world;
 in vec3 surfaceNormal;
 in vec3 tint;
+in vec2 facadeUV;
+uniform sampler2D texture0;
 flat in int finish;
 out vec4 finalColor;
 uniform sampler2D shadowMap;
 uniform mat4 lightMatrix;
 uniform vec3 sun;
+uniform vec2 cycle;
 uniform float texelMetres;
 uniform float elapsed;
 uniform vec3 origin;
@@ -97,7 +103,11 @@ vec3 landscape(vec3 n) {
     return tint;
 }
 vec3 material(vec3 n) {
-    if(finish>=12) return landscape(n);
+    if(finish==32) {
+        vec3 photo=texture(texture0,facadeUV).rgb;
+        return facadeUV.y<0. || facadeUV.y>1.?tint:photo;
+    }
+    if(finish>=12 && finish<=18) return landscape(n);
 
     if(finish<2) {
         if(abs(n.y)>.99 && world.y<.01)
@@ -112,6 +122,12 @@ vec3 material(vec3 n) {
     vec2 footprint=max(fwidth(uv),vec2(.0001));
     float pixel=max(footprint.x,footprint.y);
     if(finish==2) return tint;
+    if(finish==22) {
+        // Cut out the gaps in balcony ironwork. Fade fine bars at distance.
+        float bar=abs(fract(uv.x/.145)-.5)*.145;
+        if(bar>max(.014,min(.037,pixel*.38))) discard;
+        return tint;
+    }
     if(finish==10) {
         float glint=smoothstep(.22,.65,noise(uv*vec2(.45,.17))+.30);
         glint+=.42*smoothstep(.1,.9,fract(uv.y/3.2));
@@ -121,6 +137,27 @@ vec3 material(vec3 n) {
     float grit=noise(uv*27.)*(1.-smoothstep(.018,.08,pixel));
     vec3 base=tint*(1.+.10*coarse+.085*grain+.14*grit);
     if(!roof) base*=.78+.22*smoothstep(0.,1.45,world.y);
+    if(finish==19) {
+        float lap=fract(uv.y/.155);
+        float fade=1.-smoothstep(.035,.16,pixel);
+        float grain=noise(uv*vec2(.7,52.));
+        return base*(1.+fade*(.10*grain+.14*(lap-.5)-.36*seam(lap,.07,footprint.y/.155)));
+    }
+    if(finish==20) {
+        vec2 tile=vec2(.23,.11);
+        vec2 f=fract(uv/tile);
+        vec2 edge=min(f,1.-f)*tile;
+        float fade=1.-smoothstep(.04,.16,pixel);
+        float grout=seam(min(edge.x,edge.y),.004,pixel);
+        return mix(base*(1.+.12*fade*(hash(floor(uv/tile))-.5)),base*.64,fade*grout);
+    }
+    if(finish==21) {
+        vec2 strip=uv/vec2(1.1,5.4);
+        strip.y+=.31*floor(strip.x);
+        vec2 f=fract(strip);
+        float joint=min(min(f.x,1.-f.x)*1.1,min(f.y,1.-f.y)*5.4);
+        return base*(1.+.09*(hash(floor(strip))-.5)-.2*seam(joint,.018,pixel)*(1.-smoothstep(.08,.4,pixel)));
+    }
     if(finish==5) return base; // rough plaster
     if(finish==6) {
         float joint=min(fract(uv.y*5.),1.-fract(uv.y*5.));
@@ -206,8 +243,15 @@ void main() {
     float diffuse=max(dot(n,sun),0.);
     float light=diffuse>0.?diffuse*visibility(n,diffuse):0.;
     vec3 sky=vec3(.55,.605,.70)+vec3(.075,.074,.068)*n.y;
-    vec3 lit=base*(sky+vec3(.58,.515,.414)*light);
-    if(finish==16) lit=pond(light);
+    float day=cycle.x, dusk=cycle.y;
+    vec3 ambient=mix(vec3(.17,.235,.37),sky,day);
+    vec3 direct=mix(vec3(.16,.21,.33),vec3(.58,.515,.414),day);
+    direct=mix(direct,vec3(.80,.36,.15),dusk);
+    vec3 lit=base*(ambient+direct*light);
+    if(finish==16) lit=pond(light)*mix(vec3(.26,.39,.57),vec3(1.),day);
+    // The pale glass panes are scattered by the facade generator.
+    if(finish==10 && tint.r>.46 && tint.r<.52)
+        lit=mix(lit,vec3(1.,.74,.40),.87*(1.-day));
     finalColor=vec4(lit,1.);
 }
 )glsl";
@@ -222,15 +266,60 @@ void triangle(const Face& f,bool shadowPass) {
         auto n=Vector3CrossProduct(edge(f.b),edge(f.c));
         rlNormal3f(n.x,n.y,n.z);
         rlTexCoord2f(float(f.finish),0);
+        rlColor4ub((f.rgb>>16)&255,(f.rgb>>8)&255,f.rgb&255,255);
     }
-    rlColor4ub((f.rgb>>16)&255,(f.rgb>>8)&255,f.rgb&255,255);
     rlVertex3f(f.a.p.x,f.a.y,f.a.p.z);
     rlVertex3f(f.b.p.x,f.b.y,f.b.p.z);
     rlVertex3f(f.c.p.x,f.c.y,f.c.p.z);
 }
 } // namespace
 
-void drawBuilding(const Building& b,bool shadowPass,bool fine) {
+static void drawPhotographed(const Building& b,bool fine,const PhotoLayer& photos) {
+    size_t shell=0,details=0,trim=0;
+    auto until=[&](size_t s,size_t d,size_t t) {
+        while(shell<s) triangle(b.shell[shell++],false);
+        while(details<d) triangle(b.details[details++],false);
+        if(fine) while(trim<t) triangle(b.trim[trim++],false);
+    };
+    rlBegin(RL_TRIANGLES);
+    for(auto& wall:b.facades) {
+        unsigned texture=photos.texture(wall.key);
+        if(!texture) continue;
+        until(wall.shell,wall.details,wall.trim);
+        rlEnd();
+        rlSetTexture(texture);
+        rlBegin(RL_TRIANGLES);
+        Point axis=wall.b-wall.a;
+        float len2=axis.x*axis.x+axis.z*axis.z;
+        rlNormal3f(axis.z,0,-axis.x);
+        rlColor4ub(b.wall>>16,b.wall>>8,b.wall,255);
+        for(;shell<wall.shellEnd;shell++) {
+            auto& face=b.shell[shell];
+            for(auto v:{face.a,face.b,face.c}) {
+                Point d=v.p-wall.a;
+                float u=(d.x*axis.x+d.z*axis.z)/len2;
+                float top=b.height-b.rise;
+                rlTexCoord2f(32+u,(b.ground+top-v.y)/(top-b.base));
+                rlVertex3f(v.p.x,v.y,v.p.z);
+            }
+        }
+        rlEnd();
+        rlSetTexture(rlGetTextureIdDefault());
+        rlBegin(RL_TRIANGLES);
+        details=wall.detailsEnd;
+        trim=wall.trimEnd;
+    }
+    until(b.shell.size(),b.details.size(),b.trim.size());
+    rlTexCoord2f(0,0);
+    rlNormal3f(0,1,0);
+    rlEnd();
+}
+
+void drawBuilding(const Building& b,bool shadowPass,bool fine,const PhotoLayer* photos) {
+    if(!shadowPass && photos && photos->hasPhotos()) {
+        drawPhotographed(b,fine,*photos);
+        return;
+    }
     rlBegin(RL_TRIANGLES);
     for(auto& face:b.shell) triangle(face,shadowPass);
     if(!shadowPass) {
@@ -246,6 +335,7 @@ bool Daylight::init() {
     shader=LoadShaderFromMemory(vertexShader,fragmentShader);
     if(!IsShaderValid(shader) || shader.id==rlGetShaderIdDefault()) return false;
     matrixLoc=GetShaderLocation(shader,"lightMatrix");
+    cycleLoc=GetShaderLocation(shader,"cycle");
     sunLoc=GetShaderLocation(shader,"sun");
     mapLoc=GetShaderLocation(shader,"shadowMap");
     texelLoc=GetShaderLocation(shader,"texelMetres");
@@ -268,9 +358,9 @@ void Daylight::close() {
     if(shader.id && shader.id!=rlGetShaderIdDefault()) UnloadShader(shader);
 }
 
-void Daylight::beginShadow(Point player,float zoom,float angle,float ground) {
+void Daylight::beginShadow(Point player,float zoom,float angle,float ground,float slope) {
     hasReflection=false;
-    sun=Vector3Normalize({sinf(angle),1.24f,cosf(angle)});
+    sun=Vector3Normalize({sinf(angle),slope,cosf(angle)});
     float aspect=float(GetScreenWidth())/GetScreenHeight();
     float span=std::max(68.f,zoom*hypotf(aspect,1.32f)+12.f);
     texel=span/resolution;
@@ -327,6 +417,7 @@ void Daylight::beginScene(float seconds) {
     BeginShaderMode(shader);
     SetShaderValue(shader,originLoc,&origin,SHADER_UNIFORM_VEC3);
     SetShaderValueMatrix(shader,matrixLoc,lightMatrix);
+    SetShaderValue(shader,cycleLoc,&cycle,SHADER_UNIFORM_VEC2);
     SetShaderValue(shader,sunLoc,&sun,SHADER_UNIFORM_VEC3);
     SetShaderValue(shader,texelLoc,&texel,SHADER_UNIFORM_FLOAT);
     SetShaderValue(shader,timeLoc,&seconds,SHADER_UNIFORM_FLOAT);
@@ -355,17 +446,38 @@ void Daylight::endScene() {
     rlActiveTextureSlot(0);
 }
 
-void drawLand(const std::vector<Face>& land,std::size_t baseCount,bool shadowPass) {
-    rlBegin(RL_TRIANGLES);
-    for(size_t i=0;i<baseCount;i++) triangle(land[i],shadowPass);
-    rlEnd();
+ViewBounds::ViewBounds(Point offset,float height) {
+    clip=MatrixMultiply(rlGetMatrixModelview(),rlGetMatrixProjection());
+    clip.m12+=clip.m0*offset.x+clip.m4*height+clip.m8*offset.z;
+    clip.m13+=clip.m1*offset.x+clip.m5*height+clip.m9*offset.z;
+}
+
+bool ViewBounds::visible(Point p,float y,float xh,float yh,float zh) const {
+    // Orthographic w is one. Project the box half-extents onto each screen
+    // axis, with a small margin for floating point rounding at section seams.
+    auto inside=[&](float a,float b,float c,float d) {
+        return fabsf(a*p.x+b*y+c*p.z+d)<=1.0001f+fabsf(a)*xh+fabsf(b)*yh+fabsf(c)*zh;
+    };
+    return inside(clip.m0,clip.m4,clip.m8,clip.m12) && inside(clip.m1,clip.m5,clip.m9,clip.m13);
+}
+
+void drawLand(const World& world,bool shadowPass,const ViewBounds& view) {
+    auto batch=world.landBatches.begin();
+    auto submit=[&](size_t end) {
+        rlBegin(RL_TRIANGLES);
+        for(;batch!=world.landBatches.end() && batch->first<end;++batch) {
+            const auto& e=batch->extent;
+            if(!view.visible(batch->centre.p,batch->centre.y,e.p.x,e.y,e.p.z)) continue;
+            for(size_t i=batch->first;i<batch->end;i++) triangle(world.land[i],shadowPass);
+        }
+        rlEnd();
+    };
+    submit(world.baseCount);
     if(!shadowPass) {
         // Preserve terrain depth for trees, foundations and the player.
         rlDrawRenderBatchActive();
         rlDisableDepthTest();
-        rlBegin(RL_TRIANGLES);
-        for(size_t i=baseCount;i<land.size();i++) triangle(land[i],false);
-        rlEnd();
+        submit(world.land.size());
         rlDrawRenderBatchActive();
         rlEnableDepthTest();
     }

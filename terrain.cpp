@@ -147,13 +147,18 @@ void fitScene(World& world,const vector<Border>& borders) {
             low=min(low,h); high=max(high,h);
         }
         b.ground=(low+high)*.5f;
-        for(auto mesh:{&b.shell,&b.details,&b.trim}) for(auto& f:*mesh)
-            for(auto v:{&f.a,&f.b,&f.c}) {
-                if(mesh==&b.shell && b.base==0 && v->y==0) v->y=low-.4f;
-                else v->y+=b.ground;
-            }
+        b.foundation=b.base==0?low-.4f:b.ground+b.base;
+        anchorBuilding(b);
     }
 }
+}
+
+void anchorBuilding(Building& b) {
+    for(auto mesh:{&b.shell,&b.details,&b.trim}) for(auto& f:*mesh)
+        for(auto v:{&f.a,&f.b,&f.c}) {
+            if(mesh==&b.shell && b.base==0 && v->y==0) v->y=b.foundation;
+            else v->y+=b.ground;
+        }
 }
 
 void loadTerrain(World& world,double lat,double lon,const vector<Border>& borders) {

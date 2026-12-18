@@ -11,6 +11,7 @@ namespace {
 struct FluxVertex { short x,y,z; unsigned short joint; signed char nx,ny,nz; };
 struct FluxFace { unsigned short a,b,c; unsigned rgb; };
 #include "assets/flux.inc"
+#include "assets/survivors.inc"
 
 // Rotations in the sagittal plane, composed from the root outwards.
 // Vertex coordinates are in the rest pose, relative to the ground.
@@ -25,7 +26,7 @@ struct Pose {
 // A gait cycle begins at heel strike. During stance the boot moves
 // backwards by exactly the distance travelled at a steady pace.
 struct Step { float forward,lift,pitch; };
-Step foot(float phase,float stride,float stance,float run,float motion) {
+Step foot(float phase,float stride,float stance,float run,float motion,float along) {
     float u=std::max(0.f,(phase-stance)/(1-stance));
     float arc=sinf(PI*u);
     float reach=stride*stance*.5f;
@@ -39,6 +40,9 @@ Step foot(float phase,float stride,float stance,float run,float motion) {
                -(.26f+.30f*run)*toeOff*toeOff*(1-u)
                -(.18f+.52f*run)*arc*(1-u)+.14f*u*u;
     // Roll over the heel and toe without driving the sole through the ground.
+    // Backpedalling lands on the forefoot. Side steps keep the sole level.
+    pitch*=along;
+    lift*=.61f+.39f*fabsf(along);
     float roll=std::max(.115f*sinf(pitch),-.231f*sinf(pitch));
     return {forward*motion,(lift+roll)*motion,pitch*motion};
 }
@@ -52,7 +56,7 @@ float ramp(float t,float start,float end) {
 // looking along +Z has its anatomical left on the positive X side.
 struct Action {
     float side,guard,punch,knee,kick,raise,plant,impact,twist,weight;
-    float drive=0,follow=0,low=0;
+    float drive=0,follow=0,low=0,load=0,release=0;
     Action(Strike move,float t,bool lowSwing) {
         side=(move==Strike::LeftPunch || move==Strike::LeftKick || move==Strike::LeftStomp)?1.f:-1.f;
         bool fist=move==Strike::LeftPunch || move==Strike::RightPunch;
@@ -61,22 +65,63 @@ struct Action {
         punch=fist?ramp(t,.23f,.435f)*(1-ramp(t,.49f,.76f)):0;
         knee=high?ramp(t,.10f,.34f)*(1-ramp(t,.69f,.96f)):0;
         kick=high?ramp(t,.33f,.48f)*(1-ramp(t,.54f,.71f)):0;
+        // Shift weight before the limb extends. Carry the shoulder beyond
+        // contact and let it settle independently of the retracting glove.
+        load=ramp(t,0,.18f)*(1-ramp(t,.18f,.37f));
+        release=fist?ramp(t,.37f,.48f)*(1-ramp(t,.5f,.81f)):0;
         float stomp=(move==Strike::LeftStomp || move==Strike::RightStomp)?ramp(t,.08f,.39f):0;
         raise=stomp*(1-ramp(t,.46f,.585f));
         plant=stomp*(1-ramp(t,.75f,.98f));
         impact=stomp*ramp(t,.51f,.605f)*(1-ramp(t,.62f,.83f));
         twist=side*(fist?.18f*guard-.61f*punch:.22f*knee+.15f*kick-.15f*plant);
-        weight=-side*(.09f*knee+.083f*raise+.025f*guard);
+        twist+=side*(.11f*load-.085f*release);
+        weight=-side*(.09f*knee+.083f*raise+.025f*guard+.028f*load-.036f*release);
         if(move==Strike::BatSwing || move==Strike::MacheteSlash) {
             bool bat=move==Strike::BatSwing;
-            guard=ramp(t,0,.31f)*(1-ramp(t,.69f,1));
-            drive=ramp(t,.31f,.50f);
-            follow=ramp(t,.50f,.69f);
-            low=lowSwing?drive*guard:0;
-            // Coil over the right hip, square up at contact, then carry through.
-            twist=guard*(bat?-.94f+2.01f*ramp(t,.29f,.65f):-.38f+.91f*ramp(t,.27f,.62f));
-            weight=guard*(-.065f+.1f*drive);
+            guard=ramp(t,0,bat?.28f:.24f)*(1-ramp(t,bat?.72f:.68f,1));
+            // The hips lead the shoulders. Both weapons pass centre at t=.5.
+            drive=ramp(t,bat?.27f:.31f,.50f);
+            follow=ramp(t,.50f,bat?.73f:.68f);
+            low=lowSwing?ramp(t,.19f,.49f)*guard:0;
+            twist=guard*(bat?-.78f+1.66f*ramp(t,.28f,.69f):-.48f+1.14f*ramp(t,.30f,.68f));
+            weight=guard*(-.079f+.156f*ramp(t,.21f,.54f));
+            load=ramp(t,0,.23f)*(1-ramp(t,.23f,.45f));
+            release=ramp(t,.38f,.56f)*(1-ramp(t,.56f,.84f));
         }
+    }
+};
+
+// Work in the rotating shoulder frame. Swing the rigid sleeves about their
+// actual pivots so that the bat handle can constrain both gloves.
+struct SwingArm {
+    Vector3 shoulder,elbow,hinge,hand;
+    Quaternion upper,lower;
+
+    void reach(int side,Pose sleeve,Pose cuff,Vector3 target,float amount) {
+        auto joint=[](Pose j,float x,float y,float z) {
+            return Vector3{x,j.y+j.c*y+j.s*z,j.z+j.c*z-j.s*y};
+        };
+        shoulder=joint(sleeve,side*.266f,1.522f,0);
+        elbow=joint(sleeve,side*.311f,1.185f,-.035f);
+        Vector3 glove=joint(cuff,side*.331f,.805f,.077f);
+        Vector3 u=Vector3Subtract(elbow,shoulder),v=Vector3Subtract(glove,elbow);
+        float a=Vector3Length(u),b=Vector3Length(v);
+        auto axis=Vector3Subtract(target,shoulder);
+        float d=std::clamp(Vector3Length(axis),fabsf(a-b)+.001f,a+b-.001f);
+        axis=Vector3Normalize(axis);
+        // Project the elbow outwards and down onto the two-bone solve plane.
+        Vector3 pole{side*.8f,-1.f,-.45f};
+        pole=Vector3Normalize(Vector3Subtract(pole,Vector3Scale(axis,Vector3DotProduct(axis,pole))));
+        float along=(a*a-b*b+d*d)/(2*d);
+        auto bend=Vector3Add(Vector3Scale(axis,along),Vector3Scale(pole,sqrtf(std::max(0.f,a*a-along*along))));
+        auto rotation=[amount](Vector3 from,Vector3 to) {
+            auto q=QuaternionFromVector3ToVector3(Vector3Normalize(from),Vector3Normalize(to));
+            return QuaternionSlerp(QuaternionIdentity(),q,amount);
+        };
+        upper=rotation(u,bend);
+        lower=rotation(v,Vector3Subtract(Vector3Scale(axis,d),bend));
+        hinge=Vector3Add(shoulder,Vector3RotateByQuaternion(u,upper));
+        hand=Vector3Add(hinge,Vector3RotateByQuaternion(v,lower));
     }
 };
 }
@@ -88,6 +133,9 @@ Strike selectStrike(bool low,int roll) {
     return standing[roll];
 }
 }
+
+const char* survivorName(Survivor id) { return looks[int(id)].name; }
+float Walker::stature() const { return looks[int(identity)].height; }
 
 void Walker::aim(Point direction) {
     if(!attacking()) yaw=atan2f(direction.x,direction.z);
@@ -146,7 +194,7 @@ void Walker::takeHit(Point offset,bool low,bool lethal) {
 bool Walker::attack(Strike move) {
     if(fatal || attacking()) return false;
     auto weapon=weaponAttack();
-    if(weapon ? move!=weapon->move : move==Strike::BatSwing || move==Strike::MacheteSlash) return false;
+    if(weapon ? move!=weapon->move : move>=Strike::BatSwing) return false;
     lowSwing=false;
     strike=move;
     stompReach=.32f;
@@ -156,7 +204,7 @@ bool Walker::attack(Strike move) {
         case Strike::LeftPunch: case Strike::RightPunch: duration=.57f; break;
         case Strike::LeftKick: case Strike::RightKick: duration=.91f; break;
         case Strike::LeftStomp: case Strike::RightStomp: duration=.84f; break;
-        case Strike::BatSwing: case Strike::MacheteSlash: duration=weapon->duration; break;
+        case Strike::BatSwing: case Strike::MacheteSlash: case Strike::Fire: duration=weapon->duration; break;
     }
     if(!weapon && !targetsCrawler()) guardRemaining=10;
     return true;
@@ -178,17 +226,17 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
     float bounce=fatal?ramp(t,.76f,.84f)*(1-ramp(t,.84f,1.02f)):0;
     auto blend=[fall](float a,float b){ return a+(b-a)*fall; };
     bool armed=equipped!=Weapon::None;
-    float hitTime=duration*(armed?.5f:targetsCrawler()?.585f:strike>=Strike::LeftKick?.48f:.435f);
+    float hitTime=duration*(ranged()?.18f:armed?.5f:targetsCrawler()?.585f:strike>=Strike::LeftKick?.48f:.435f);
     contact=elapsed<hitTime && elapsed+dt>=hitTime;
     elapsed=std::min(elapsed+dt,duration);
-    Action action(strike,attacking()?elapsed/duration:0.f,lowSwing);
+    float progress=attacking()?elapsed/duration:0.f;
+    Action action(strike,ranged()?0.f:progress,lowSwing);
     float distance=hypotf(dx,dz);
     float speed=distance/std::max(dt,.001f);
     float ease=1-expf(-14*dt);
     time+=dt;
     motion+=(std::min(1.f,speed/walkSpeed)-motion)*ease;
     run+=(std::clamp((speed-walkSpeed)/(runSpeed-walkSpeed),0.f,1.f)-run)*(1-expf(-9*dt));
-    float stride=1.46f+1.58f*run;
     float stance=.565f-.285f*run;
     float turn=0;
     bool aiming=look.x!=0 || look.z!=0;
@@ -199,12 +247,17 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
     }
     float c=cosf(yaw),s=sinf(yaw);
     if(distance>.00001f) {
-        phase=fmodf(phase+distance/stride,1.f);
-        along=aiming?(s*dx+c*dz)/distance:1.f;
-        across=aiming?(c*dx-s*dz)/distance:0.f;
+        float response=motion<.08f?1.f:1-expf(-23*dt);
+        along+=((s*dx+c*dz)/distance-along)*response;
+        across+=((c*dx-s*dz)/distance-across)*response;
     }
+    float stride=(1.46f+1.58f*run)*(1-.23f*fabsf(across)-.12f*std::max(0.f,-along));
+    phase=fmodf(phase+distance/stride,1.f);
     float cycle=2*PI*(phase-stance*.5f);
-    float swing=sinf(cycle)*motion;
+    float swing=sinf(cycle-.16f)*motion*(along+.23f*across);
+    float rest=(1-motion)*(1-action.guard)*(1-fall);
+    float breathing=sinf(2.05f*time)+.21f*sinf(3.65f*time);
+    float quietShift=.014f*rest*sinf(1.41f*time);
     float shift=-.038f*cosf(cycle)*motion*(1-.65f*run);
     float bob=-.008f+.004f*sinf(time*2)-motion*(.05f+.035f*run
                   -(.039f-.074f*run)*cosf(2*cycle));
@@ -217,7 +270,8 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
     action.weight+=.021f*rock*ready;
     action.twist-=(.18f+.032f*rock)*ready;
     bob-=(.055f+.009f*breath)*ready;
-    shift+=action.weight;
+    shift+=action.weight+quietShift;
+    bob-=.026f*action.load+.018f*action.release;
     bob-=.05f*action.guard+.048f*action.punch+.11f*action.impact;
     bob-=.18f*action.low;
     // Fold toward a low bite, or rock away from a blow to the torso.
@@ -227,24 +281,38 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
     shift=blend(shift,-hitSide*.065f);
     bob=blend(bob,-.09f-.73f*drop+.035f*bounce);
     ready*=1-fall;
+    float plantShift=shift*(1-fall);
     Step feet[2];
     float sideStep[2];
     for(int k=0;k<2;k++) {
         auto& f=feet[k];
-        f=foot(fmodf(phase+.5f*k,1.f),stride,stance,run,motion);
+        f=foot(fmodf(phase+.5f*k,1.f),stride,stance,run,motion,along);
         float side=k?1.f:-1.f;
         // Project the stride into the independently aimed body frame.
         // Limit inward travel so the boots never cross while strafing.
         sideStep[k]=side*std::clamp(side*across*f.forward,-.055f,.23f);
         f.forward*=along;
-        f.pitch*=along;
         f.forward+=side*.145f*stanceWeight*(1-action.plant);
+        if(armed && action.guard>0) {
+            // Step the lead foot into the swing, then roll the rear boot
+            // onto its toe as the shoulders carry the weapon through.
+            float step=4*action.guard*(1-action.guard);
+            if(k==1) {
+                f.lift+=.048f*step;
+                f.pitch+=.11f*step;
+            } else {
+                float heel=.29f*action.release;
+                f.pitch-=heel;
+                f.lift+=.231f*sinf(heel);
+                f.forward+=.231f*(1-cosf(heel));
+            }
+        }
         if(side==action.side) {
             f.forward+=stompReach*action.plant;
             f.lift+=.5f*action.raise+.072f*sinf(PI*action.plant);
             f.pitch+=.17f*action.raise;
         }
-        float lateral=shift-action.weight+side*.112f+sideStep[k];
+        float lateral=shift-plantShift+side*.112f+sideStep[k];
         float grade=s*slopeX+c*slopeZ;
         float ground=std::clamp(grade*f.forward+(c*slopeX-s*slopeZ)*lateral,-.16f,.16f);
         f.lift+=ground;
@@ -262,7 +330,8 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
     }
     Pose joints[14];
     Pose root{1,0,bob,-.38f*drop};
-    float lean=.045f*motion+.145f*run;
+    float lean=.045f*motion+.145f*run*along+.016f*breathing*rest;
+    lean+=.049f*action.release-.046f*action.load;
     lean+=(.094f+.013f*breath)*ready;
     lean+=.14f*action.punch-.18f*action.knee-.14f*action.kick+.24f*action.impact;
     if(armed) lean+=.16f*action.drive*action.guard+.39f*action.low;
@@ -293,17 +362,16 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
         joints[4+k]=joints[2+k].bend(.55f,0,-2*bend);
         joints[6+k]=joints[4+k].bend(.11f,0,2*bend-hip+f.pitch);
         float arm=-side*swing*(.36f+.39f*run)-.1f-.16f*run;
+        arm+=rest*(.031f*sinf(time*2.05f-.42f+side*.22f)+side*.019f);
+        arm+=fabsf(across)*motion*(.15f+.06f*side*cosf(cycle));
         float elbow=.22f+.2f*motion+.8f*run+.10f*side*swing;
         float relaxed=1-action.guard-ready;
         arm=arm*relaxed+.31f*action.guard+(.67f+.074f*side+.038f*breath)*ready;
         elbow=elbow*relaxed+2.05f*action.guard+(2.09f-.14f*side+.035f*rock)*ready;
         if(armed && k==0) {
-            bool bat=equipped==Weapon::BaseballBat;
-            float raised=bat?.76f:1.87f;
-            float extension=bat?1.24f:1.35f;
-            float finish=lowSwing?.09f:.38f;
-            arm+=(raised+(extension-raised)*action.drive-.31f-finish*action.follow)*action.guard-.24f*action.low;
-            elbow+=((bat?1.21f:.86f)*(1-action.drive)+.26f*action.drive-2.05f)*action.guard;
+            // Keep the weapon close during locomotion.
+            arm+=.26f*side*swing*(1-action.guard);
+            elbow+=.24f*(1-action.guard);
         }
         if(side==action.side) {
             arm+=1.48f*action.punch-.81f*action.knee-.43f*action.plant;
@@ -311,16 +379,18 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
         } else {
             arm+=.35f*action.knee-.22f*action.punch;
         }
-        arm=blend(arm+(.42f-.23f*side*hitSide)*shock,
+        float flail=ramp(t,.035f,.16f)*(1-ramp(t,.18f,.47f));
+        arm=blend(arm+(.42f-.23f*side*hitSide)*flail,
             .76f+.47f*side*hitSide-.84f*settle-.47f*side*hitSide*settle);
-        elbow=blend(elbow+.57f*shock,1.15f-.96f*settle);
+        elbow=blend(elbow+.57f*flail,1.15f-.96f*settle);
         joints[8+k]=joints[0].bend(1.522f,0,arm);
         joints[10+k]=joints[8+k].bend(1.185f,-.035f,elbow);
         for(int step=0;step<steps;step++) {
             float kick=std::max(0.f,-f.forward)*(.18f+.18f*run);
-            float trail=.035f+.135f*motion+.34f*run+kick;
+            float trail=.035f+(.135f*motion+.34f*run)*(.38f+.62f*along)+kick;
+            trail+=.12f*recoil*hitFront;
             trail+=.28f*action.knee+.16f*action.kick+.18f*action.impact;
-            float drift=.038f*turnRate+.25f*action.twist+side*(.19f*action.knee+.12f*action.raise);
+            float drift=-across*(.18f*motion+.29f*run)+.038f*turnRate+.25f*action.twist+side*(.19f*action.knee+.12f*action.raise);
             for(int i=0;i<4;i++) {
                 auto& link=tails[k][i];
                 float flutter=motion*(.022f+.035f*run)*sinf(2*cycle-i*.72f+side);
@@ -346,36 +416,88 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
         return angle;
     };
     // Joint 10 carries the grip. Rotate the wrist independently of the elbow.
-    float torsoTwist=blend(swing*(.095f+.075f*run)+action.twist,0);
+    float torsoTwist=blend(swing*(.095f+.075f*run)+action.twist+.025f*rest*sinf(time*1.41f-.43f),0);
     // Follow the local ground plane once the body is lying across it.
     auto floorY=[&](float x,float z) {
         return drop*(slopeX*(x-base.x)+slopeZ*(z-base.z));
     };
+    SwingArm arms[2];
+    bool bat=equipped==Weapon::BaseballBat;
+    bool aimingGun=ranged() && fall<1;
+    bool striking=armed && (aimingGun || action.guard>0);
+    // Stretch above the ankle, preserving stride, weapon reach and floor contact.
+    float stretch=(stature()-1)*(1-settle);
+    auto heightAt=[&](float y) { return y+stretch*std::max(0.f,y-.11f); };
     if(armed) {
         auto j=joints[10];
         float a=cosf(yaw+torsoTwist),b=sinf(yaw+torsoTwist);
         float x=-.34f+.169f*ready;
         float y=j.y+.805f*j.c+.077f*j.s, z=j.z+.077f*j.c-.805f*j.s;
-        float opening=spreadArm(x,z,-1);
-        grip={base.x+c*shift+a*x+b*z,base.y+y,base.z-s*shift+a*z-b*x};
         float pitch=atan2f(j.s,j.c)-.55f;
-        bool bat=equipped==Weapon::BaseballBat;
-        float arc=ramp(attacking()?elapsed/duration:0.f,.29f,.60f);
-        float strikePitch=bat?.93f-1.20f*arc:1.95f-2.90f*arc;
-        if(lowSwing) strikePitch+=action.follow*(bat?.2f:.58f);
-        pitch+=(strikePitch-pitch)*action.guard-(bat?.74f:.53f)*action.low;
-        a=cosf(yaw+torsoTwist+opening);
-        b=sinf(yaw+torsoTwist+opening);
+        float wrist=0;
+        if(aimingGun) {
+            bool pistol=equipped==Weapon::Pistol;
+            float kick=ramp(progress,.18f,.31f)*(1-ramp(progress,.31f,.78f));
+            kick*=equipped==Weapon::BBGun?.12f:pistol?.54f:1.f;
+            float dip=lowSwing?ramp(progress,0,.18f)*(1-ramp(progress,.45f,1)):0;
+            pitch=.17f*kick-.23f*dip+(equipped==Weapon::Launcher?.2f:0);
+            wrist=-torsoTwist;
+            Vector3 handle{-.12f,1.34f+bob+.045f*kick-.08f*dip,(pistol?.59f:.32f)-.085f*kick};
+            Vector3 dir{sinf(wrist)*cosf(pitch),sinf(pitch),cosf(wrist)*cosf(pitch)};
+            arms[0].reach(-1,joints[8],joints[10],handle,1-fall);
+            auto support=Vector3Add(arms[0].hand,Vector3Scale(dir,pistol?.015f:.26f));
+            support.x+=pistol?.091f:.034f;
+            support.y+=pistol?-.03f:.055f;
+            arms[1].reach(1,joints[9],joints[11],support,1-fall);
+            x=arms[0].hand.x; y=arms[0].hand.y; z=arms[0].hand.z;
+        } else if(striking) {
+            float t=elapsed/duration;
+            float reach=action.drive-action.follow;
+            float sweep=ramp(t,bat?.315f:.34f,bat?.685f:.66f);
+            float crouch=lowSwing?1.f:0.f;
+            // The bat trails the hands, then whips around level. The blade
+            // starts above the shoulder and cuts diagonally past the left hip.
+            float azimuth=bat?-1.97f+4.16f*sweep:-.93f+2.14f*sweep;
+            float strikePitch=bat?
+                .94f-1.05f*action.drive+.36f*action.follow-.55f*crouch*reach:
+                1.73f-2.93f*ramp(t,.30f,.61f)-.39f*crouch*reach+.48f*crouch*action.follow;
+            // Let the tip settle as the hands return instead of lifting it
+            // back through a boxing guard on the way down.
+            float carried=atan2f(j.s,j.c)-.55f-1.95f*action.guard;
+            pitch=carried+(strikePitch-carried)*action.guard;
+            wrist=(azimuth-action.twist)*action.guard;
+            Vector3 dir{sinf(wrist)*cosf(pitch),sinf(pitch),cosf(wrist)*cosf(pitch)};
+            Vector3 centre{0,.99f+bob+.532f*cosf(lean),.532f*sinf(lean)};
+            Vector3 wind=bat?Vector3{-.28f,.02f,.29f}:Vector3{-.49f,.31f,.19f};
+            Vector3 hit=bat?Vector3{-.11f,-.14f-.21f*crouch,.56f-.09f*crouch}:
+                            Vector3{-.16f,-.12f-.25f*crouch,.67f-.15f*crouch};
+            Vector3 finish=bat?Vector3{.27f,-.065f-.14f*crouch,.32f}:Vector3{.13f,-.38f,.34f};
+            Vector3 handle=Vector3Add(centre,Vector3Lerp(Vector3Lerp(wind,hit,action.drive),finish,action.follow));
+            arms[0].reach(-1,joints[8],joints[10],Vector3Add(handle,Vector3Scale(dir,bat?.06f:0.f)),action.guard);
+            if(bat) arms[1].reach(1,joints[9],joints[11],Vector3Subtract(handle,Vector3Scale(dir,.067f)),action.guard);
+            auto pivot=Vector3Subtract(arms[0].hand,Vector3Scale(dir,bat?.06f*action.guard:0.f));
+            x=pivot.x; y=pivot.y; z=pivot.z;
+        }
+        float opening=spreadArm(x,z,-1);
+        grip={base.x+c*shift+a*x+b*z,base.y+heightAt(y),base.z-s*shift+a*z-b*x};
+        a=cosf(yaw+torsoTwist+opening+wrist);
+        b=sinf(yaw+torsoTwist+opening+wrist);
         grip.y+=floorY(grip.x,grip.z);
         pitch+=(atanf(slopeX*b+slopeZ*a)-pitch)*settle;
         float cp=cosf(pitch),sp=sinf(pitch);
         gripRight={a,0,-b};
         gripUp={-b*sp,cp,-a*sp};
         gripForward={b*cp,sp,a*cp};
+        if(striking && !bat && !ranged()) {
+            // Turn the sharpened edge into the diagonal cut.
+            auto roll=QuaternionFromAxisAngle(gripForward,.55f*action.guard);
+            gripRight=Vector3RotateByQuaternion(gripRight,roll);
+            gripUp=Vector3RotateByQuaternion(gripUp,roll);
+        }
     }
     pose.clear();
     normals.clear();
-    for(auto v:vertices) {
+    for(auto v:outfit(identity).verts) {
         int id=v.joint;
         auto j=joints[id];
         float x=.001f*v.x, restY=.001f*v.y;
@@ -405,7 +527,7 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
             x+=sideStep[id%2]*std::clamp((.99f-restY)/.88f,0.f,1.f);
         // Keep the supporting boot planted as the pelvis moves over it.
         if(id>=2 && id<8 && ((id%2?1.f:-1.f)!=action.side || !action.knee))
-            x-=action.weight*std::clamp((.99f-restY)/.88f,0.f,1.f);
+            x-=plantShift*std::clamp((.99f-restY)/.88f,0.f,1.f);
         // Square the punching forearm toward the target while the shoulder turns.
         if(id>=8 && id<12 && (id%2?1.f:-1.f)==action.side && action.punch>0) {
             float angle=action.side*.22f*action.punch;
@@ -418,27 +540,49 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
             nz=a*nz-b*v.nx;
             v.nx=static_cast<signed char>(std::clamp(nx,-127.f,127.f));
         }
+        float nx=v.nx;
+        if(striking && id>=8 && id<12 && (bat || aimingGun || id%2==0)) {
+            const auto& arm=arms[id%2];
+            auto rotation=id<10?arm.upper:arm.lower;
+            auto local=Vector3Subtract({x,y,z},id<10?arm.shoulder:arm.elbow);
+            auto point=Vector3Add(id<10?arm.shoulder:arm.hinge,Vector3RotateByQuaternion(local,rotation));
+            auto normal=Vector3RotateByQuaternion({nx,ny,nz},rotation);
+            x=point.x; y=point.y; z=point.z;
+            nx=normal.x; ny=normal.y; nz=normal.z;
+        }
         float opening=0;
         if(settle>0 && id>=8 && id<12) opening=spreadArm(x,z,id%2?1.f:-1.f);
         float ca=twist==0?c:cosf(yaw+twist),sa=twist==0?s:sinf(yaw+twist);
         float nc=opening==0?ca:cosf(yaw+twist+opening);
         float ns=opening==0?sa:sinf(yaw+twist+opening);
-        normals.push_back({(nc*v.nx+ns*nz)/127,ny/127,(nc*nz-ns*v.nx)/127});
+        normals.push_back({(nc*nx+ns*nz)/127,ny/127,(nc*nz-ns*nx)/127});
         float wx=base.x+c*shift+ca*x+sa*z, wz=base.z-s*shift+ca*z-sa*x;
+        y=heightAt(y);
         if(fatal) y=std::max(.008f,y)+floorY(wx,wz);
         pose.push_back({wx,base.y+y,wz});
     }
 }
 
-void Walker::draw() const {
+void Walker::draw(bool shadowPass,bool studio) const {
     rlBegin(RL_TRIANGLES);
     rlTexCoord2f(2,0); // Plain material
-    for(auto f:faces) {
+    for(auto f:outfit(identity).tris) {
         auto a=pose[f.a], b=pose[f.b], c=pose[f.c];
+        if(shadowPass) {
+            rlVertex3f(a.x,a.y,a.z);
+            rlVertex3f(b.x,b.y,b.z);
+            rlVertex3f(c.x,c.y,c.z);
+            continue;
+        }
         bool smooth=Vector3LengthSqr(normals[f.a])>0;
-        if(!smooth) {
+        if(!smooth || studio) {
             auto n=Vector3Normalize(Vector3CrossProduct(Vector3Subtract(b,a),Vector3Subtract(c,a)));
             rlNormal3f(n.x,n.y,n.z);
+            if(studio) {
+                float light=.77f+.32f*Vector3DotProduct(n,{-.45f,.59f,.67f});
+                auto shade=[&](unsigned value) { return std::min(255u,unsigned((value&255)*light)); };
+                f.rgb=(shade(f.rgb>>16)<<16)|(shade(f.rgb>>8)<<8)|shade(f.rgb);
+            }
         }
         rlColor4ub(f.rgb>>16,(f.rgb>>8)&255,f.rgb&255,255);
         for(auto i:{f.a,f.b,f.c}) {
@@ -469,6 +613,14 @@ void Walker::drawPickup(Weapon item,Vector3 base) {
     rlEnd();
 }
 
+static float barrelEnd(Weapon item) {
+    return item==Weapon::Pistol?.235f:item==Weapon::Shotgun?.78f:item==Weapon::Launcher?.54f:.68f;
+}
+
+Vector3 Walker::muzzle() const {
+    return Vector3Add(grip,Vector3Add(Vector3Scale(gripForward,barrelEnd(equipped)),Vector3Scale(gripUp,.107f)));
+}
+
 void Walker::drawWeapon() const {
     auto point=[&](float x,float y,float z) {
         return Vector3Add(grip,Vector3Add(Vector3Scale(gripRight,x),
@@ -484,6 +636,57 @@ void Walker::drawWeapon() const {
         triangle(a,b,c,color);
         triangle(a,c,d,color);
     };
+    if(ranged()) {
+        auto box=[&](float x,float y,float z,float w,float h,float d,unsigned tint) {
+            Vector3 v[8];
+            for(int i=0;i<8;i++)
+                v[i]=point(x+(i&1?w:-w),y+(i&2?h:-h),z+(i&4?d:-d));
+            quad(v[0],v[2],v[3],v[1],tint);
+            quad(v[4],v[5],v[7],v[6],tint);
+            quad(v[0],v[4],v[6],v[2],tint);
+            quad(v[1],v[3],v[7],v[5],tint);
+            quad(v[0],v[1],v[5],v[4],tint);
+            quad(v[2],v[6],v[7],v[3],tint);
+        };
+        constexpr unsigned black=0x202631,steel=0x556274,wood=0xb86c37;
+        bool bb=equipped==Weapon::BBGun,launcher=equipped==Weapon::Launcher;
+        unsigned trim=bb?0x2bcac4:launcher?0xd8a037:wood;
+        box(0,0,0,.032f,.098f,.043f,black);
+        if(equipped==Weapon::Pistol) {
+            box(0,.095f,.079f,.04f,.038f,.145f,0x8897a5);
+            box(0,.103f,.222f,.027f,.024f,.013f,black);
+            box(0,.14f,.19f,.01f,.009f,.014f,0xe95532);
+            for(int i=0;i<4;i++) box(0,.096f,-.043f+i*.017f,.041f,.023f,.004f,steel);
+            return;
+        }
+        box(0,.073f,-.172f,.047f,.053f,.14f,trim);
+        box(0,.059f,-.309f,.052f,.08f,.016f,black);
+        box(0,.088f,.093f,.056f,.058f,.165f,steel);
+        float end=barrelEnd(equipped);
+        if(launcher) {
+            for(int i=0;i<12;i++) {
+                auto rim=[&](int k,float r,float z) {
+                    return point(r*cosf(k*PI/6),.107f+r*sinf(k*PI/6),z);
+                };
+                quad(rim(i,.105f,.16f),rim(i+1,.105f,.16f),rim(i+1,.105f,end),rim(i,.105f,end),black);
+                quad(rim(i,.105f,end),rim(i+1,.105f,end),rim(i+1,.077f,end),rim(i,.077f,end),trim);
+                triangle(rim(i,.077f,end),rim(i+1,.077f,end),point(0,.107f,end-.04f),0x13161d);
+                triangle(rim(i+1,.105f,.16f),rim(i,.105f,.16f),point(0,.107f,.16f),trim);
+            }
+            box(0,.195f,.045f,.018f,.047f,.02f,black);
+        } else {
+            box(0,.107f,(end+.17f)/2,.029f,.029f,(end-.17f)/2,black);
+            box(0,.055f,.345f,.049f,.041f,.12f,trim);
+            if(bb) {
+                box(0,.185f,.067f,.034f,.045f,.115f,black);
+                box(0,.107f,end-.025f,.035f,.035f,.026f,0xff6e22);
+            } else {
+                box(0,.051f,.593f,.023f,.023f,.139f,steel);
+                for(int i=0;i<5;i++) box(0,.055f,.255f+.04f*i,.051f,.043f,.007f,0x693f28);
+            }
+        }
+        return;
+    }
     struct Ring { float z,r; unsigned color; };
     auto turned=[&](const Ring* rings,int count) {
         for(int i=0;i<12;i++) {
@@ -576,9 +779,58 @@ static void testFight() {
     throw std::runtime_error("No reachable stones in the offline district");
 }
 
-void testWalker() {
+void Walker::testRig(Survivor id) {
+    const auto& vertices=outfit(id).verts;
+    float scale=looks[int(id)].height;
+    for(auto gun:{Weapon::Pistol,Weapon::Shotgun,Weapon::BBGun,Weapon::Launcher}) {
+        Walker shooter;
+        shooter.select(id);
+        shooter.equip(gun);
+        shooter.fightEnemy({0,1},true);
+        int contacts=0;
+        for(int i=0;i<90;i++) {
+            shooter.update({},0,0,1.f/60,0,0);
+            auto tip=shooter.muzzle();
+            if(!std::isfinite(tip.x+tip.y+tip.z) || tip.y<.72f || tip.z<.62f)
+                throw std::runtime_error("Invalid ranged pose");
+            contacts+=shooter.atContact();
+        }
+        if(contacts!=1 || shooter.attacking()) throw std::runtime_error("Incorrect shot timing");
+    }
+    // Sample both arcs around the actual damage event, including low attacks.
+    for(auto item:{Weapon::BaseballBat,Weapon::Machete}) for(bool low:{false,true}) {
+        Walker w;
+        w.select(id);
+        w.equip(item);
+        w.fightEnemy({0,1},low);
+        bool bat=item==Weapon::BaseballBat;
+        Vector3 previous{};
+        for(int i=0;i<=100;i++) {
+            w.update({},0,0,i?w.duration/100:0,0,0);
+            auto tip=Vector3Add(w.grip,Vector3Scale(w.gripForward,bat?.698f:.616f));
+            if(!std::isfinite(tip.x+tip.y+tip.z) || tip.y<0 ||
+               (i && Vector3Distance(previous,tip)>.25f))
+                throw std::runtime_error("Discontinuous swing "+std::to_string(int(item))+" frame "+std::to_string(i));
+            if(i==50 && (fabsf(tip.x)>.18f || tip.z<1.1f ||
+               (low?(tip.y<.12f || tip.y>.59f):(tip.y<.92f || tip.y>1.6f))))
+                throw std::runtime_error("Weapon missed contact "+std::to_string(tip.x)+" "+std::to_string(tip.y)+" "+std::to_string(tip.z));
+            if(bat && i>=28 && i<=72) {
+                Vector3 glove{};
+                int count=0;
+                for(size_t n=0;n<w.pose.size();n++) if(vertices[n].joint==11 && vertices[n].y==805) {
+                    glove=Vector3Add(glove,w.pose[n]);
+                    ++count;
+                }
+                auto handle=Vector3Subtract(w.grip,Vector3Scale(w.gripForward,.067f));
+                if(!count || Vector3Distance(Vector3Scale(glove,1.f/count),handle)>.032f)
+                    throw std::runtime_error("Loose bat grip at "+std::to_string(i));
+            }
+            previous=tip;
+        }
+    }
     for(auto item:{Weapon::None,Weapon::BaseballBat,Weapon::Machete}) {
         Walker victim;
+        victim.select(id);
         victim.equip(item);
         victim.takeHit({1,1},false,false);
         for(int i=0;i<20;i++) victim.update({},0,0,1.f/30,0,0);
@@ -597,11 +849,11 @@ void testWalker() {
                 throw std::runtime_error("Player did not settle on slope");
         }
     }
-    testFight();
     for(int fps:{20,60,120}) {
         float dt=1.f/fps;
         for(int i=0;i<6;i++) {
             Walker fighter;
+            fighter.select(id);
             if(!fighter.attack(Strike(i)) || fighter.attack(Strike(i)))
                 throw std::runtime_error("Unexpected strike interruption");
             int side=1-i%2;
@@ -626,16 +878,32 @@ void testWalker() {
             if((fighter.guardRemaining>0)!=(i<4))
                 throw std::runtime_error("Unexpected guard activation");
             if(fighter.attacking() || (i<2 && reach<.8f) ||
-               (i>=2 && i<4 && high<1.35f) || (i>=4 && (!landed || high>.8f)))
+               (i>=2 && i<4 && high<1.35f*scale) || (i>=4 && (!landed || high>.8f*scale)))
                 throw std::runtime_error("Strike "+std::to_string(i)+" failed at "+std::to_string(fps)+
                     " fps, reach "+std::to_string(reach)+", height "+std::to_string(high));
         }
+        Walker strafe;
+        strafe.select(id);
+        for(Point direction:Path{{1,0},{0,-1},{-1,0},{0,1}}) {
+            for(int frame=0;frame<fps;frame++) {
+                auto step=direction*(Walker::walkSpeed*dt);
+                strafe.update({},step.x,step.z,dt,0,0,{0,1});
+                float sole=10;
+                for(size_t i=0;i<strafe.pose.size();i++) {
+                    if(vertices[i].joint!=6 && vertices[i].joint!=7) continue;
+                    sole=std::min(sole,strafe.pose[i].y);
+                }
+                if(sole<-.04f || sole>.04f || strafe.facing().z<.999f)
+                    throw std::runtime_error("Directional step lost ground contact or aim");
+            }
+        }
         Walker guard;
+        guard.select(id);
         auto gloveHeight=[&]() {
             float y=0;
             for(size_t n=0;n<guard.pose.size();n++)
                 if(vertices[n].joint==11 && vertices[n].y<820) y=std::max(y,guard.pose[n].y);
-            return y;
+            return y/scale;
         };
         guard.attack(Strike::RightPunch);
         for(int frame=1;frame<=13*fps;frame++) {
@@ -649,6 +917,7 @@ void testWalker() {
                 throw std::runtime_error("Guard did not release for movement or timeout");
         }
         Walker w;
+        w.select(id);
         for(int frame=0;frame<5*fps;frame++) {
             float speed=frame<fps?Walker::walkSpeed:frame<3*fps?Walker::runSpeed:0;
             bool turned=frame>=2*fps;
@@ -656,7 +925,7 @@ void testWalker() {
             float sole=10;
             for(size_t i=0;i<w.pose.size();i++) {
                 auto p=w.pose[i];
-                if(!std::isfinite(p.x+p.y+p.z) || p.y<-.04f || p.y>2.2f)
+                if(!std::isfinite(p.x+p.y+p.z) || p.y<-.04f || p.y>2.2f*scale)
                     throw std::runtime_error("Walker pose outside expected bounds");
                 if(vertices[i].joint==6 || vertices[i].joint==7)
                     sole=std::min(sole,p.y);
@@ -668,5 +937,13 @@ void testWalker() {
         for(auto& tail:w.tails) for(auto link:tail)
             if(fabsf(link.angle-.035f)>.001f || fabsf(link.sway)>.001f)
                 throw std::runtime_error("Coat did not settle");
+    }
+}
+
+void testWalker() {
+    testFight();
+    for(int i=0;i<int(Survivor::Count);i++) {
+        try { Walker::testRig(Survivor(i)); }
+        catch(const std::exception& e) { throw std::runtime_error(std::string(looks[i].name)+" - "+e.what()); }
     }
 }

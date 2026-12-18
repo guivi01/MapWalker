@@ -1,4 +1,5 @@
 #include "encounter.h"
+#include "lighting.h"
 #include <rlgl.h>
 #include <algorithm>
 #include <cmath>
@@ -28,7 +29,8 @@ void Encounter::reset() {
     level=1;
     preparation=clearTime=0;
     victory=false;
-    inventory={true,false,false};
+    inventory={true};
+    shot={};
     immunity=0;
     deathAge=0;
     drops.clear();
@@ -63,14 +65,25 @@ void Encounter::setupBloodPreview(bool playerDeath) {
 }
 
 void Encounter::rebase(Point delta) {
+    shot.start=shot.start+delta;
+    shot.end=shot.end+delta;
     for(auto& d:drops) d.p=d.p+delta;
     if(dead()) playerPool=playerPool+delta;
     for(auto& pack:packs) if(pack.position) pack.position=*pack.position+delta;
-    for(auto& e:enemies) if(e.visible()) e.p=e.p+delta;
+    for(auto& e:enemies) if(e.visible()) {
+        e.p=e.p+delta;
+        e.home=e.home+delta;
+        e.goal=e.goal+delta;
+    }
 }
 
 void Encounter::beginLevel(const MapStream& map,Point player) {
+    shot={};
     enemies={};
+    auto previous=roster;
+    std::shuffle(roster.begin(),roster.end(),rng);
+    for(int i=0;i<capacity;i++)
+        if(kindAt(i)!=previous[i%zombieKindCount]) rigs[i].reset();
     preferred=-1;
     levelKills=0;
     clearTime=0;
@@ -80,24 +93,39 @@ void Encounter::beginLevel(const MapStream& map,Point player) {
 
 void Encounter::placePacks(const MapStream& map,Point player,bool preview) {
     for(auto& pack:packs) pack.position.reset();
-    // Reserve space for weapons first on narrow streets.
-    for(int slot=0;slot<int(packs.size());slot++) {
-        int i=(slot+int(Supply::Bat))%int(packs.size());
-        auto& pos=packs[i].position;
-        if(preview) {
-            pos=player+Point{(i-3)*.78f,.95f};
-            continue;
-        }
-        // Search in different directions without changing the enemy RNG.
-        for(int attempt=0;attempt<60;attempt++) {
-            float angle=i*2*PI/packs.size()+attempt*2.4f;
-            float radius=attempt<30?(packs[i].healing?3.f+i*.75f:2.35f):1.6f+(attempt%6)*.55f;
-            Point p=player+forward(angle)*radius;
-            if(!map.canEnter(p) || !map.clearPath(player,p)) continue;
+    if(preview) {
+        for(int i=0;i<int(packs.size());i++) packs[i].position=player+Point{(i-5)*.92f,.95f};
+        return;
+    }
+    // The first weapon is within walking distance during preparation. Later
+    // drops may be around a corner, reached via an already accessible drop.
+    std::array<int,int(Supply::Count)> order{};
+    int weapons=int(Supply::Count)-int(Supply::Bat);
+    for(int i=0;i<int(order.size());i++) order[i]=(int(Supply::Bat)+i)%int(order.size());
+    std::shuffle(order.begin(),order.begin()+weapons,rng);
+    std::shuffle(order.begin()+weapons,order.end(),rng);
+    std::swap(order[2],order[weapons]); // Keep one healing item nearby.
+    for(int slot=0;slot<int(order.size());slot++) {
+        for(int attempt=0;attempt<80;attempt++) {
+            bool tight=attempt>=60;
+            float near=slot==0?5.f:slot==1?24.f:slot==2?11.f:18.f;
+            float far=slot==0?9.f:slot==1?39.f:slot==2?17.f:45.f;
+            std::optional<Point> via;
+            if(slot>=3 && attempt%2==0 && !tight) {
+                via=packs[order[attempt/2%slot]].position;
+            }
+            Point origin=via.value_or(player);
+            float range=tight?random(2,8):via?random(9,21):random(near,far);
+            Point p=origin+forward(random(-PI,PI))*range;
+            float gap=distance(p-player);
+            if(!tight && (gap<near || gap>far)) continue;
             bool free=true;
             for(auto& other:packs)
-                if(other.position && distance(*other.position-p)<(attempt<45?1.75f:.8f)) free=false;
-            if(free) { pos=p; break; }
+                if(other.position && distance(*other.position-p)<(tight?1.65f:8.f)) free=false;
+            if(free && map.canEnter(p) && map.clearPath(origin,p)) {
+                packs[order[slot]].position=p;
+                break;
+            }
         }
     }
 }
@@ -143,22 +171,42 @@ float Encounter::random(float lo,float hi) {
     return std::uniform_real_distribution<float>(lo,hi)(rng);
 }
 
-bool Encounter::spawn(Enemy& e,const MapStream& map,Point player) {
-    for(int attempt=0;attempt<24;attempt++) {
-        // Shorten the search radius in alleys and small enclosed courtyards.
-        float range=attempt<16?random(8,14):attempt<22?random(3.5f,8):random(2,3.5f);
-        Point p=player+forward(random(-PI,PI))*range;
-        if(!map.canEnter(p) || !map.clearPath(player,p)) continue;
+bool Encounter::spawn(Enemy& e,const MapStream& map,Point player,int index) {
+    // Mix sentries, local patrols and free roamers. A sentry needs a path
+    // to its supply, but need not be visible from the player's position.
+    auto role=Behaviour((index+level)%3);
+    std::optional<Point> post;
+    if(role==Behaviour::Guard) {
+        for(int n=0;n<int(packs.size());n++) {
+            auto p=packs[(index+level+n)%packs.size()].position;
+            if(p && distance(*p-player)>19 && distance(*p-player)<50) { post=p; break; }
+        }
+        if(!post) role=Behaviour::Patrol;
+    }
+    for(int attempt=0;attempt<56;attempt++) {
+        bool guard=post && attempt<16;
+        bool tight=attempt>=44;
+        std::optional<Point> via;
+        if(!guard && !tight && attempt%2==0)
+            via=packs[(index+attempt/2)%packs.size()].position;
+        Point origin=guard?*post:via.value_or(player);
+        float range=guard?random(2,5):tight?random(6,18):via?random(8,16):random(19,48);
+        Point p=origin+forward(random(-PI,PI))*range;
+        float gap=distance(p-player);
+        if(gap>53 || gap<(tight?6.f:16.f)) continue;
         bool clear=true;
-        for(auto& other:enemies) if(other.hp>0 && distance(other.p-p)<1.5f) clear=false;
-        if(!clear) continue;
+        for(auto& other:enemies) if(&other!=&e && other.hp>0 &&
+            distance(other.p-p)<(tight?2.f:7.f)) clear=false;
+        if(!clear || !map.canEnter(p) || !map.clearPath(origin,p)) continue;
         int remaining=e.hp;
         bool low=remaining?e.crawling:random(0,1)<.22f;
         e={};
-        e.p=p;
+        e.p=e.home=e.goal=p;
+        e.behaviour=guard?Behaviour::Guard:role==Behaviour::Guard?Behaviour::Patrol:role;
         e.crawling=low;
         e.hp=remaining?remaining:health(low);
-        e.clock=random(0,2);
+        e.phase=random(0,1);
+        e.idleTime=random(0,4);
         e.yaw=random(-PI,PI);
         e.wander=random(1,4);
         return true;
@@ -197,8 +245,18 @@ Encounter::Enemy* Encounter::target(const MapStream& map,Point player,Point faci
     return best;
 }
 
-Strike Encounter::fight(Walker& walker,const MapStream& map,Point player,int hovered) {
+Strike Encounter::fight(Walker& walker,const MapStream& map,Point player,int hovered,float cursorDistance) {
     if(walker.attacking()) return walker.currentStrike();
+    if(walker.ranged()) {
+        aimDistance=cursorDistance>0?cursorDistance:walker.weaponAttack()->reach;
+        if(hovered>=0 && hovered<capacity && enemies[hovered].hp>0) {
+            auto& e=enemies[hovered];
+            Point aim=e.p-player;
+            aimDistance=distance(aim);
+            return walker.fightEnemy(aim,e.crawling);
+        }
+        return walker.fight(map,player);
+    }
     preferred=hovered;
     if(auto e=target(map,player,walker.facing(),-1,walker.weaponAttack())) {
         Point aim=e->p-player;
@@ -222,9 +280,11 @@ void Encounter::pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Po
     float stop=e.crawling?1.02f:.86f;
     e.sight-=dt;
     e.memory-=dt;
+    bool chasing=e.aggressive;
     if(e.sight<=0) {
         e.sight=.19f;
-        if(gap<(e.aggressive?25.f:14.f) && map.clearPath(e.p,player)) e.memory=2.4f;
+        float alert=e.behaviour==Behaviour::Guard?8.f:e.behaviour==Behaviour::Patrol?11.f:14.f;
+        if(gap<(e.aggressive?25.f:alert) && map.clearPath(e.p,player)) e.memory=2.4f;
     }
     e.aggressive=e.memory>0 && gap<26;
     if(e.windup>0) {
@@ -258,13 +318,30 @@ void Encounter::pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Po
             }
             return;
         }
+    } else if(e.behaviour!=Behaviour::Roam) {
+        if(chasing && !map.clearPath(e.p,e.home)) e.home=e.p;
+        if(e.behaviour==Behaviour::Guard || chasing) e.goal=e.home;
+        if(distance(e.p-e.goal)<.45f || (e.wander-=dt)<=0) {
+            if(distance(e.p-e.home)>.6f) e.goal=e.home;
+            else if(e.behaviour==Behaviour::Patrol) {
+                Point p=e.home+forward(random(-PI,PI))*random(5,11);
+                if(map.canEnter(p) && map.clearPath(e.p,p)) e.goal=p;
+            }
+            e.wander=24;
+        }
+        Point route=e.goal-e.p;
+        if(distance(route)<.45f) {
+            e.attackBlend=std::max(0.f,e.attackBlend-7*dt);
+            return;
+        }
+        e.yaw=atan2f(route.x,route.z);
     } else if((e.wander-=dt)<=0) {
         e.wander=random(1.5f,5);
         e.yaw+=random(-2,2);
     }
     e.attackBlend=std::max(0.f,e.attackBlend-7*dt);
-    constexpr float speeds[]={2.45f,3.4f,2.15f,3.75f,2.6f};
-    float speed=e.crawling?(e.aggressive?1.45f:.38f):(e.aggressive?speeds[index%5]:.74f);
+    constexpr float speeds[]={2.45f,3.4f,2.15f,3.75f,2.6f,3.12f,3.47f,2.72f};
+    float speed=e.crawling?(e.aggressive?1.45f:.38f):(e.aggressive?speeds[int(kindAt(index))]:.74f);
     speed*=pace();
     // Steer around a blocked step without moving the player's streaming origin.
     float sign=index%2?1.f:-1.f;
@@ -282,20 +359,132 @@ void Encounter::pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Po
         if(crowded) continue;
         e.p=next;
         e.yaw=angle;
-        e.clock+=dt*pace();
+        // Match feet and palm contacts to travel distance, keeping the same
+        // cycle phase through gait changes. Strides are metres per rig cycle.
+        constexpr float walks[]={.79f,.84f,.62f,.96f,.75f,.84f,.96f,.75f};
+        constexpr float runs[]={1.76f,1.98f,1.74f,2.13f,1.90f,1.98f,2.13f,1.90f};
+        constexpr float pulls[]={.61f,.88f,1.10f,1.05f,.70f,.88f,.87f,.81f};
+        int kind=int(kindAt(index));
+        float stride=e.crawling?pulls[kind]:walks[kind]+(runs[kind]-walks[kind])*e.running;
+        e.phase=fmodf(e.phase+speed*dt/stride,1.f);
         return;
     }
     if(!e.aggressive) e.wander=0;
+}
+
+void Encounter::hit(Enemy& e,Point origin,int amount,Strike move) {
+    e.hp=std::max(0,e.hp-amount);
+    Point wound=e.crawling?e.p+forward(e.yaw)*.46f:e.p;
+    bleed(wound,wound-origin,e.crawling?.37f:move>=Strike::BatSwing?1.23f:1.52f,!e.hp);
+    e.stun=move==Strike::BatSwing?.55f:.31f;
+    e.source=e.attackBlend>.5f?e.attack:e.locomotion();
+    e.sourceTime=e.attackBlend>.5f?e.attackTime:e.moving<.5f?e.idleTime:e.phase;
+    e.reactionTime=0;
+    e.attackBlend=0;
+    e.windup=0;
+    if(e.hp>0)
+        e.reaction=e.crawling?ZombieMotion::Flinch:
+            (move==Strike::BatSwing || move==Strike::RightPunch || move==Strike::RightKick)?
+                ZombieMotion::Stagger:ZombieMotion::Recoil;
+    else
+        e.reaction=e.crawling?ZombieMotion::Collapse:
+            (move==Strike::BatSwing || move==Strike::LeftKick || move==Strike::RightKick)?
+                ZombieMotion::Fall:ZombieMotion::Buckle;
+    e.memory=2.4f;
+    if(e.hp==0) {
+        ++kills;
+        ++levelKills;
+        e.defeated=true;
+        e.respawn=random(7,13);
+    }
+}
+
+namespace {
+constexpr float blastRadius=3.4f;
+}
+
+void Encounter::fire(const MapStream& map,Point player,const Walker& walker) {
+    auto item=walker.weapon();
+    auto stats=walker.weaponAttack();
+    auto muzzle=walker.muzzle();
+    Point dir=walker.facing();
+    float range=item==Weapon::Launcher?std::min(aimDistance,stats->reach):stats->reach;
+    // Clip the shot at the first obstruction, including shots aimed through a wall.
+    if(!map.clearPath(player,player+dir*range)) {
+        float lo=0,hi=range;
+        for(int i=0;i<12;i++) {
+            float mid=(lo+hi)*.5f;
+            if(map.clearPath(player,player+dir*mid)) lo=mid;
+            else hi=mid;
+        }
+        range=lo;
+    }
+    shot={item,{muzzle.x,muzzle.z},player+dir*range};
+    shot.height=muzzle.y-map.height(shot.start);
+    shot.endHeight=1.15f;
+    if(item==Weapon::Launcher) {
+        shot.flight=.23f+range*.024f;
+        shot.endHeight=.18f;
+        return;
+    }
+    Enemy* nearest=nullptr;
+    float closest=range;
+    for(auto& e:enemies) {
+        if(e.hp<=0) continue;
+        Point d=e.p-player;
+        float depth=d.x*dir.x+d.z*dir.z;
+        float side=fabsf(d.x*dir.z-d.z*dir.x);
+        float width=(e.crawling?.5f:.36f)+(item==Weapon::Shotgun?.25f*depth:0.f);
+        if(depth<=0 || depth>range || side>width || !map.clearPath(player,e.p)) continue;
+        if(depth<=closest) { nearest=&e; closest=depth; }
+        if(item==Weapon::Shotgun) hit(e,player,stats->damage-int(depth*5),Strike::Fire);
+    }
+    if(nearest) {
+        shot.end=nearest->p;
+        shot.endHeight=nearest->crawling?.35f:1.2f;
+        if(item!=Weapon::Shotgun) hit(*nearest,player,stats->damage,Strike::Fire);
+    }
+}
+
+void Encounter::drawShot(const MapStream& map) const {
+    Vector3 a{shot.start.x,map.height(shot.start)+shot.height,shot.start.z};
+    Vector3 b{shot.end.x,map.height(shot.end)+shot.endHeight,shot.end.z};
+    Color light=shot.item==Weapon::BBGun?SKYBLUE:GOLD;
+    if(shot.age<.07f) DrawSphereEx(a,.105f,5,8,light);
+    if(shot.item!=Weapon::Launcher) {
+        DrawCylinderEx(a,b,.013f,.005f,5,light);
+    } else if(shot.age<shot.flight) {
+        float t=shot.age/shot.flight;
+        DrawSphereEx({a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t+9*t*(1-t),a.z+(b.z-a.z)*t},.12f,6,9,ORANGE);
+    } else {
+        float t=(shot.age-shot.flight)/.33f;
+        DrawSphereEx(b,(1-t)*1.2f,8,12,t<.35f?YELLOW:ORANGE);
+        DrawCircle3D(b,blastRadius*t,{1,0,0},90,ORANGE);
+    }
 }
 
 void Encounter::update(const MapStream& map,Point player,Walker& walker,float dt) {
     advanceBlood(map,dt);
     immunity=std::max(0.f,immunity-dt);
     if(dead()) {
+        shot={};
         deathAge+=dt;
         return;
     }
     if(victory) return;
+    if(shot.item!=Weapon::None) {
+        float before=shot.age;
+        shot.age+=dt;
+        if(shot.item==Weapon::Launcher && before<shot.flight && shot.age>=shot.flight) {
+            for(auto& e:enemies) {
+                float gap=distance(e.p-shot.end);
+                if(e.hp>0 && gap<=blastRadius && map.clearPath(shot.end,e.p))
+                    hit(e,shot.end,guns[int(Weapon::Launcher)-int(Weapon::Pistol)].damage-int(20*gap),Strike::Fire);
+            }
+        }
+        if(shot.age>=shot.flight+(shot.item==Weapon::Launcher?.33f:.09f)) shot={};
+    }
+    if(walker.atContact() && walker.ranged()) fire(map,player,walker);
     if(preparation>0) {
         preparation=std::max(0.f,preparation-dt);
         if(preparation>0) return;
@@ -311,36 +500,12 @@ void Encounter::update(const MapStream& map,Point player,Walker& walker,float dt
             return;
         }
     }
-    if(walker.atContact()) {
+    if(walker.atContact() && !walker.ranged()) {
         auto move=walker.currentStrike();
         auto weapon=walker.weaponAttack();
         if(auto e=target(map,player,walker.facing(),walker.targetsCrawler(),weapon)) {
             int damage=weapon?weapon->damage:(move==Strike::LeftPunch || move==Strike::RightPunch?32:50);
-            e->hp=std::max(0,e->hp-damage);
-            Point wound=e->crawling?e->p+forward(e->yaw)*.46f:e->p;
-            bleed(wound,wound-player,e->crawling?.37f:weapon?1.23f:1.52f,!e->hp);
-            e->stun=move==Strike::BatSwing?.55f:.31f;
-            e->source=e->attackBlend>.5f?e->attack:
-                e->crawling?ZombieMotion::Crawl:e->aggressive?ZombieMotion::Run:ZombieMotion::Walk;
-            e->sourceTime=e->attackBlend>.5f?e->attackTime:e->clock;
-            e->reactionTime=0;
-            e->attackBlend=0;
-            e->windup=0;
-            if(e->hp>0)
-                e->reaction=e->crawling?ZombieMotion::Flinch:
-                    (move==Strike::BatSwing || move==Strike::RightPunch || move==Strike::RightKick)?
-                        ZombieMotion::Stagger:ZombieMotion::Recoil;
-            else
-                e->reaction=e->crawling?ZombieMotion::Collapse:
-                    (move==Strike::BatSwing || move==Strike::LeftKick || move==Strike::RightKick)?
-                        ZombieMotion::Fall:ZombieMotion::Buckle;
-            e->memory=2.4f;
-            if(e->hp==0) {
-                ++kills;
-                ++levelKills;
-                e->defeated=true;
-                e->respawn=random(7,13);
-            }
+            hit(*e,player,damage,move);
         }
     }
     for(int i=0;i<waveSize();i++) {
@@ -353,43 +518,58 @@ void Encounter::update(const MapStream& map,Point player,Walker& walker,float dt
             if(e.defeated && !e.visible()) continue;
             if((e.respawn-=dt)<=0) {
                 e.reaction=ZombieMotion::Count;
-                if(!e.defeated) spawn(e,map,player);
+                if(!e.defeated) spawn(e,map,player,i);
             }
             continue;
         }
-        // Rejoin the wave after losing the player behind buildings or across a tile seam.
-        e.lost=e.aggressive?0:e.lost+dt;
-        if(e.lost>8 || distance(e.p-player)>45) {
-            if((e.respawn-=dt)<=0 && spawn(e,map,player)) continue;
-        }
+        // Ordinary loss of sight must never move a zombie. Only recycle
+        // distant enemies when the player walks away from the encounter.
+        if(distance(e.p-player)>115 && (e.respawn-=dt)<=0 && spawn(e,map,player,i)) continue;
+        Point before=e.p;
         pursue(walker,e,i,map,player,dt);
+        bool stepped=distance(e.p-before)>.00001f;
+        e.idleTime+=dt;
+        // Pick the gait while fully at rest. Finish the idle transition
+        // before blending between walk and run at the same foot phase.
+        if(e.moving==0) e.running=e.aggressive?1.f:0.f;
+        else if(e.moving==1 && stepped)
+            e.running=std::clamp(e.running+dt*(e.aggressive?6.f:-5.f),0.f,1.f);
+        e.moving=std::clamp(e.moving+dt*(stepped?7.f:-5.f),0.f,1.f);
     }
 }
 
-void Encounter::prepare() {
+void Encounter::prepare(Point player,float radius) {
     for(int i=0;i<capacity;i++) {
         auto& e=enemies[i];
-        if(!e.visible()) continue;
-        if(!rigs[i]) {
-            rigs[i]=std::make_unique<Zombie>();
-            rigs[i]->load(ZombieKind(i%5),{});
-        }
-        if(e.reaction!=ZombieMotion::Count) {
-            // Hold the last death pose without uploading identical meshes each frame.
-            if(e.hp>0 || e.reactionTime<1.3f) {
-                bool returning=e.hp>0 && e.reactionTime>.35f;
-                auto source=returning?(e.crawling?ZombieMotion::Crawl:ZombieMotion::Run):e.source;
-                rigs[i]->react(source,returning?e.clock:e.sourceTime,e.reaction,e.reactionTime);
-            }
+        // Advance AI and clip clocks independently. Only skin meshes that a
+        // render pass can use, sampling the current pose on re-entry.
+        if(!e.visible() || distance(e.p-player)>radius+5) {
+            e.posed=false;
             continue;
         }
-        auto travel=e.crawling?ZombieMotion::Crawl:e.aggressive?ZombieMotion::Run:ZombieMotion::Walk;
+        if(e.posed && (dead() || (!e.hp && e.reactionTime>=1.3f))) continue;
+        if(!rigs[i]) {
+            rigs[i]=std::make_unique<Zombie>();
+            rigs[i]->load(kindAt(i),{});
+        }
+        e.posed=true;
+        auto travel=e.locomotion();
+        auto sample=[&](ZombieMotion mode,float clock){
+            return mode<=ZombieMotion::Crawl?rigs[i]->cycleTime(mode,clock):clock;
+        };
+        float clock=sample(travel,e.moving<.5f?e.idleTime:e.phase);
+        if(e.reaction!=ZombieMotion::Count) {
+            bool returning=e.hp>0 && e.reactionTime>.35f;
+            rigs[i]->react(returning?travel:e.source,returning?clock:sample(e.source,e.sourceTime),
+                           e.reaction,e.reactionTime);
+            continue;
+        }
         // Chain attacks from the previous resting pose without snapping the feet.
         if(e.windup>0 && e.previous!=ZombieMotion::Count && e.attackTime<.12f)
             rigs[i]->poseAttack(e.previous,0,e.attack,e.attackTime,e.attackTime/.12f);
         else if(e.attackBlend>0)
-            rigs[i]->poseAttack(travel,e.clock,e.attack,e.attackTime,e.attackBlend);
-        else rigs[i]->pose(travel,e.clock);
+            rigs[i]->poseAttack(travel,clock,e.attack,e.attackTime,e.attackBlend);
+        else rigs[i]->travel(e.phase,e.idleTime,e.moving,e.running,e.crawling);
     }
 }
 
@@ -404,7 +584,7 @@ int Encounter::hover(const MapStream& map,Ray ray) const {
     float nearest=1e9f;
     for(int i=0;i<capacity;i++) {
         auto& e=enemies[i];
-        if(!e.hp || !rigs[i]) continue;
+        if(!e.hp || !e.posed) continue;
         auto pose=placement(map,e);
         auto hit=rigs[i]->pick(ray,pose.position,e.yaw,pose.tilt);
         if(hit.hit && hit.distance<nearest) {
@@ -432,9 +612,8 @@ void Encounter::drawPack(Supply type,Vector3 base) {
         box(0,y+.03f,0,.15f,.02f,.035f,navy);
     };
     switch(type) {
-    case Supply::Bat: case Supply::Machete:
-        Walker::drawPickup(type==Supply::Bat?Weapon::BaseballBat:Weapon::Machete,base);
-        break;
+    case Supply::Bat: case Supply::Machete: case Supply::Pistol: case Supply::Shotgun:
+    case Supply::BBGun: case Supply::Launcher: break; // Handled by drawPickup.
     case Supply::Bandage:
         DrawCylinder(base,.102f,.102f,.14f,20,ivory);
         DrawCylinder({base.x,base.y+.045f,base.z},.104f,.104f,.05f,20,green);
@@ -551,16 +730,22 @@ void Encounter::drawBlood(const MapStream& map,Point player,float radius) const 
     }
 }
 
-void Encounter::draw(const MapStream& map,Point player,float radius) const {
+void Encounter::draw(const MapStream& map,Point player,float radius,bool shadowPass) const {
+    if(!shadowPass && shot.item!=Weapon::None) drawShot(map);
+    ViewBounds view;
     for(int i=0;i<int(packs.size());i++) {
         auto p=packs[i].position;
-        if(p && distance(*p-player)<=radius+1)
-            drawPack(Supply(i),{p->x,map.height(*p),p->z});
+        if(p && distance(*p-player)<=radius+1) {
+            Vector3 base{p->x,map.height(*p),p->z};
+            if(packs[i].weapon!=Weapon::None) Walker::drawPickup(packs[i].weapon,base);
+            else drawPack(Supply(i),base);
+        }
     }
     for(int i=0;i<capacity;i++) {
         auto& e=enemies[i];
-        if(!e.visible() || !rigs[i] || distance(e.p-player)>radius+5) continue;
+        if(!e.posed || !e.visible() || distance(e.p-player)>radius+5) continue;
         auto pose=placement(map,e);
+        if(!view.visible(e.p,pose.position.y,2.5f,2.5f,2.5f)) continue;
         Vector2 grade{};
         if(!e.hp) {
             float amount=std::min(1.f,e.reactionTime*2);
@@ -568,11 +753,57 @@ void Encounter::draw(const MapStream& map,Point player,float radius) const {
             grade.y=amount*(map.height(e.p+Point{0,.5f})-map.height(e.p-Point{0,.5f}));
         }
         bool flash=e.reaction!=ZombieMotion::Count && e.reactionTime<.075f;
-        rigs[i]->drawWorld(pose.position,e.yaw,pose.tilt,flash,grade);
+        rigs[i]->drawWorld(pose.position,e.yaw,pose.tilt,flash,grade,shadowPass);
     }
 }
 
-void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen) const {
+void Encounter::radar(Camera camera,Point player,int minutes) const {
+    constexpr Color frame{21,36,42,223},line{91,124,129,180},gold{255,203,100,255};
+    int x=GetScreenWidth()-107,y=GetScreenHeight()-142;
+    Point back{camera.position.x-camera.target.x,camera.position.z-camera.target.z};
+    back=back*(1/distance(back));
+    auto marker=[&](Point p) {
+        Point d=p-player;
+        float scale=74.f/std::max(55.f,distance(d));
+        return Vector2{x+(back.z*d.x-back.x*d.z)*scale,y+(back.x*d.x+back.z*d.z)*scale};
+    };
+    // Keep the clock centred above the radar at every window size.
+    int cy=y-109;
+    DrawRectangleRounded({float(x-63),float(cy-18),126,36},.45f,8,frame);
+    if(minutes>=360 && minutes<1080) {
+        DrawCircle(x-42,cy,6,gold);
+        for(int i=0;i<8;i++) {
+            float a=i*PI/4;
+            DrawLineV({x-42+9*cosf(a),cy+9*sinf(a)},{x-42+12*cosf(a),cy+12*sinf(a)},gold);
+        }
+    } else {
+        DrawCircle(x-42,cy,10,{184,218,255,255});
+        DrawCircle(x-38,cy-4,9,{21,36,42,255});
+    }
+    auto label=TextFormat("%02d:%02d",minutes/60,minutes%60);
+    DrawText(label,x+15-MeasureText(label,24)/2,cy-12,24,{242,246,230,255});
+    DrawCircle(x,y,84,frame);
+    DrawCircleLines(x,y,83,line);
+    DrawCircleLines(x,y,37,line);
+    DrawLine(x-80,y,x+80,y,line);
+    DrawLine(x,y-80,x,y+80,line);
+    for(auto& item:packs) if(item.position && distance(*item.position-player)<=55) {
+        auto p=marker(*item.position);
+        if(item.weapon!=Weapon::None) DrawRectangle(int(p.x)-3,int(p.y)-3,7,7,gold);
+        else {
+            DrawRectangle(int(p.x)-4,int(p.y)-1,9,3,{125,236,182,255});
+            DrawRectangle(int(p.x)-1,int(p.y)-4,3,9,{125,236,182,255});
+        }
+    }
+    for(auto& e:enemies) if(e.hp>0) {
+        auto p=marker(e.p);
+        if(e.aggressive) DrawCircleLines(int(p.x),int(p.y),6,{255,166,115,255});
+        DrawCircleV(p,3.6f,{255,83,80,255});
+    }
+    DrawCircle(x,y,3,WHITE);
+}
+
+void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen,int minutes) const {
     constexpr Color dark{17,30,37,234},pale{242,246,230,255},red{247,91,68,255};
     int w=GetScreenWidth(),h=GetScreenHeight();
     if(immunity>.48f) DrawRectangle(0,0,w,h,Fade(red,(immunity-.48f)*.75f));
@@ -586,6 +817,7 @@ void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen)
         if(e.windup>0) DrawRectangle(x,y+8,int(46*(1-e.windup/zombieContact)),4,GOLD);
     }
     if(!dead() && !victory) {
+        radar(camera,player,minutes);
         constexpr Color mint{133,236,186,255};
         for(const auto& pack:packs) {
             if(!pack.position || distance(*pack.position-player)>15) continue;
@@ -593,7 +825,7 @@ void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen)
             auto screen=GetWorldToScreen({p.x,map.height(p)+pack.height+.24f,p.z},camera);
             int x=int(screen.x),y=int(screen.y);
             if(pack.weapon!=Weapon::None) {
-                const char* label=pack.weapon==Weapon::BaseballBat?"Bat":"Machete";
+                const char* label=weaponNames[int(pack.weapon)];
                 int width=MeasureText(label,15);
                 DrawRectangle(x-width/2-6,y-10,width+12,21,dark);
                 DrawText(label,x-width/2,y-7,15,{255,203,100,255});
@@ -618,7 +850,7 @@ void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen)
     DrawText(TextFormat("%d left",waveSize()-levelKills),183,h-133,17,pale);
     if(!dead() && !victory && (preparation>0 || levelKills==waveSize())) {
         const char* notice=preparation>0?
-            TextFormat("Level %d    |    Collect supplies [F]    |    %ds",level,int(ceilf(preparation))):
+            TextFormat("Level %d    |    Scout for supplies [F]    |    %ds",level,int(ceilf(preparation))):
             TextFormat("Level %d cleared",level);
         int width=MeasureText(notice,19);
         DrawRectangle((w-width)/2-15,163,width+30,40,dark);
@@ -643,10 +875,21 @@ void testEncounter() {
     Walker w;
     MapStream map(World{});
     MapStream district(demo());
+    auto reachable=[&](Point start,Point p) {
+        if(!district.canEnter(p)) return false;
+        std::vector<Point> connected{start};
+        for(size_t i=0;i<connected.size();i++) {
+            if(district.clearPath(connected[i],p)) return true;
+            for(auto& pack:game.packs) if(pack.position &&
+                std::none_of(connected.begin(),connected.end(),[&](Point q){return distance(*pack.position-q)<.01f;}) &&
+                district.clearPath(connected[i],*pack.position)) connected.push_back(*pack.position);
+        }
+        return false;
+    };
     game.placePacks(district,district.active().spawn);
     for(auto& pack:game.packs) {
         if(!pack.position || !district.canEnter(*pack.position) ||
-           !district.clearPath(district.active().spawn,*pack.position))
+           !reachable(district.active().spawn,*pack.position))
             throw std::runtime_error("Unreachable offline health pack");
     }
     game.placePacks(map,{});
@@ -654,8 +897,12 @@ void testEncounter() {
         throw std::runtime_error("Consumed pack at full health");
     game.hp=20;
     if(game.collect(map,{},w)) throw std::runtime_error("Used distant pack");
+    auto firstDrop=*game.packs[0].position;
+    for(auto& a:game.packs) for(auto& b:game.packs)
+        if(&a!=&b && distance(*a.position-*b.position)<7.99f)
+            throw std::runtime_error("Supplies clustered in open terrain");
     game.rebase({2,3});
-    if(distance(game.packs[0].position.value()-Point{2,6})>.001f)
+    if(distance(game.packs[0].position.value()-firstDrop-Point{2,3})>.001f)
         throw std::runtime_error("Health pack drift across map edge");
     for(auto& pack:game.packs) {
         if(!pack.position) throw std::runtime_error("Missing supply");
@@ -667,6 +914,7 @@ void testEncounter() {
     }
     game.placePacks(map,{});
     Point first=game.packs[0].position.value();
+    if(distance(first-firstDrop)<.01f) throw std::runtime_error("Repeated supply layout");
     game.hp=0;
     if(game.collect(map,first,w)) throw std::runtime_error("Pack revived defeated player");
     game.hp=99;
@@ -694,11 +942,14 @@ void testEncounter() {
     for(int i=0;i<game.waveSize();i++) {
         auto& z=game.enemies[i];
         float r=distance(z.p);
-        if(!z.hp || r<2 || r>14 || !map.canEnter(z.p))
+        if(!z.hp || r<16 || r>53 || !map.canEnter(z.p))
             throw std::runtime_error("Invalid zombie spawn");
     }
+    auto post=e.home;
+    tick(360);
+    if(distance(post-e.p)>11.1f || e.aggressive) throw std::runtime_error("Idle patrol relocated");
     game.rebase({-500,0});
-    if(e.p.x>-450) throw std::runtime_error("Zombie did not cross map seam");
+    if(distance(e.home-post-Point{-500,0})>.001f || e.p.x>-440) throw std::runtime_error("Zombie did not cross map seam");
     for(bool crawling:{false,true}) {
         setup({0,crawling?1.02f:.86f},crawling);
         ZombieMotion last=ZombieMotion::Count;
@@ -720,6 +971,16 @@ void testEncounter() {
                 throw std::runtime_error("Attack recovery skipped");
         }
     }
+    setup({0,10});
+    e.behaviour=Encounter::Behaviour::Guard;
+    e.home=e.goal=e.p;
+    tick(400);
+    if(e.aggressive || distance(e.p-Point{0,10})>.01f || e.idleTime<9 || e.locomotion()!=ZombieMotion::Idle)
+        throw std::runtime_error("Guard abandoned its post without seeing the player");
+    tick(20,{0,3});
+    if(!e.aggressive || e.p.z>=10 || e.locomotion()!=ZombieMotion::Run) throw std::runtime_error("Guard ignored nearby player");
+    tick(260,{0,-30});
+    if(e.aggressive || distance(e.p-e.home)>.5f) throw std::runtime_error("Guard failed to return");
     setup({0,10});
     tick(40);
     if(!e.aggressive || e.p.z>=8) throw std::runtime_error("Zombie did not pursue");
@@ -795,6 +1056,42 @@ void testEncounter() {
         tick(20);
         if(e.hp!=80) throw std::runtime_error("Weapon hit after target moved away");
     }
+    for(auto item:{Weapon::Pistol,Weapon::BBGun,Weapon::Shotgun,Weapon::Launcher}) {
+        setup({0,6});
+        e.stun=3;
+        auto& other=game.enemies[1];
+        other=e;
+        other.p=item==Weapon::Shotgun?Point{1,6}:Point{0,8};
+        auto& outside=game.enemies[2];
+        outside=e;
+        outside.p={4,6};
+        w.equip(item);
+        if(game.fight(w,map,{},0)!=Strike::Fire) throw std::runtime_error("No ranged attack");
+        tick(1);
+        if(e.hp!=80) throw std::runtime_error("Shot before trigger");
+        tick(10);
+        if(item==Weapon::Launcher) {
+            if(e.hp!=80 || other.hp!=80) throw std::runtime_error("Early explosion");
+            game.rebase({-500,0});
+            tick(30,{-500,0});
+            if(e.hp || other.hp || game.kills!=2) throw std::runtime_error("Blast missed after rebase");
+        } else if(item==Weapon::Shotgun) {
+            if(e.hp!=10 || other.hp!=10) throw std::runtime_error("Shotgun spread or falloff");
+        } else if(e.hp!=(item==Weapon::Pistol?35:64) || other.hp!=80)
+            throw std::runtime_error("Incorrect single-target shot");
+        if(outside.hp!=80) throw std::runtime_error("Stray ranged hit");
+        setup({0,40});
+        e.stun=2;
+        w.equip(item);
+        game.fight(w,map,{},0);
+        tick(50);
+        if(e.hp!=80) throw std::runtime_error("Shot exceeded range");
+    }
+    setup({3,4},true);
+    w.equip(Weapon::Pistol);
+    game.fight(w,map,{},0);
+    tick(4);
+    if(e.hp!=5 || !w.targetsCrawler()) throw std::runtime_error("Missed aimed crawler");
     // Drive a complete run through the usual attack, pickup and level transitions.
     game.reset();
     w=Walker{};
@@ -842,12 +1139,12 @@ void testEncounter() {
         game.level=Encounter::lastLevel;
         game.beginLevel(district,start);
         for(auto& item:game.packs)
-            if(!item.position || !district.canEnter(*item.position) || !district.clearPath(start,*item.position))
+            if(!item.position || !district.canEnter(*item.position) || !reachable(start,*item.position))
                 throw std::runtime_error("Unreachable drop near buildings");
         for(int pass=0;pass<12;pass++)
-            for(auto& z:game.enemies) if(!z.hp) game.spawn(z,district,start);
+            for(int i=0;i<game.waveSize();i++) if(!game.enemies[i].hp) game.spawn(game.enemies[i],district,start,i);
         for(auto& z:game.enemies)
-            if(!z.hp || !district.clearPath(z.p,start)) throw std::runtime_error("Unreachable wave");
+            if(!z.hp || !reachable(start,z.p)) throw std::runtime_error("Unreachable wave");
     }
     setup({0,.86f});
     game.level=Encounter::lastLevel;
@@ -870,6 +1167,14 @@ void testEncounter() {
     game.fight(w,map,{});
     tick(36);
     if(e.hp!=80) throw std::runtime_error("Weapon hit through wall");
+    for(auto item:{Weapon::Pistol,Weapon::Shotgun,Weapon::BBGun,Weapon::Launcher}) {
+        setup({0,.86f});
+        e.stun=2; // Keep the target behind the wall throughout the flight.
+        w.equip(item);
+        game.fight(w,map,{},0);
+        tick(56);
+        if(e.hp!=80) throw std::runtime_error(std::string(weaponNames[int(item)])+" hit through wall");
+    }
     game.reset();
     if(game.hp!=100 || game.kills || e.hp) throw std::runtime_error("Invalid restart");
 }

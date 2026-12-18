@@ -6,7 +6,7 @@
 #include <random>
 
 class Encounter {
-    enum class Supply { Bandage, Dressing, Pouch, FirstAid, Trauma, Bat, Machete, Count };
+    enum class Supply { Bandage, Dressing, Pouch, FirstAid, Trauma, Bat, Machete, Pistol, Shotgun, BBGun, Launcher, Count };
     struct Pack {
         const char* name;
         int healing;
@@ -17,20 +17,29 @@ class Encounter {
     std::array<Pack,int(Supply::Count)> packs{{
         {"Bandage roll",10,.14f}, {"Field dressing",20,.10f},
         {"Medic pouch",30,.24f}, {"First aid case",40,.32f}, {"Trauma bag",50,.46f},
-        {"Baseball bat",0,.16f,{},Weapon::BaseballBat}, {"Machete",0,.16f,{},Weapon::Machete}
+        {"Baseball bat",0,.16f,{},Weapon::BaseballBat}, {"Machete",0,.16f,{},Weapon::Machete},
+        {"Pistol",0,.26f,{},Weapon::Pistol}, {"Shotgun",0,.26f,{},Weapon::Shotgun},
+        {"BB gun",0,.31f,{},Weapon::BBGun}, {"Grenade launcher",0,.33f,{},Weapon::Launcher}
     }};
     int nearbyPack(const MapStream& map,Point player) const;
     static void drawPack(Supply type,Vector3 base);
+    enum class Behaviour { Roam, Patrol, Guard };
     struct Enemy {
+        Behaviour behaviour=Behaviour::Roam;
+        Point home{},goal{};
         Point p{};
-        float yaw=0,clock=0,wander=0,memory=0,sight=0,windup=0,cooldown=0,stun=0,respawn=0;
+        float phase=0,idleTime=0,moving=0,running=0;
+        float yaw=0,wander=0,memory=0,sight=0,windup=0,cooldown=0,stun=0,respawn=0;
         ZombieMotion attack=ZombieMotion::Count, previous=ZombieMotion::Count;
         float attackTime=0,attackBlend=0;
         ZombieMotion reaction=ZombieMotion::Count,source=ZombieMotion::Walk;
         float reactionTime=0,sourceTime=0;
+        ZombieMotion locomotion() const {
+            if(moving<.5f) return crawling?ZombieMotion::Rest:ZombieMotion::Idle;
+            return crawling?ZombieMotion::Crawl:running>.5f?ZombieMotion::Run:ZombieMotion::Walk;
+        }
         bool visible() const { return hp>0 || reaction!=ZombieMotion::Count; }
-        bool crawling=false,aggressive=false,defeated=false;
-        float lost=0;
+        bool crawling=false,aggressive=false,defeated=false,posed=false;
         int hp=0;
     };
     struct Placement { Vector3 position; float tilt; };
@@ -40,12 +49,24 @@ class Encounter {
     int level=1,levelKills=0;
     float preparation=0,clearTime=0;
     bool victory=false;
-    std::array<bool,3> inventory{true,false,false};
+    std::array<bool,int(Weapon::Count)> inventory{true};
+    struct Shot {
+        Weapon item=Weapon::None;
+        Point start{},end{};
+        float height=0,endHeight=0,age=0,flight=0;
+    } shot;
+    float aimDistance=0;
+    void hit(Enemy& e,Point origin,int amount,Strike move);
+    void fire(const MapStream& map,Point player,const Walker& walker);
+    void drawShot(const MapStream& map) const;
     int waveSize() const { return 4+level; }
     int health(bool low) const { return (low?50:80)+(level-1)*(low?6:10); }
     int damage(bool low) const { return (low?10:15)+(level-1)*(low?1:2); }
     float pace() const { return 1+.05f*(level-1); }
     std::array<Enemy,capacity> enemies{};
+    std::array<ZombieKind,zombieKindCount> roster{ZombieKind::Shiver,ZombieKind::Haze,ZombieKind::Chime,
+        ZombieKind::Shroud,ZombieKind::Murk,ZombieKind::MunicipalPatrol,ZombieKind::MetropolitanResponse,ZombieKind::RuralGuard};
+    ZombieKind kindAt(int slot) const { return roster[slot%zombieKindCount]; }
     std::array<std::unique_ptr<Zombie>,capacity> rigs{};
     std::mt19937 rng;
     int hp=100,kills=0;
@@ -61,7 +82,8 @@ class Encounter {
     void bleed(Point origin,Point direction,float height,bool lethal);
     void advanceBlood(const MapStream& map,float dt);
     float random(float lo,float hi);
-    bool spawn(Enemy& e,const MapStream& map,Point player);
+    bool spawn(Enemy& e,const MapStream& map,Point player,int index);
+    void radar(Camera camera,Point player,int minutes) const;
     Enemy* target(const MapStream& map,Point player,Point facing,int posture,const WeaponAttack* weapon);
     void pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Point player,float dt);
     friend void testEncounter();
@@ -80,11 +102,11 @@ public:
     bool blocked(Point from,Point to) const;
     int hover(const MapStream& map,Ray ray) const;
     Point position(int index) const { return enemies[index].p; }
-    Strike fight(Walker& walker,const MapStream& map,Point player,int hovered=-1);
+    Strike fight(Walker& walker,const MapStream& map,Point player,int hovered=-1,float cursorDistance=0);
     void update(const MapStream& map,Point player,Walker& walker,float dt);
-    void prepare();
-    void draw(const MapStream& map,Point player,float radius) const;
+    void prepare(Point player,float radius);
+    void draw(const MapStream& map,Point player,float radius,bool shadowPass) const;
     void drawBlood(const MapStream& map,Point player,float radius) const;
-    void hud(const MapStream& map,Camera camera,Point player,bool fallen) const;
+    void hud(const MapStream& map,Camera camera,Point player,bool fallen,int minutes) const;
 };
 void testEncounter();

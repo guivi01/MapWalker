@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(MapWalker LANGUAGES CXX)
 find_package(CURL REQUIRED)
 find_package(PNG REQUIRED)
+find_package(libjpeg-turbo CONFIG REQUIRED)
 find_path(BOOST_INCLUDE_DIR boost/property_tree/json_parser.hpp REQUIRED)
 find_package(pugixml CONFIG REQUIRED)
 find_package(raylib CONFIG QUIET)
@@ -14,15 +15,22 @@ if(NOT TARGET raylib)
     target_link_libraries(raylib INTERFACE winmm gdi32 opengl32 user32 shell32)
   endif()
 endif()
-add_executable(MapWalker main.cpp navigation.cpp encounter.cpp character.cpp zombies.cpp world.cpp architecture.cpp lighting.cpp landscape.cpp terrain.cpp streaming.cpp)
+add_executable(MapWalker main.cpp facades.cpp vision.cpp navigation.cpp encounter.cpp character.cpp zombies.cpp world.cpp architecture.cpp laguna.cpp plaza.cpp lighting.cpp landscape.cpp terrain.cpp streaming.cpp)
 target_include_directories(MapWalker PRIVATE "${BOOST_INCLUDE_DIR}")
 target_compile_features(MapWalker PRIVATE cxx_std_17)
-target_link_libraries(MapWalker PRIVATE raylib PNG::PNG CURL::libcurl pugixml::pugixml)
+target_link_libraries(MapWalker PRIVATE raylib PNG::PNG CURL::libcurl pugixml::pugixml
+  $<IF:$<TARGET_EXISTS:libjpeg-turbo::turbojpeg>,libjpeg-turbo::turbojpeg,libjpeg-turbo::turbojpeg-static>)
+include(SceneryVision.cmake)
+add_custom_target(TenerifeSurvey
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/tenerife.bin" "$<TARGET_FILE_DIR:MapWalker>/tenerife.bin"
+  VERBATIM)
+add_dependencies(MapWalker TenerifeSurvey)
 enable_testing()
 add_test(NAME world COMMAND MapWalker --test)
 
 set(ZOMBIE_MODELS)
-foreach(name Shiver Haze Chime Shroud Murk)
+foreach(name Shiver Haze Chime Shroud Murk MunicipalPatrol MetropolitanResponse RuralGuard)
   list(APPEND ZOMBIE_MODELS "${CMAKE_CURRENT_SOURCE_DIR}/assets/zombies/${name}.glb")
 endforeach()
 add_custom_target(ZombieModels

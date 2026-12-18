@@ -9,10 +9,9 @@ namespace {
 float length(Point p) { return hypotf(p.x,p.z); }
 }
 
-// Use the current cursor direction. Normalizing the combined step removes
-// both cursor distance and the extra speed from diagonal input.
-Point movementStep(Point facing,float right,float forward,bool running,float dt) {
-    Point d=facing*forward+Point{-facing.z,facing.x}*right;
+// The camera sits behind its target, so screen up points away from it.
+Point movementStep(Point cameraBack,float right,float up,bool running,float dt) {
+    Point d=Point{cameraBack.z,-cameraBack.x}*right-cameraBack*up;
     float magnitude=length(d);
     if(magnitude==0) return {};
     return d*(dt*(running?Walker::runSpeed:Walker::walkSpeed)/magnitude);
@@ -56,20 +55,23 @@ void testNavigation() {
         if(!hit || length(*hit-Point{4*sign,6})>.001f)
             throw std::runtime_error("Terrain cursor ray");
     }
-    for(Point aim:Path{{0,-1},{0,5},{12,0},{-3,0},{3,4}}) {
-        Point ahead=aim*(.09f/length(aim));
-        Point left{ahead.z,-ahead.x};
-        if(length(movementStep(aim,0,1,false,.05f)-ahead)>.0001f ||
-           length(movementStep(aim,0,-1,false,.05f)+ahead)>.0001f ||
-           length(movementStep(aim,-1,0,false,.05f)-left)>.0001f ||
-           length(movementStep(aim,1,0,false,.05f)+left)>.0001f ||
-           length(movementStep(aim,0,0,true,.05f))!=0)
-            throw std::runtime_error("Facing-relative movement");
+    for(Point back:Path{{0,1},{0,-1},{1,0},{-1,0},{.6f,.8f}}) {
+        Point down=back*.09f;
+        Point right{down.z,-down.x};
+        if(length(movementStep(back,0,1,false,.05f)+down)>.0001f ||
+           length(movementStep(back,0,-1,false,.05f)-down)>.0001f ||
+           length(movementStep(back,-1,0,false,.05f)+right)>.0001f ||
+           length(movementStep(back,1,0,false,.05f)-right)>.0001f ||
+           length(movementStep(back,0,0,true,.05f))!=0)
+            throw std::runtime_error("Screen-relative movement");
+        Walker walker;
+        Point step=movementStep(back,0,1,false,.05f);
+        for(Point aim:Path{{0,1},{1,0},{0,-1},{-1,0}}) {
+            walker.update({},step.x,step.z,.05f,0,0,aim);
+            if(length(walker.facing()-aim)>.001f) throw std::runtime_error("Travel overrode cursor");
+        }
     }
-    Point d=movementStep({0,-3},1,-1,true,.05f);
+    Point d=movementStep({0,1},1,-1,true,.05f);
     if(fabsf(length(d)-.28f)>.0001f || d.x<=0 || d.z<=0)
         throw std::runtime_error("Diagonal run speed");
-    Walker walker;
-    walker.update({},d.x,d.z,.05f,0,0,{0,-1});
-    if(walker.facing().z>-.999f) throw std::runtime_error("Travel overrode cursor");
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <optional>
 #include <atomic>
 #include <vector>
 #include <array>
@@ -23,12 +24,20 @@ struct Area {
 struct Vertex { Point p; float y; };
 // Values 0 and 1 are reserved for ordinary raylib texture coordinates.
 enum class Finish { Plain=2, Stone, Brick, Plaster, Timber, Slate, Tile, Metal, Glass, Concrete,
-                    Grass, Paving, Asphalt, Gravel, Water, Leaves, Soil };
+                    Grass, Paving, Asphalt, Gravel, Water, Leaves, Soil, Siding, Ceramic, Membrane, Railing };
 struct Face { Vertex a,b,c; std::uint32_t rgb; Finish finish=Finish::Plain; };
+// Face ranges for one exterior wall. A photograph replaces its generated
+// windows and trim without disturbing the adjoining walls or roof geometry.
+struct Facade {
+    Point a,b;
+    std::uint64_t key;
+    std::size_t shell,details,trim,shellEnd,detailsEnd,trimEnd;
+};
 struct Building : Area {
     std::int64_t id=0;
+    bool mappedWall=false, allowPhotoStyle=false;
     bool part=false, mappedHeight=false, mappedShape=false;
-    float base=0, rise=0, ground=0;
+    float base=0, rise=0, ground=0, foundation=0;
     int floors=0;
     std::string kind, shape;
     std::uint32_t wall=0,roof=0;
@@ -36,16 +45,23 @@ struct Building : Area {
     std::vector<Path> holes;
     Path entrances;
     std::vector<Face> shell, details, trim;
+    std::vector<Facade> facades;
 };
 struct Road { Path path; float width; Finish surface=Finish::Plain; };
+enum class CrownType { Default, Round, Palm, Column, Pine, FanPalm };
 struct Tree {
     Point p;
     float height;
     unsigned seed;
     bool conifer=false;
-    float radius() const { return height*.034f; }
+    CrownType form=CrownType::Default;
+    bool mappedType=false, mappedHeight=false;
+    float radius() const { return height*(form==CrownType::FanPalm?.023f:.034f); }
 };
 constexpr float limit=250;
+constexpr bool nearTenerifeSurvey(double lat,double lon) {
+    return lat>28.39 && lat<28.60 && lon>-16.43 && lon< -16.11;
+}
 struct Terrain {
     static constexpr int cells=50;
     static constexpr float step=2*limit/cells;
@@ -68,7 +84,22 @@ struct BankPatch {
     float radius() const { return cluster>.7f?.13f+.12f*cluster:0.f; }
     float centreY() const { return level-.07f; }
 };
+// Contiguous ranges keep the original layer order at road crossings.
+struct LandBatch {
+    std::size_t first,end;
+    Vertex centre,extent;
+};
+struct PhotoPatch {
+    std::uint64_t key;
+    int width,height;
+    std::vector<unsigned char> pixels;
+};
 struct World {
+    std::vector<PhotoPatch> photos;
+    std::vector<std::string> photoCredits;
+    std::string sampleStatus,visionStatus;
+    int styledBuildings=0,styledTrees=0;
+    std::uint32_t foliage=0,masonry=0;
     double latitude=0, longitude=0, scale=1;
     bool geographic=false;
     std::vector<Building> blocks;
@@ -78,14 +109,21 @@ struct World {
     std::vector<BankPatch> banks;
     Terrain terrain;
     std::vector<Face> land;
+    std::vector<LandBatch> landBatches;
     std::size_t baseCount=0;
     Point spawn;
+    int surveyedBuildings=0;
+    bool santaCruzView=false;
+    bool cathedralView=false,concepcionView=false;
+    std::optional<Point> plazaOrigin;
+    std::optional<Point> concepcionOrigin;
     std::string source;
     bool walkable(Point p) const;
     bool openGround(Point p) const;
     bool unobstructed(Point p) const;
     void place();
 };
+void anchorBuilding(Building& b);
 void loadTerrain(World& world,double lat,double lon,const std::vector<Border>& borders);
 World loadSection(double lat,double lon,double scale,const std::vector<Border>& borders,
                   const std::atomic<bool>& cancel);
