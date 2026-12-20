@@ -113,18 +113,18 @@ bool MapStream::canEnter(Point p) const {
     return true;
 }
 
-bool MapStream::clearPath(Point from,Point to) const {
+bool MapStream::clearPath(Point from,Point to,float treeClearance) const {
     Point d=to-from;
     float length2=max(.00001f,d.x*d.x+d.z*d.z);
     for(auto& [key,w]:loaded) {
         Point a=from-offset(key),b=to-offset(key);
-        for(auto& block:w.blocks) if(block.base<2.4f && block.intersects(a,b)) return false;
+        for(auto& block:w.blocks) if(block.blocksWalking() && block.intersects(a,b)) return false;
         for(auto& lake:w.water) if(lake.intersects(a,b)) return false;
         for(auto& tree:w.trees) {
             Point rel=tree.p-a;
             float t=clamp((rel.x*d.x+rel.z*d.z)/length2,0.f,1.f);
             Point gap=rel-d*t;
-            float radius=tree.radius();
+            float radius=tree.radius()+treeClearance;
             if(gap.x*gap.x+gap.z*gap.z<radius*radius) return false;
         }
     }

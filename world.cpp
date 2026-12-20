@@ -86,7 +86,7 @@ bool World::openGround(Point p) const {
     return abs(p.x)<=limit && abs(p.z)<=limit && unobstructed(p);
 }
 bool World::unobstructed(Point p) const {
-    for(auto& b:blocks) if(b.base<2.4f && b.contains(p)) return false;
+    for(auto& b:blocks) if(b.blocksWalking() && b.contains(p)) return false;
     for(auto& w:water) if(w.contains(p)) return false;
     return true;
 }

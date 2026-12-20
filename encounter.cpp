@@ -5,11 +5,48 @@
 #include <raymath.h>
 #include <algorithm>
 #include <cmath>
+#include <queue>
 #include <stdexcept>
+#include <tuple>
 
 namespace {
 float distance(Point d) { return hypotf(d.x,d.z); }
 Point forward(float yaw) { return {sinf(yaw),cosf(yaw)}; }
+
+// Find a walkable bend around an obstruction. Bound the local search so an
+// unreachable player cannot trigger an exhaustive search of the loaded city.
+Point approachGoal(const MapStream& map,Point start,Point target) {
+    auto clear=[&](Point a,Point b) { return map.clearPath(a,b,.38f); };
+    if(clear(start,target)) return target;
+    constexpr int side=41,centre=side*side/2;
+    auto point=[&](int i) {
+        return start+Point{float(i%side-side/2),float(i/side-side/2)}*1.5f;
+    };
+    std::array<int,side*side> parent{};
+    parent.fill(-1);
+    parent[centre]=centre;
+    using Step=std::pair<float,int>;
+    std::priority_queue<Step,std::vector<Step>,std::greater<Step>> open;
+    open.emplace(0.f,centre);
+    int best=centre;
+    for(int budget=160;budget && !open.empty();--budget) {
+        int i=open.top().second;
+        open.pop();
+        Point p=point(i);
+        if(distance(p-target)<distance(point(best)-target)) best=i;
+        if(i!=centre && clear(p,target)) { best=i; break; }
+        for(int dz=-1;dz<=1;dz++) for(int dx=-1;dx<=1;dx++) {
+            int j=i+dz*side+dx;
+            if(j<0 || j>=side*side || i%side+dx<0 || i%side+dx>=side || parent[j]>=0) continue;
+            Point q=point(j);
+            if(!clear(p,q) || !map.canEnter(q)) continue;
+            parent[j]=i;
+            open.emplace(distance(q-target),j);
+        }
+    }
+    while(best!=centre && !clear(start,point(best))) best=parent[best];
+    return point(best);
+}
 // Pick a different move on each attempt, including interrupted attacks.
 ZombieMotion nextAttack(bool crawling,ZombieMotion previous,std::mt19937& rng) {
     int first=int(crawling?ZombieMotion::Rake:ZombieMotion::Swipe);
@@ -34,6 +71,9 @@ void Encounter::reset() {
     preparation=clearTime=0;
     victory=false;
     inventory={true};
+    rounds=ammoLimit;
+    loadouts={};
+    localSeat=0;
     shots.clear();
     immunity=0;
     deathAge=0;
@@ -108,6 +148,16 @@ void Encounter::beginLevel(const MapStream& map,Point player) {
     placePacks(map,player);
 }
 
+Point Encounter::setupAmmoPreview(Point player,Walker& walker) {
+    Point crate=player+Point{0,-1.4f};
+    packs[int(Supply::Ammo1)].position=crate;
+    inventory[int(Weapon::Pistol)]=true;
+    loadouts[localSeat].loaded[int(Weapon::Pistol)]=2;
+    rounds[int(Weapon::Pistol)]=4;
+    walker.equip(Weapon::Pistol);
+    return crate;
+}
+
 void Encounter::placePacks(const MapStream& map,Point player,bool preview) {
     for(auto& pack:packs) pack.position.reset();
     if(preview) {
@@ -115,21 +165,39 @@ void Encounter::placePacks(const MapStream& map,Point player,bool preview) {
         for(int i=0;i<int(packs.size());i++) packs[i].position=player+Point{(i-middle)*1.14f,-2.8f};
         return;
     }
-    // The first weapon is within walking distance during preparation. Later
-    // drops may be around a corner, reached via an already accessible drop.
-    std::array<int,int(Supply::Count)> order{};
-    int weapons=int(Supply::Count)-int(Supply::Bat);
-    for(int i=0;i<int(order.size());i++) order[i]=(int(Supply::Bat)+i)%int(order.size());
-    std::shuffle(order.begin(),order.begin()+weapons,rng);
-    std::shuffle(order.begin()+weapons,order.end(),rng);
-    std::swap(order[2],order[weapons]); // Keep one healing item nearby.
+    // Keep stable pack indices for network snapshots. Only shuffle eligible drops.
+    std::vector<int> order;
+    int healsLeft=level==lastLevel?3:2;
+    for(int i=int(packs.size())-1;i>=0;--i) {
+        const auto& pack=packs[i];
+        if(pack.firstLevel>level || (pack.weapon!=Weapon::None && owns(pack.weapon))) continue;
+        // Health packs are ordered from weakest to strongest in the catalogue.
+        if(pack.healing) {
+            if(!healsLeft) continue;
+            --healsLeft;
+        }
+        order.push_back(i);
+    }
+    std::shuffle(order.begin(),order.end(),rng);
+    // Lead with the newest uncollected weapon, then the strongest available heal.
+    // If the team has every weapon, put a crate in the first spot instead.
+    auto priority=[&](int i) {
+        const auto& p=packs[i];
+        return std::make_tuple(p.weapon!=Weapon::None,p.isAmmo(),p.firstLevel,p.weapon>=Weapon::Pistol);
+    };
+    if(order.empty()) return;
+    auto best=std::max_element(order.begin(),order.end(),[&](int a,int b){return priority(a)<priority(b);});
+    std::iter_swap(order.begin(),best);
+    auto heal=std::max_element(order.begin()+1,order.end(),[&](int a,int b){return packs[a].healing<packs[b].healing;});
+    if(heal!=order.end()) std::iter_swap(order.begin()+1,heal);
     for(int slot=0;slot<int(order.size());slot++) {
         for(int attempt=0;attempt<80;attempt++) {
             bool tight=attempt>=60;
-            float near=slot==0?5.f:slot==1?24.f:slot==2?11.f:18.f;
-            float far=slot==0?9.f:slot==1?39.f:slot==2?17.f:45.f;
+            bool starter=level==1 && slot==2;
+            float near=slot==0?5.f:starter?8.f:slot==1?11.f:18.f;
+            float far=slot==0?9.f:starter?14.f:slot==1?17.f:45.f;
             std::optional<Point> via;
-            if(slot>=3 && attempt%2==0 && !tight) {
+            if(slot>=2 && !starter && attempt%2==0 && !tight) {
                 via=packs[order[attempt/2%slot]].position;
             }
             Point origin=via.value_or(player);
@@ -148,6 +216,49 @@ void Encounter::placePacks(const MapStream& map,Point player,bool preview) {
     }
 }
 
+bool Encounter::needsAmmo() const {
+    for(int i=int(Weapon::Pistol);i<int(Weapon::Count);++i)
+        if(inventory[i] && rounds[i]<ammoLimit[i]) return true;
+    return false;
+}
+
+void Encounter::requestReload(const Walker& walker,int seat) {
+    auto& slot=loadouts[seat];
+    auto gun=walker.weapon();
+    int i=int(gun);
+    if(!walker.ranged() || dead() || won() || slot.loading!=Weapon::None ||
+       slot.loaded[i]>=feeds[i].capacity || rounds[i]==0) return;
+    slot.loading=gun;
+    slot.elapsed=0;
+}
+
+void Encounter::advanceReload(Walker& walker,int seat,float dt) {
+    auto& slot=loadouts[seat];
+    walker.poseReload(0);
+    if(slot.loading==Weapon::None) return;
+    int i=int(slot.loading);
+    auto feed=feeds[i];
+    // Switching away cancels the current insertion. Completed shells stay loaded.
+    if(dead() || won() || walker.weapon()!=slot.loading || !rounds[i]) {
+        slot.loading=Weapon::None;
+        slot.elapsed=0;
+        return;
+    }
+    if(walker.attacking()) return; // Queue R during shot recovery.
+    if(!guest) {
+        slot.elapsed+=dt;
+        if(slot.elapsed>=feed.seconds) {
+            bool shell=slot.loading==Weapon::Shotgun;
+            int count=std::min(rounds[i],shell?1:feed.capacity-slot.loaded[i]);
+            slot.loaded[i]+=count;
+            rounds[i]-=count;
+            slot.elapsed=0;
+            if(!shell || slot.loaded[i]==feed.capacity || !rounds[i]) slot.loading=Weapon::None;
+        }
+    }
+    walker.poseReload(slot.elapsed/feed.seconds);
+}
+
 int Encounter::nearbyPack(const MapStream& map,Point player) const {
     int best=-1,full=-1;
     float reach=1.5f,fullReach=reach;
@@ -156,8 +267,8 @@ int Encounter::nearbyPack(const MapStream& map,Point player) const {
         if(!p) continue;
         float d=distance(*p-player);
         if(d<=reach && map.clearPath(player,*p)) {
-            // A health pack that cannot be used must not hide a nearby weapon.
-            if(hp==100 && packs[i].healing) {
+            // Prefer usable supplies over full health or ammunition.
+            if((hp==100 && packs[i].healing) || (packs[i].isAmmo() && !needsAmmo())) {
                 if(d<=fullReach) { fullReach=d; full=i; }
                 continue;
             }
@@ -173,9 +284,14 @@ bool Encounter::collect(const MapStream& map,Point player,Walker& walker) {
     int i=nearbyPack(map,player);
     if(i<0) return false;
     auto item=packs[i].weapon;
-    if(item!=Weapon::None) {
+    if(packs[i].isAmmo()) {
+        if(!needsAmmo()) return false;
+        for(int j=int(Weapon::Pistol);j<int(Weapon::Count);++j)
+            if(inventory[j]) rounds[j]=std::min(ammoLimit[j],rounds[j]+ammoLimit[j]/2);
+    } else if(item!=Weapon::None) {
         if(walker.attacking()) return false;
         inventory[int(item)]=true;
+        rounds[int(item)]=ammoLimit[int(item)];
         walker.equip(item);
     } else {
         if(hp>=100) return false;
@@ -227,6 +343,8 @@ bool Encounter::spawn(Enemy& e,const MapStream& map,Point player,int index) {
         e.idleTime=random(0,4);
         e.yaw=random(-PI,PI);
         e.wander=random(1,4);
+        // Separate departure windows even when the entire wave spawns together.
+        e.searchDelay=(6.f+index*3.5f+random(0,2.5f))/pace();
         return true;
     }
     e.respawn=1;
@@ -266,6 +384,7 @@ Encounter::Enemy* Encounter::target(const MapStream& map,Point player,Point faci
 Strike Encounter::fight(Walker& walker,const MapStream& map,Point player,int hovered,float cursorDistance) {
     if(walker.attacking()) return walker.currentStrike();
     if(walker.ranged()) {
+        if(reloading() || empty(walker.weapon())) return walker.currentStrike();
         aimDistance=cursorDistance>0?cursorDistance:walker.weaponAttack()->reach;
         if(hovered>=0 && hovered<capacity && enemies[hovered].hp>0) {
             auto& e=enemies[hovered];
@@ -285,6 +404,7 @@ Strike Encounter::fight(Walker& walker,const MapStream& map,Point player,int hov
 }
 
 void Encounter::pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Point player,float dt) {
+    e.searchDelay=std::max(0.f,e.searchDelay-dt);
     e.stun=std::max(0.f,e.stun-dt);
     e.cooldown=std::max(0.f,e.cooldown-dt);
     if(e.stun>0) {
@@ -325,6 +445,7 @@ void Encounter::pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Po
     // Finish the follow-through before turning or chasing again.
     if(e.cooldown>0 && e.attackTime<.79f && e.attackBlend>0) return;
     if(e.aggressive) {
+        e.retarget=0;
         e.yaw=atan2f(d.x,d.z);
         if(gap<=stop+.06f) {
             if(e.cooldown==0 && map.clearPath(e.p,player)) {
@@ -336,6 +457,20 @@ void Encounter::pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Po
             }
             return;
         }
+    } else if(e.searchDelay==0) {
+        // Walk towards a sampled position between sightings. A moving survivor
+        // can change direction before the next check.
+        e.retarget-=dt;
+        if(e.retarget<=0) {
+            e.goal=approachGoal(map,e.p,player);
+            e.retarget=random(2,4);
+        }
+        Point route=e.goal-e.p;
+        if(distance(route)<.18f) {
+            e.attackBlend=std::max(0.f,e.attackBlend-7*dt);
+            return;
+        }
+        e.yaw=atan2f(route.x,route.z);
     } else if(e.behaviour!=Behaviour::Roam) {
         if(chasing && !map.clearPath(e.p,e.home)) e.home=e.p;
         if(e.behaviour==Behaviour::Guard || chasing) e.goal=e.home;
@@ -367,7 +502,7 @@ void Encounter::pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Po
         float angle=e.yaw+sign*steer;
         Point next=e.p+forward(angle)*(speed*dt);
         if(distance(player-next)<stop && distance(player-next)<gap) continue;
-        if(!map.canEnter(next)) continue;
+        if(!map.canEnter(next) || !map.clearPath(e.p,next,.38f)) continue;
         bool crowded=false;
         for(auto& other:enemies) if(&other!=&e && other.hp>0 &&
             distance(next-other.p)<.67f && distance(next-other.p)<distance(e.p-other.p)) {
@@ -391,6 +526,8 @@ void Encounter::pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Po
 }
 
 void Encounter::hit(Enemy& e,Point origin,int amount,Strike move,float visualDelay) {
+    // Apply once, after pellet falloff or blast attenuation, on the simulation host.
+    if(move==Strike::Fire) amount+=(amount*damageBonus()+50)/100;
     e.hp=std::max(0,e.hp-amount);
     Point wound=e.crawling?e.p+forward(e.yaw)*.46f:e.p;
     bleed(wound,wound-origin,e.crawling?.37f:move>=Strike::BatSwing?1.23f:1.52f,!e.hp,visualDelay);
@@ -428,8 +565,11 @@ Vector3 trajectory(Vector3 start,Vector3 end,float flight,float age) {
 }
 }
 
-void Encounter::fire(const MapStream& map,Point player,const Walker& walker,const FirstPersonView* view) {
+void Encounter::fire(const MapStream& map,Point player,const Walker& walker,const FirstPersonView* view,int seat) {
     auto item=walker.weapon();
+    auto& magazine=loadouts[seat].loaded[int(item)];
+    if(!magazine) return;
+    --magazine;
     auto stats=walker.weaponAttack();
     auto muzzle=walker.muzzle();
     Point dir=walker.facing();
@@ -700,7 +840,7 @@ void Encounter::update(const MapStream& map,Point player,Walker& walker,float dt
         e.reactionTime+=dt;
         if(e.hp>0 && e.reactionTime>=.5f) e.reaction=ZombieMotion::Count;
     }
-    if(walker.atContact() && walker.ranged()) fire(map,player,walker,view);
+    if(walker.atContact() && walker.ranged()) fire(map,player,walker,view,localSeat);
     if(preparation>0) {
         preparation=std::max(0.f,preparation-dt);
         if(preparation>0) return;
@@ -732,7 +872,7 @@ void Encounter::update(const MapStream& map,Point player,Walker& walker,float dt
         Point focus=player;
         Walker* victim=&walker;
         for(auto& ally:allies) if(ally.present &&
-            distance(ally.position-e.p)<distance(focus-e.p) && map.clearPath(e.p,ally.position)) {
+            distance(ally.position-e.p)<distance(focus-e.p)) {
             focus=ally.position;
             victim=&ally.walker;
         }
@@ -827,6 +967,36 @@ void Encounter::drawPack(Supply type,Vector3 base) {
         box(0,y+.03f,0,.15f,.02f,.035f,navy);
     };
     switch(type) {
+    case Supply::Ammo1: case Supply::Ammo2: case Supply::Ammo3: {
+        // Open steel field case with a hinged lid and two rows of cartridges.
+        constexpr Color olive{84,102,62,255},rim{131,146,87,255},brass{242,185,65,255},
+            copper{203,99,48,255},black{36,43,37,255};
+        box(0,.116f,0,.61f,.22f,.34f,olive);
+        box(0,.029f,0,.63f,.046f,.36f,black);
+        box(0,.22f,0,.634f,.04f,.364f,rim);
+        box(0,.24f,0,.57f,.012f,.30f,black);
+        box(0,.336f,-.18f,.63f,.246f,.032f,olive);
+        box(0,.34f,-.159f,.565f,.192f,.014f,black);
+        box(0,.451f,-.18f,.64f,.025f,.044f,rim);
+        for(float s:{-1.f,1.f}) {
+            box(s*.238f,.125f,0,.04f,.21f,.355f,rim);
+            box(s*.195f,.19f,.187f,.059f,.102f,.022f,navy);
+            box(s*.195f,.184f,.201f,.04f,.052f,.012f,steel);
+            box(s*.312f,.135f,0,.025f,.038f,.18f,black);
+            for(int i=-1;i<=1;i++) {
+                box(i*.055f,.121f,s*.171f,.031f,.079f,.006f,brass);
+                box(i*.055f,.171f,s*.171f,.021f,.019f,.006f,brass);
+            }
+        }
+        for(int row=0;row<2;++row) for(int i=-3;i<=3;++i) {
+            float x=base.x+i*.076f,z=base.z-.066f+row*.135f,y=base.y+.244f;
+            float h=row?.087f:.118f;
+            DrawCylinder({x,y,z},.031f,.031f,h,10,brass);
+            DrawCylinder({x,y+h,z},.022f,.031f,.018f,10,brass);
+            DrawCylinder({x,y+h+.018f,z},.009f,.022f,.049f,10,copper);
+        }
+        break;
+    }
     case Supply::Bat: case Supply::Machete: case Supply::Pistol: case Supply::Shotgun:
     case Supply::BBGun: case Supply::Launcher: case Supply::Lewis: case Supply::Minimi: break; // Handled by drawPickup.
     case Supply::Bandage:
@@ -1005,8 +1175,14 @@ void Encounter::radar(Camera camera,Point player,int minutes) const {
     DrawLine(x,y-80,x,y+80,line);
     for(auto& item:packs) if(item.position && distance(*item.position-player)<=55) {
         auto p=marker(*item.position);
-        if(item.weapon!=Weapon::None) DrawRectangle(int(p.x)-3,int(p.y)-3,7,7,gold);
-        else {
+        if(item.weapon!=Weapon::None) {
+            DrawRectangle(int(p.x)-3,int(p.y)-3,7,7,gold);
+            if(item.firstLevel==level) DrawCircleLines(int(p.x),int(p.y),7,gold);
+        }
+        else if(item.isAmmo()) {
+            for(int k=-1;k<=1;k++)
+                DrawRectangle(int(p.x)+3*k-1,int(p.y)-4,2,9,ORANGE);
+        } else {
             DrawRectangle(int(p.x)-4,int(p.y)-1,9,3,{125,236,182,255});
             DrawRectangle(int(p.x)-1,int(p.y)-4,3,9,{125,236,182,255});
         }
@@ -1049,11 +1225,11 @@ void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen,
             if(behind(anchor) || (camera.projection==CAMERA_PERSPECTIVE && !map.clearPath(player,p))) continue;
             auto screen=GetWorldToScreen(anchor,camera);
             int x=int(screen.x),y=int(screen.y);
-            if(pack.weapon!=Weapon::None) {
-                const char* label=weaponNames[int(pack.weapon)];
+            if(pack.weapon!=Weapon::None || pack.isAmmo()) {
+                const char* label=pack.isAmmo()?pack.name:weaponNames[int(pack.weapon)];
                 int width=MeasureText(label,15);
                 DrawRectangle(x-width/2-6,y-10,width+12,21,dark);
-                DrawText(label,x-width/2,y-7,15,{255,203,100,255});
+                DrawText(label,x-width/2,y-7,15,pack.isAmmo()?ORANGE:Color{255,203,100,255});
                 continue;
             }
             DrawCircle(x,y,10,dark);
@@ -1064,6 +1240,9 @@ void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen,
         if(i>=0) {
             auto& pack=packs[i];
             const char* prompt=pack.weapon!=Weapon::None?TextFormat("[F]  Equip %s",pack.name):
+                pack.isAmmo()?(needsAmmo()?"[F]  Ammo   +50% per gun":
+                    (std::any_of(inventory.begin()+int(Weapon::Pistol),inventory.end(),[](bool b){return b;})?
+                     "Ammo full":"Find a gun first")):
                 hp==100?TextFormat("%s   |   Full health",pack.name):
                 TextFormat("[F]  %s   +%d HP",pack.name,std::min(100-hp,pack.healing));
             DrawRectangle(18,h-180,256,36,dark);
@@ -1074,12 +1253,27 @@ void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen,
     DrawText(TextFormat("Level %d / %d",level,lastLevel),32,h-133,17,pale);
     DrawText(TextFormat("%d left",waveSize()-levelKills),183,h-133,17,pale);
     if(!dead() && !victory && (preparation>0 || levelKills==waveSize())) {
-        const char* notice=preparation>0?
-            TextFormat("Level %d    |    Scout for supplies [F]    |    %ds",level,int(ceilf(preparation))):
-            TextFormat("Level %d cleared",level);
-        int width=MeasureText(notice,19);
-        DrawRectangle((w-width)/2-15,163,width+30,40,dark);
-        DrawText(notice,(w-width)/2,174,19,{255,203,100,255});
+        std::string notice=TextFormat("Level %d cleared",level),details;
+        if(preparation>0) {
+            notice=TextFormat("Level %d    |    Collect [F]    |    %ds",level,int(ceilf(preparation)));
+            std::string weapons;
+            int crates=0,healing=0;
+            for(const auto& pack:packs) if(pack.position) {
+                if(pack.weapon!=Weapon::None && pack.firstLevel==level) {
+                    if(!weapons.empty()) weapons+=" + ";
+                    weapons+=weaponNames[int(pack.weapon)];
+                }
+                crates+=pack.isAmmo();
+                healing+=pack.healing;
+            }
+            if(!weapons.empty()) notice+="    |    New: "+weapons;
+            details=level==1?"Gold rings mark new weapons    /    Pistol and ammo at level 2":
+                TextFormat("Gun damage +%d%%    /    Ammo crates %d    /    Healing %d HP",damageBonus(),crates,healing);
+        }
+        int width=std::max(MeasureText(notice.c_str(),19),MeasureText(details.c_str(),15));
+        DrawRectangle((w-width)/2-15,163,width+30,details.empty()?40:62,dark);
+        DrawText(notice.c_str(),(w-MeasureText(notice.c_str(),19))/2,174,19,{255,203,100,255});
+        if(!details.empty()) DrawText(details.c_str(),(w-MeasureText(details.c_str(),15))/2,200,15,pale);
     }
     DrawText(TextFormat(team?"Team HP %d":"HP  %d / 100",hp),32,h-97,17,pale);
     DrawText(TextFormat("Kills  %d",kills),183,h-97,17,pale);
@@ -1116,12 +1310,24 @@ void testEncounter() {
         }
         return false;
     };
-    game.placePacks(district,district.active().spawn);
-    for(auto& pack:game.packs) {
-        if(!pack.position || !district.canEnter(*pack.position) ||
-           !reachable(district.active().spawn,*pack.position))
-            throw std::runtime_error("Unreachable offline health pack");
+    constexpr int healingByLevel[]={10,10,30,30,50,50,70,70,90,120};
+    constexpr int weaponsByLevel[]={2,3,4,5,5,6,6,7,8,8};
+    for(int wave=1;wave<=Encounter::lastLevel;++wave) {
+        game.level=wave;
+        game.placePacks(district,district.active().spawn);
+        int heals=0,crates=0,weapons=0;
+        for(const auto& pack:game.packs) if(pack.position) {
+            if(pack.firstLevel>wave || !district.canEnter(*pack.position) ||
+               !reachable(district.active().spawn,*pack.position))
+                throw std::runtime_error("Locked or unreachable drop");
+            heals+=pack.healing;
+            crates+=pack.isAmmo();
+            weapons+=pack.weapon!=Weapon::None;
+        }
+        if(weapons!=weaponsByLevel[wave-1] || heals!=healingByLevel[wave-1] || crates!=(wave+1)/3)
+            throw std::runtime_error("Incorrect level supplies");
     }
+    game.reset();
     game.placePacks(map,{});
     if(game.collect(map,game.packs[0].position.value(),w))
         throw std::runtime_error("Consumed pack at full health");
@@ -1129,18 +1335,31 @@ void testEncounter() {
     if(game.collect(map,{},w)) throw std::runtime_error("Used distant pack");
     auto firstDrop=*game.packs[0].position;
     for(auto& a:game.packs) for(auto& b:game.packs)
-        if(&a!=&b && distance(*a.position-*b.position)<7.99f)
+        if(&a!=&b && a.position && b.position && distance(*a.position-*b.position)<7.99f)
             throw std::runtime_error("Supplies clustered in open terrain");
     game.rebase({2,3});
     if(distance(game.packs[0].position.value()-firstDrop-Point{2,3})>.001f)
         throw std::runtime_error("Health pack drift across map edge");
+    // The preview includes the entire catalogue, independent of level.
+    game.placePacks(map,{},true);
+    for(auto& pack:game.packs) pack.position=*pack.position*2.f;
     for(auto& pack:game.packs) {
         if(!pack.position) throw std::runtime_error("Missing supply");
         Point p=*pack.position;
         game.hp=20;
+        if(pack.isAmmo()) {
+            if(game.collect(map,p,w)) throw std::runtime_error("Wasted crate at full ammo");
+            game.rounds[int(Weapon::Pistol)]=0;
+            game.rounds[int(Weapon::Launcher)]=3;
+        }
         if(!game.collect(map,p,w) || game.hp!=20+pack.healing || pack.position ||
            (pack.weapon!=Weapon::None && (!game.owns(pack.weapon) || w.weapon()!=pack.weapon)) || game.collect(map,p,w))
-            throw std::runtime_error("Incorrect single-use healing");
+            throw std::runtime_error("Incorrect single-use supply");
+        if(pack.isAmmo()) {
+            if(game.ammo(Weapon::Pistol)!=12 || game.ammo(Weapon::Launcher)!=4)
+                throw std::runtime_error("Incorrect ammo replenishment");
+            game.rounds=Encounter::ammoLimit;
+        }
     }
     game.placePacks(map,{});
     Point first=game.packs[0].position.value();
@@ -1174,6 +1393,8 @@ void testEncounter() {
         float r=distance(z.p);
         if(!z.hp || r<16 || r>53 || !map.canEnter(z.p))
             throw std::runtime_error("Invalid zombie spawn");
+        if(z.searchDelay<6 || (i && z.searchDelay<=game.enemies[i-1].searchDelay))
+            throw std::runtime_error("Zombie departures were not staggered");
     }
     auto post=e.home;
     tick(360);
@@ -1211,6 +1432,18 @@ void testEncounter() {
     if(!e.aggressive || e.p.z>=10 || e.locomotion()!=ZombieMotion::Run) throw std::runtime_error("Guard ignored nearby player");
     tick(260,{0,-30});
     if(e.aggressive || distance(e.p-e.home)>.5f) throw std::runtime_error("Guard failed to return");
+    for(bool crawling:{false,true}) {
+        setup({0,22},crawling);
+        e.behaviour=Encounter::Behaviour::Guard;
+        e.goal=e.home=e.p;
+        e.searchDelay=2;
+        tick(60);
+        if(e.p.z!=22) throw std::runtime_error("Distant guard left early");
+        tick(100);
+        if(e.p.z>=22 || e.aggressive || e.running>0) throw std::runtime_error("Expected walking search");
+        for(int n=0;n<2000 && game.hp==100;n++) tick(1);
+        if(game.hp==100) throw std::runtime_error("Stationary survivor never reached");
+    }
     setup({0,10});
     tick(40);
     if(!e.aggressive || e.p.z>=8) throw std::runtime_error("Zombie did not pursue");
@@ -1355,6 +1588,39 @@ void testEncounter() {
     }
     tick(12);
     if(e.hp!=8 || w.attacking()) throw std::runtime_error("Incorrect M249 burst or recovery");
+    if(game.loaded(Weapon::Minimi)!=47 || game.ammo(Weapon::Minimi)!=100)
+        throw std::runtime_error("M249 burst count");
+    for(int i=int(Weapon::Pistol);i<int(Weapon::Count);++i) {
+        setup({0,6});
+        e.stun=3;
+        w.equip(Weapon(i));
+        game.loadouts[0].loaded[i]=1;
+        game.rounds[i]=1;
+        game.fight(w,map,{},0);
+        tick(60);
+        if(!game.empty(w.weapon()) || w.attacking()) throw std::runtime_error("Final shot failed");
+        game.fight(w,map,{},0);
+        if(w.attacking() || game.rounds[i]!=1) throw std::runtime_error("Fired empty gun");
+        game.reload(w);
+        game.updateReload(w,.2f);
+        game.fight(w,map,{});
+        if(!game.reloading() || w.attacking() || game.loaded(w.weapon())) throw std::runtime_error("Early load");
+        for(int n=0;n<150;n++) game.updateReload(w,.025f);
+        if(game.reloading() || game.loaded(w.weapon())!=1 || game.ammo(w.weapon()))
+            throw std::runtime_error("Partial reload failed");
+        game.reload(w);
+        if(game.reloading()) throw std::runtime_error("Reloaded without reserves");
+    }
+    setup({0,6});
+    w.equip(Weapon::Shotgun);
+    game.loadouts[0].loaded[int(Weapon::Shotgun)]=1;
+    game.reload(w);
+    for(int n=0;n<30;n++) game.updateReload(w,.025f);
+    if(game.loaded(w.weapon())!=2 || !game.reloading()) throw std::runtime_error("Shotgun insertion");
+    w.equip(Weapon::Pistol);
+    game.updateReload(w,.025f);
+    if(game.reloading() || game.loaded(Weapon::Shotgun)!=2 || game.ammo(Weapon::Shotgun)!=9)
+        throw std::runtime_error("Interrupted shotgun reload");
     setup({3,4},true);
     w.equip(Weapon::Pistol);
     game.fight(w,map,{},0);
@@ -1370,7 +1636,12 @@ void testEncounter() {
         if(game.level!=level || game.waveSize()!=level+4 || game.hp!=65 || game.levelKills ||
            game.kills!=total || game.preparation<=0 || game.won())
             throw std::runtime_error("Incorrect level transition");
-        for(auto& pack:game.packs) if(!pack.position) throw std::runtime_error("Missing level drop");
+        for(auto& pack:game.packs) if(pack.weapon!=Weapon::None) {
+            bool available=pack.firstLevel<=level && !game.owns(pack.weapon);
+            if(available!=pack.position.has_value()) throw std::runtime_error("Weapon progression");
+            if(available && pack.firstLevel==level && pack.weapon!=Weapon::BaseballBat &&
+               distance(*pack.position)>9.01f) throw std::runtime_error("New weapon too far away");
+        }
         if(level==1) {
             auto bat=*game.packs[int(Encounter::Supply::Bat)].position;
             if(!game.collect(map,bat,w)) throw std::runtime_error("Bat pickup failed");
@@ -1399,6 +1670,21 @@ void testEncounter() {
         tick(108);
     }
     if(!game.won() || game.kills!=95) throw std::runtime_error("Victory did not trigger");
+    // An equipped team still receives supplies but never duplicate guns.
+    game.inventory.fill(true);
+    game.placePacks(map,{});
+    for(const auto& pack:game.packs) {
+        if(pack.weapon!=Weapon::None && pack.position) throw std::runtime_error("Duplicate weapon");
+        if(pack.isAmmo() && !pack.position) throw std::runtime_error("Missing late ammo");
+    }
+    setup({0,6});
+    game.level=10;
+    e.hp=170;
+    e.stun=3;
+    w.equip(Weapon::Pistol);
+    game.fight(w,map,{},0);
+    tick(6);
+    if(e.hp!=105) throw std::runtime_error("Final wave pistol bonus");
     game.reset();
     if(game.won() || game.level!=1 || game.owns(Weapon::BaseballBat)) throw std::runtime_error("Run reset failed");
     // Exercise the densest wave at the district spawn and next to a wall.
@@ -1407,7 +1693,7 @@ void testEncounter() {
         game.level=Encounter::lastLevel;
         game.beginLevel(district,start);
         for(auto& item:game.packs)
-            if(!item.position || !district.canEnter(*item.position) || !reachable(start,*item.position))
+            if(item.position && (!district.canEnter(*item.position) || !reachable(start,*item.position)))
                 throw std::runtime_error("Unreachable drop near buildings");
         for(int pass=0;pass<12;pass++)
             for(int i=0;i<game.waveSize();i++) if(!game.enemies[i].hp) game.spawn(game.enemies[i],district,start,i);
@@ -1426,6 +1712,17 @@ void testEncounter() {
     wall.triangles.push_back({Point{-2,.4f},Point{2,.4f},Point{0,.5f}});
     arena.blocks.push_back(wall);
     map.reset(std::move(arena));
+    setup({0,18});
+    e.searchDelay=0;
+    game.allies[1].present=true;
+    game.allies[1].position={0,-5};
+    for(int n=0;n<1600 && game.hp==100;n++) {
+        Point before=e.p;
+        tick(1,{0,45});
+        if(!map.clearPath(before,e.p)) throw std::runtime_error("Zombie crossed wall");
+    }
+    if(game.hp==100 || distance(e.p-game.allies[1].position)>1.3f)
+        throw std::runtime_error("Zombie did not approach closer stationary guest around wall");
     setup({0,.86f});
     w.attack(Strike::RightPunch);
     tick(35);

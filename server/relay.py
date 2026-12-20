@@ -8,6 +8,7 @@ import struct
 import threading
 import time
 
+VERSION = "1.5.0"
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 TIMEOUT = 15
 MAX_ROOMS = 64
@@ -103,6 +104,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def end_headers(self):
+        self.send_header("X-MapWalker-Relay", VERSION)
+        super().end_headers()
+
     def do_POST(self):
         sizes = self.headers.get_all("Content-Length", [])
         if (len(sizes) != 1 or not sizes[0].isascii() or not sizes[0].isdigit()
@@ -153,5 +158,5 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8787)
     args = parser.parse_args()
     with Relay((args.bind, args.port)) as server:
-        print("MapWalker relay listening on", server.server_address, flush=True)
+        print(f"MapWalker relay {VERSION} listening on", server.server_address, flush=True)
         server.serve_forever()

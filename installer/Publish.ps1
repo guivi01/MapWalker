@@ -1,6 +1,6 @@
 # Run from PowerShell on the build machine. Publishes only the selected MSI.
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.1.2',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.5.0',
     [Parameter(Mandatory)][string]$Key,
     [Parameter(Mandatory)][string]$Target,
     [switch]$CheckOnly

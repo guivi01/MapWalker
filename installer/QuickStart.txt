@@ -1,13 +1,23 @@
 MAPWALKER
 
-Open MapWalker from Start. Pick Character to choose a survivor, then
-choose Offline district to play immediately without a connection.
+MapWalker opens at Catedral de La Laguna. Choose Character to pick
+a survivor, then Play La Laguna to start. Press Esc during loading
+to skip to the offline district if you prefer.
 
 Move with W A S D. Hold Shift to run. Aim with the mouse and left-click
 to attack. Press F to collect supplies and use the number keys to equip
 weapons. Press V to switch between overhead and first-person views.
 In overhead view use Q and E to rotate and the wheel to zoom.
 Press M or Esc for the menu. Close the window to quit.
+
+Start with fists and look for the BB gun and bat. Gold rings mark new
+weapons on the radar. Missed weapons return in later levels. The pistol
+and first ammo crate appear on level 2. Healing improves as you advance.
+
+Press R to reload from reserves. You can move while reloading.
+Switching weapons cancels the reload. The shotgun loads one shell
+at a time. Press F by an ammo crate (three orange bars on the radar)
+to restore half of each gun's reserve capacity. Press 1 for fists.
 
 ONLINE CO-OP
 
@@ -19,7 +29,8 @@ To host, choose your character and map, press M and select Online.
 Click Create private room, then Copy invite.
 The host shares the map location with the relay and the other players.
 Use a trusted relay and share the invite privately. A match supports
-four players within one 500 m district, with shared health and weapons.
+four players within one 500 m district, with shared health, weapons
+and spare ammo. Each player loads their own guns. All players need matching 1.5.0 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map

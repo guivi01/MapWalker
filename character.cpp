@@ -52,6 +52,55 @@ float ramp(float t,float start,float end) {
     return u*u*(3-2*u);
 }
 
+// Both the support wrist and the removable parts use the same gun-local path.
+struct ReloadPose {
+    float hold=0,reach=0,pitch=0,turn=0,open=0;
+    Vector3 offset{},hand{};
+    ReloadPose(Weapon gun,float t) {
+        if(t<=0 || t>=1) return;
+        hold=ramp(t,0,.2f)*(1-ramp(t,.8f,1));
+        reach=ramp(t,.05f,.24f)*(1-ramp(t,.76f,.96f));
+        open=ramp(t,.12f,.3f)*(1-ramp(t,.7f,.87f));
+        float lift=ramp(t,.24f,.4f)*(1-ramp(t,.6f,.74f));
+        float away=ramp(t,.35f,.49f)*(1-ramp(t,.51f,.64f));
+        float insert=1-ramp(t,.45f,.73f);
+        switch(gun) {
+        case Weapon::Pistol:
+            pitch=.32f; turn=.32f;
+            offset={.14f*away,-.175f*lift-.08f*away,0};
+            hand={.047f,-.113f,0};
+            break;
+        case Weapon::Shotgun:
+            pitch=.22f; turn=-.32f;
+            offset={.18f*insert,-.19f*insert,-.08f*insert};
+            hand={.026f,-.055f,.115f};
+            break;
+        case Weapon::BBGun:
+            pitch=-.19f; turn=-.4f;
+            offset={.17f*away,-.125f*lift,.045f*away};
+            hand={.047f,-.087f,.135f};
+            break;
+        case Weapon::Launcher:
+            pitch=-.34f; turn=-.31f;
+            offset={.215f*insert,.05f*insert,-.042f*insert};
+            hand={.06f,.115f,.23f};
+            break;
+        case Weapon::Lewis:
+            pitch=-.23f; turn=-.38f;
+            offset={.25f*away,.127f*lift-.092f*away,0};
+            hand={.122f,.215f,.115f};
+            break;
+        case Weapon::Minimi:
+            pitch=-.16f; turn=-.44f;
+            offset={.175f*away,-.145f*lift,.026f*away};
+            hand={.094f,-.066f,.15f};
+            break;
+        default: break;
+        }
+        hand=Vector3Add(hand,offset);
+    }
+};
+
 // Normalized timing separates preparation, contact and recovery. A character
 // looking along +Z has its anatomical left on the positive X side.
 struct Action {
@@ -192,7 +241,7 @@ void Walker::takeHit(Point offset,bool low,bool lethal) {
 }
 
 bool Walker::attack(Strike move) {
-    if(fatal || attacking()) return false;
+    if(fatal || attacking() || reloadPhase>0) return false;
     auto weapon=weaponAttack();
     if(weapon ? move!=weapon->move : move>=Strike::BatSwing) return false;
     lowSwing=false;
@@ -355,11 +404,13 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
     lean+=.14f*action.punch-.18f*action.knee-.14f*action.kick+.24f*action.impact;
     if(armed) lean+=.16f*action.drive*action.guard+.39f*action.low;
     if(minimi) lean+=.09f+.08f*minimiDip-.033f*minimiKick;
+    ReloadPose load(equipped,reloadPhase);
+    lean+=.055f*load.hold;
     lean+=(lowHit?.52f:-.33f*hitFront)*recoil;
     // The pelvis hits first. The head follows the shoulders, then settles.
     lean=blend(lean,.22f-1.79f*ramp(t,.28f,.88f)+.10f*bounce);
     joints[0]=root.bend(.99f,0,-lean);
-    joints[1]=joints[0].bend(1.64f,0,blend(.8f*lean+.015f*sinf(time*2)+.39f*hitFront*recoil,
+    joints[1]=joints[0].bend(1.64f,0,blend(.8f*lean+.015f*sinf(time*2)+.39f*hitFront*recoil-.21f*load.hold,
         -.35f+.38f*ramp(t,.78f,.94f)-.12f*ramp(t,.94f,1.03f)+.075f*ramp(t,1.03f,1.21f)));
     // Each tail has four damped sections. Motion propagates from belt
     // to hem, with small integration steps even on slow frames.
@@ -469,6 +520,18 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
                 pitch=.043f*minimiKick-.24f*minimiDip;
                 handle={-.155f,1.385f+bob+.29f*sinf(pitch),.35f-.026f*minimiKick};
             }
+            pitch+=load.pitch*load.hold;
+            wrist+=load.turn*load.hold;
+            Vector3 work={-.096f,1.32f+bob,pistol?.405f:.315f};
+            // Raise the task into the eye camera's field of view.
+            if(firstPerson) {
+                // Angle the stock past the camera so it cannot hide the feed.
+                float raise=equipped==Weapon::Lewis?1.435f:equipped==Weapon::Launcher?1.48f:1.595f;
+                work={-.105f,(pistol?1.64f:raise)+bob,pistol?.535f:.46f};
+                wrist+=(.66f-load.turn)*load.hold;
+                pitch*=1-.52f*load.hold;
+            }
+            handle=Vector3Lerp(handle,work,load.hold);
             Vector3 dir{sinf(wrist)*cosf(pitch),sinf(pitch),cosf(wrist)*cosf(pitch)};
             arms[0].reach(-1,joints[8],joints[10],handle,1-fall);
             auto support=Vector3Add(arms[0].hand,Vector3Scale(dir,pistol?.015f:.26f));
@@ -478,6 +541,13 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
                 support=Vector3Add(arms[0].hand,Vector3Scale(dir,.306f));
                 support.x+=.044f;
                 support.y+=.018f;
+            }
+            if(load.reach>0) {
+                Vector3 right{cosf(wrist),0,-sinf(wrist)};
+                auto target=Vector3Add(arms[0].hand,Vector3Scale(right,load.hand.x));
+                target=Vector3Add(target,Vector3Scale(Vector3CrossProduct(dir,right),load.hand.y));
+                target=Vector3Add(target,Vector3Scale(dir,load.hand.z));
+                support=Vector3Lerp(support,target,load.reach);
             }
             arms[1].reach(1,joints[9],joints[11],support,1-fall);
             x=arms[0].hand.x; y=arms[0].hand.y; z=arms[0].hand.z;
@@ -672,7 +742,17 @@ Vector3 Walker::muzzle() const {
 }
 
 void Walker::drawWeapon() const {
+    ReloadPose load(equipped,reloadPhase);
+    Vector3 offset{};
+    float coverAngle=0;
     auto point=[&](float x,float y,float z) {
+        if(coverAngle>0) {
+            // Hinge the M249 rail, sight and cover at the front of the receiver.
+            float dy=y-.15f,dz=z-.221f;
+            y=.15f+dy*cosf(coverAngle)-dz*sinf(coverAngle);
+            z=.221f+dy*sinf(coverAngle)+dz*cosf(coverAngle);
+        }
+        x+=offset.x; y+=offset.y; z+=offset.z;
         return Vector3Add(grip,Vector3Add(Vector3Scale(gripRight,x),
             Vector3Add(Vector3Scale(gripUp,y),Vector3Scale(gripForward,z))));
     };
@@ -708,11 +788,14 @@ void Walker::drawWeapon() const {
             box(0,.061f,-.318f,.048f,.079f,.012f,iron);
             box(0,-.005f,0,.029f,.085f,.036f,black);
             box(0,.092f,.078f,.052f,.055f,.179f,iron);
+            coverAngle=.48f*load.open;
             box(0,.15f,.066f,.055f,.019f,.155f,black);
             for(int i=0;i<10;i++) box(0,.173f,-.046f+.023f*i,.033f,.006f,.007f,steel);
             box(0,.19f,-.074f,.025f,.026f,.013f,iron);
+            coverAngle=0;
             box(-.054f,.11f,.093f,.004f,.017f,.058f,black);
             // Fabric ammunition pouch with a reinforced lid and exposed belt.
+            offset=load.offset;
             box(.014f,-.046f,.148f,.087f,.091f,.077f,olive);
             box(.014f,.036f,.148f,.094f,.015f,.084f,shadow);
             for(float s:{-1.f,1.f}) {
@@ -726,6 +809,7 @@ void Walker::drawWeapon() const {
                 box(x,y,.133f,.011f,.011f,.013f,black);
                 box(x,y,.19f,.006f,.006f,.01f,0xa65a34);
             }
+            offset={};
             // Vented handguard, gas tube, folded bipod and front sight.
             box(0,.083f,.355f,.047f,.053f,.119f,shadow);
             for(int i=0;i<8;i++) box(0,.083f,.25f+i*.029f,.052f,.056f,.009f,olive);
@@ -755,6 +839,10 @@ void Walker::drawWeapon() const {
         unsigned trim=bb?0x2bcac4:launcher?0xd8a037:equipped==Weapon::Lewis?0x894926:wood;
         box(0,0,0,.032f,.098f,.043f,black);
         if(equipped==Weapon::Pistol) {
+            offset=load.offset;
+            box(0,-.043f,0,.023f,.067f,.033f,steel);
+            box(0,-.112f,0,.034f,.009f,.044f,black);
+            offset={};
             box(0,.095f,.079f,.04f,.038f,.145f,0x8897a5);
             box(0,.103f,.222f,.027f,.024f,.013f,black);
             box(0,.14f,.19f,.01f,.009f,.014f,0xe95532);
@@ -769,6 +857,7 @@ void Walker::drawWeapon() const {
             // Ribbed pan above the receiver, with a raised central hub.
             constexpr unsigned gunmetal=0x35404a,edge=0x75838a;
             box(0,.151f,.115f,.062f,.018f,.072f,black);
+            offset=load.offset;
             for(int i=0;i<24;i++) {
                 auto pan=[&](int k,float r,float y) {
                     float a=k*PI/12;
@@ -784,6 +873,7 @@ void Walker::drawWeapon() const {
                 band(.047f,.22f,.039f,.235f,black);
                 triangle(point(0,.235f,.115f),pan(i,.039f,.235f),pan(i+1,.039f,.235f),edge);
             }
+            offset={};
             // Long cylindrical cooling shroud with a flared lip and recessed muzzle.
             for(int i=0;i<16;i++) {
                 auto rim=[&](int k,float r,float z) {
@@ -803,6 +893,8 @@ void Walker::drawWeapon() const {
             box(0,.175f,end-.105f,.009f,.029f,.013f,black);
             box(0,.055f,-.26f,.048f,.071f,.046f,trim);
         } else if(launcher) {
+            box(0,.026f,.237f,.024f,.013f,.105f,steel);
+            offset.z=.16f*load.open;
             for(int i=0;i<12;i++) {
                 auto rim=[&](int k,float r,float z) {
                     return point(r*cosf(k*PI/6),.107f+r*sinf(k*PI/6),z);
@@ -812,16 +904,34 @@ void Walker::drawWeapon() const {
                 triangle(rim(i,.077f,end),rim(i+1,.077f,end),point(0,.107f,end-.04f),0x13161d);
                 triangle(rim(i+1,.105f,.16f),rim(i,.105f,.16f),point(0,.107f,.16f),trim);
             }
+            offset={};
             box(0,.195f,.045f,.018f,.047f,.02f,black);
         } else {
             box(0,.107f,(end+.17f)/2,.029f,.029f,(end-.17f)/2,black);
             box(0,.055f,.345f,.049f,.041f,.12f,trim);
             if(bb) {
+                offset=load.offset;
+                box(0,-.018f,.135f,.031f,.078f,.037f,black);
+                box(0,-.096f,.135f,.034f,.01f,.041f,trim);
+                offset={};
                 box(0,.185f,.067f,.034f,.045f,.115f,black);
                 box(0,.107f,end-.025f,.035f,.035f,.026f,0xff6e22);
             } else {
                 box(0,.051f,.593f,.023f,.023f,.139f,steel);
                 for(int i=0;i<5;i++) box(0,.055f,.255f+.04f*i,.051f,.043f,.007f,0x693f28);
+            }
+        }
+        if((launcher || equipped==Weapon::Shotgun) && reloadPhase>.24f && reloadPhase<.76f) {
+            offset=load.offset;
+            float r=launcher?.047f:.019f,y=launcher?.107f:.005f,z=launcher?.25f:.145f;
+            auto rim=[&](int i,float depth) {
+                return point(r*cosf(i*PI/6),y+r*sinf(i*PI/6),z+depth);
+            };
+            for(int i=0;i<12;++i) {
+                quad(rim(i,-.045f),rim(i+1,-.045f),rim(i+1,.05f),rim(i,.05f),launcher?0x657445:0xbf3625);
+                quad(rim(i,-.06f),rim(i+1,-.06f),rim(i+1,-.045f),rim(i,-.045f),0xd7a448);
+                triangle(point(0,y,z-.06f),rim(i+1,-.06f),rim(i,-.06f),0xd7a448);
+                triangle(point(0,y,z+.05f),rim(i,.05f),rim(i+1,.05f),black);
             }
         }
         return;
@@ -936,6 +1046,19 @@ void Walker::testRig(Survivor id) {
             contacts+=shooter.atContact();
         }
         if(contacts!=1 || shooter.attacking()) throw std::runtime_error("Incorrect shot timing");
+        for(bool firstPerson:{false,true}) {
+            auto start=shooter.muzzle();
+            float movement=0;
+            for(int i=0;i<=24;++i) {
+                shooter.poseReload(i/24.f);
+                shooter.update({},0,0,1.f/60,0,0,{0,1},firstPerson);
+                auto tip=shooter.muzzle();
+                if(!std::isfinite(tip.x+tip.y+tip.z) || shooter.atContact())
+                    throw std::runtime_error("Invalid reload pose");
+                movement=std::max(movement,Vector3Distance(start,tip));
+            }
+            if(movement<.06f) throw std::runtime_error("Missing reload motion");
+        }
     }
     // Sample both arcs around the actual damage event, including low attacks.
     for(auto item:{Weapon::BaseballBat,Weapon::Machete}) for(bool low:{false,true}) {

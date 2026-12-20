@@ -18,23 +18,27 @@ class Encounter {
     };
     std::array<Ally,4> allies{};
     bool team=false,guest=false;
-    enum class Supply { Bandage, Dressing, Pouch, FirstAid, Trauma, Bat, Machete, Pistol, Shotgun, BBGun, Launcher, Lewis, Minimi, Count };
+    enum class Supply { Bandage, Dressing, Pouch, FirstAid, Trauma, Bat, Machete, Pistol, Shotgun, BBGun, Launcher, Lewis, Minimi, Ammo1, Ammo2, Ammo3, Count };
     struct Pack {
         const char* name;
+        int firstLevel;
         int healing;
         float height;
         std::optional<Point> position;
         Weapon weapon=Weapon::None;
+        bool isAmmo() const { return !healing && weapon==Weapon::None; }
     };
     std::array<Pack,int(Supply::Count)> packs{{
-        {"Bandage roll",10,.14f}, {"Field dressing",20,.10f},
-        {"Medic pouch",30,.24f}, {"First aid case",40,.32f}, {"Trauma bag",50,.46f},
-        {"Baseball bat",0,.16f,{},Weapon::BaseballBat}, {"Machete",0,.16f,{},Weapon::Machete},
-        {"Pistol",0,.26f,{},Weapon::Pistol}, {"Shotgun",0,.26f,{},Weapon::Shotgun},
-        {"BB gun",0,.31f,{},Weapon::BBGun}, {"Grenade launcher",0,.33f,{},Weapon::Launcher},
-        {"Lewis gun",0,.37f,{},Weapon::Lewis}, {"M249 Minimi",0,.35f,{},Weapon::Minimi}
+        {"Bandage roll",1,10,.14f}, {"Field dressing",3,20,.10f},
+        {"Medic pouch",5,30,.24f}, {"First aid case",7,40,.32f}, {"Trauma bag",9,50,.46f},
+        {"Baseball bat",1,0,.16f,{},Weapon::BaseballBat}, {"Machete",3,0,.16f,{},Weapon::Machete},
+        {"Pistol",2,0,.26f,{},Weapon::Pistol}, {"Shotgun",4,0,.26f,{},Weapon::Shotgun},
+        {"BB gun",1,0,.31f,{},Weapon::BBGun}, {"Grenade launcher",9,0,.33f,{},Weapon::Launcher},
+        {"Lewis gun",6,0,.37f,{},Weapon::Lewis}, {"M249 Minimi",8,0,.35f,{},Weapon::Minimi},
+        {"Ammo",2,0,.44f}, {"Ammo",5,0,.44f}, {"Ammo",8,0,.44f}
     }};
     int nearbyPack(const MapStream& map,Point player) const;
+    int damageBonus() const { return (level-1)*5; }
     static void drawPack(Supply type,Vector3 base);
     enum class Behaviour { Roam, Patrol, Guard };
     struct Enemy {
@@ -42,6 +46,7 @@ class Encounter {
         Point home{},goal{};
         Point p{};
         float phase=0,idleTime=0,moving=0,running=0;
+        float searchDelay=20,retarget=0;
         float yaw=0,wander=0,memory=0,sight=0,windup=0,cooldown=0,stun=0,respawn=0;
         ZombieMotion attack=ZombieMotion::Count, previous=ZombieMotion::Count;
         float attackTime=0,attackBlend=0;
@@ -63,6 +68,21 @@ class Encounter {
     float preparation=0,clearTime=0;
     bool victory=false;
     std::array<bool,int(Weapon::Count)> inventory{true};
+    // The team shares loose ammunition. Loaded magazines belong to each seat.
+    std::array<int,int(Weapon::Count)> rounds=ammoLimit;
+    struct Loadout {
+        std::array<int,int(Weapon::Count)> loaded{};
+        Weapon loading=Weapon::None;
+        float elapsed=0;
+        Loadout() {
+            for(int i=int(Weapon::Pistol);i<int(Weapon::Count);++i) loaded[i]=feeds[i].capacity;
+        }
+    };
+    std::array<Loadout,4> loadouts{};
+    int localSeat=0;
+    void requestReload(const Walker& walker,int seat);
+    void advanceReload(Walker& walker,int seat,float dt);
+    bool needsAmmo() const;
     struct Shot {
         Weapon item=Weapon::None;
         Point start{},end{};
@@ -72,7 +92,7 @@ class Encounter {
     std::vector<Shot> shots;
     float aimDistance=0;
     void hit(Enemy& e,Point origin,int amount,Strike move,float visualDelay=0);
-    void fire(const MapStream& map,Point player,const Walker& walker,const FirstPersonView* view);
+    void fire(const MapStream& map,Point player,const Walker& walker,const FirstPersonView* view,int seat);
     void melee(const MapStream& map,Point player,const Walker& walker);
     int waveSize() const { return 4+level; }
     int health(bool low) const { return (low?50:80)+(level-1)*(low?6:10); }
@@ -103,7 +123,20 @@ class Encounter {
     void pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Point player,float dt);
     friend void testEncounter();
 public:
+    // Fists, bat, machete, pistol, shotgun, BB gun, launcher, Lewis, M249.
+    inline static constexpr std::array<int,int(Weapon::Count)> ammoLimit{0,0,0,24,10,60,4,48,100};
+    int ammo(Weapon item) const { return rounds[int(item)]; }
+    int loaded(Weapon item) const { return loadouts[localSeat].loaded[int(item)]; }
+    bool empty(Weapon item) const { return item>=Weapon::Pistol && !loaded(item); }
+    bool reloading() const { return loadouts[localSeat].loading!=Weapon::None; }
+    float reloadProgress() const {
+        const auto& slot=loadouts[localSeat];
+        return reloading()?slot.elapsed/feeds[int(slot.loading)].seconds:0;
+    }
+    void reload(const Walker& walker) { requestReload(walker,localSeat); }
+    void updateReload(Walker& walker,float dt) { advanceReload(walker,localSeat,dt); }
     void setupProjectilePreview();
+    Point setupAmmoPreview(Point player,Walker& walker);
     explicit Encounter(unsigned seed=std::random_device{}()):rng(seed) {}
     void reset();
     void placePacks(const MapStream& map,Point player,bool preview=false);

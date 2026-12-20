@@ -1,6 +1,6 @@
 # Run against a configured Visual Studio x64 build.
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.1.2',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.5.0',
     [string]$Build = (Join-Path $PSScriptRoot '../build'),
     [string]$Packages = (Join-Path $HOME '.nuget/packages')
 )

@@ -13,7 +13,7 @@ class Online {
         Survivor skin=Survivor::Flux;
         Weapon weapon=Weapon::None;
         Strike move=Strike::LeftPunch;
-        int attack=0,collect=0,round=0;
+        int attack=0,collect=0,reload=0,round=0;
         bool low=false,eyes=false;
         float range=0,pitch=0;
         void transfer(Packet& p);
@@ -21,7 +21,7 @@ class Online {
     struct Peer {
         Avatar avatar;
         unsigned serial=0;
-        int seenAttack=0,seenCollect=0;
+        int seenAttack=0,seenCollect=0,seenReload=0;
         bool connected=false,ready=false;
     };
     std::array<Peer,4> peers{};
@@ -47,6 +47,7 @@ public:
     void poll(Encounter&,GameClock&);
     void begin(const MapStream&,Point&,Encounter&);
     void attack(const Walker&,float range);
+    void reload() { ++local.reload; }
     void collect(const Encounter&,const MapStream&,Point);
     void animate(Encounter&,const MapStream&,Walker&,float dt);
     void publish(Encounter&,GameClock&,const Walker&,Point,const MouseLook&,bool eyes);

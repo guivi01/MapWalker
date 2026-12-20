@@ -3,7 +3,7 @@ import threading
 import time
 import unittest
 
-from relay import Relay, TIMEOUT
+from relay import Relay, TIMEOUT, VERSION
 
 
 class TestRooms(unittest.TestCase):
@@ -19,6 +19,7 @@ class TestRooms(unittest.TestCase):
         self.client.request("POST", "/v1/" + action, body)
         response = self.client.getresponse()
         self.assertEqual(response.status, expected)
+        self.assertEqual(response.getheader("X-MapWalker-Relay"), VERSION)
         return response.read()
 
     def test_room_isolation(self):

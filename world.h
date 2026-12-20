@@ -35,6 +35,7 @@ struct Facade {
     std::size_t shell,details,trim,shellEnd,detailsEnd,trimEnd;
 };
 struct Building : Area {
+    bool blocksWalking() const { return base<2.4f; }
     std::int64_t id=0;
     bool mappedWall=false, allowPhotoStyle=false;
     bool part=false, mappedHeight=false, mappedShape=false;

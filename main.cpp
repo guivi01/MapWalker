@@ -138,6 +138,7 @@ static float slopeFor(float zoom) {
     return .32f+.88f*clamp((zoom-3)/10,0.f,1.f);
 }
 constexpr float lagunaYaw=-1.52f,lagunaZoom=96;
+constexpr double lagunaLat=28.488871,lagunaLon=-16.316197;
 constexpr float concepcionYaw=2.17f,concepcionZoom=75;
 static float plazaBlend(const World& world,Point player,float zoom) {
     if(!world.concepcionView && !world.santaCruzView) return 0;
@@ -269,6 +270,72 @@ static int checkWater() {
     return reflected>100 && changed>500?0:1;
 }
 
+// Sweep the space around the survivor towards the orthographic camera.
+// Only the part of that corridor at the building's elevation can obscure it.
+static bool blocksPlayerView(const Building& b,Point player,Point back,float elevation,float slope,float zoom) {
+    float width=clamp(.20f*zoom,1.4f,6.f);
+    float depth=.85f*width;
+    float nearEdge=max(0.f,(b.foundation-elevation-2.4f)/slope-depth);
+    float farEdge=(b.ground+b.height-elevation)/slope+depth;
+    if(farEdge<=nearEdge) return false;
+
+    Point start=player+back*nearEdge,end=player+back*farEdge;
+    Point side={back.z*width,-back.x*width};
+    if(b.hi.x<min(start.x,end.x)-abs(side.x) || b.lo.x>max(start.x,end.x)+abs(side.x) ||
+       b.hi.z<min(start.z,end.z)-abs(side.z) || b.lo.z>max(start.z,end.z)+abs(side.z)) return false;
+
+    // A small footprint can fit entirely inside without crossing any edge.
+    for(Point vertex:b.ring) {
+        Point d=vertex-player;
+        float along=d.x*back.x+d.z*back.z;
+        if(along>=nearEdge && along<=farEdge && abs(d.x*back.z-d.z*back.x)<=width) return true;
+    }
+    return b.intersects(start-side,start+side) || b.intersects(end-side,end+side) ||
+           b.intersects(start-side,end-side) || b.intersects(start+side,end+side);
+}
+
+// Use the collision triangles so courtyard openings remain walkable and visible.
+// Terrain::drape clips to one tile, so include adjacent tiles at map seams.
+static void drawFootprint(const MapStream& stream,const Building& b,Point offset,const Terrain& origin) {
+    if(!b.blocksWalking()) return;
+    constexpr Color slate{72,82,92,255};
+    vector<Face> faces;
+    for(auto& [key,w]:stream.sections()) {
+        Point shift=offset-stream.offset(key);
+        if(b.hi.x+shift.x < -limit || b.lo.x+shift.x > limit ||
+           b.hi.z+shift.z < -limit || b.lo.z+shift.z > limit) continue;
+        faces.clear();
+        auto lifted=[&](Point p) { return Vertex{p+shift,.025f}; };
+        for(auto& t:b.triangles)
+            w.terrain.drape({lifted(t[0]),lifted(t[2]),lifted(t[1]),0},faces);
+        auto local=[&](Vertex v) {
+            return at(v.p-shift,v.y+(w.terrain.seaLevelOffset-origin.seaLevelOffset));
+        };
+        for(auto& f:faces) DrawTriangle3D(local(f.a),local(f.b),local(f.c),slate);
+    }
+}
+
+static void testCutaway() {
+    auto check=[](float x,float z,float size,float height,float base,float zoom,bool expected,Point back=Point{0,1}) {
+        World w;
+        demoBuilding(w,{{x,z},{x+size,z},{x+size,z+size},{x,z+size}},height);
+        auto& b=w.blocks.back();
+        b.foundation=base;
+        if(blocksPlayerView(b,{},back,0,slopeFor(zoom),zoom)!=expected)
+            throw runtime_error("Third-person building cutaway regression");
+    };
+    check(-8,3,16,9,0,22,true);       // Wide facade crossing the entire corridor
+    check(3,2,1,8,0,22,true);         // Foreground on either side of the street
+    check(-4,2,1,8,0,22,true);
+    check(3,2,1,8,0,10,false);        // Tighter framing
+    check(7,2,1,8,0,150,false);       // Capped at district scale
+    check(-2,-8,4,18,0,22,false);     // Behind the survivor
+    check(-1,12,2,5,0,22,false);      // Below the view
+    check(-1,12,2,18,0,22,true);
+    check(-1,2,2,20,16,22,false);     // Elevated structure above the view
+    check(3,-4,1,8,0,22,true,{1,0});
+}
+
 static float drawRadius(float zoom) {
     return .5f*zoom*hypotf(float(GetScreenWidth())/GetScreenHeight(),hypotf(1,1/slopeFor(zoom)));
 }
@@ -312,8 +379,8 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
                 float reach=radius+(abs(diff)+b.height)/cameraSlope+2;
                 if(local.x<b.lo.x-reach || local.x>b.hi.x+reach ||
                    local.z<b.lo.z-reach || local.z>b.hi.z+reach) continue;
-                if(visible && !eyes && diff+b.height>0 && b.intersects(local+back*(max(0.f,diff+b.base-2.4f)/cameraSlope),
-                                                              local+back*((diff+b.height)/cameraSlope))) {
+                if(visible && !eyes && blocksPlayerView(b,local,back,y-dy,cameraSlope,zoom)) {
+                    drawFootprint(stream,b,offset,w.terrain);
                     continue;
                 }
                 drawBuilding(b,false,visible && zoom<85,&photos);
@@ -377,7 +444,7 @@ static const char* loadingLabel(MapStage stage) {
 }
 
 // A travelling dot shows activity without implying a download percentage.
-static void loadingPanel(int cx,int cy,const string& destination,MapStage stage,double elapsed) {
+static void loadingPanel(int cx,int cy,const string& destination,MapStage stage,double elapsed,bool startup=false) {
     auto center=[&](const string& text,int dy,int size,Color color) {
         DrawText(text.c_str(),cx-MeasureText(text.c_str(),size)/2,cy+dy,size,color);
     };
@@ -410,7 +477,8 @@ static void loadingPanel(int cx,int cy,const string& destination,MapStage stage,
     if(stage!=MapStage::Start) {
         int seconds=int(elapsed);
         center(TextFormat("%d:%02d elapsed",seconds/60,seconds%60),95,16,mint);
-        if(seconds>=10) center("You can resume playing while the map loads.",139,16,paper);
+        if(startup) center("Press Esc to use the offline district",139,16,paper);
+        else if(seconds>=10) center("You can resume playing while the map loads.",139,16,paper);
     }
 }
 
@@ -603,10 +671,10 @@ static int run(int argc,char** argv) {
     if(argc==2 && string(argv[1])=="--check-district") { checkDistrict(); return 0; }
     if(argc==2 && string(argv[1])=="--test-survivors") { testWalker(); return 0; }
     if(argc==2 && string(argv[1])=="--check-laguna") {
-        checkLagunaView(loadWorld(28.488871,-16.316197));
+        checkLagunaView(loadWorld(lagunaLat,lagunaLon));
         return 0;
     }
-    if(argc==2 && string(argv[1])=="--test") { testClock(); testFacades(); testWorld(); testStream(); testWalker(); testEncounter(); testNavigation(); return 0; }
+    if(argc==2 && string(argv[1])=="--test") { testCutaway(); testClock(); testFacades(); testWorld(); testStream(); testWalker(); testEncounter(); testNavigation(); return 0; }
     if(argc==4 && string(argv[1])=="--check-stream") { checkStream(stod(argv[2]),stod(argv[3])); return 0; }
     if(argc==4 && string(argv[1])=="--fetch") {
         auto w=loadWorld(stod(argv[2]),stod(argv[3]));
@@ -655,7 +723,6 @@ static int run(int argc,char** argv) {
     bool nightPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="night";
     bool patrolPreview=nightPreview || (argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="patrol");
     bool levelPreview=patrolPreview || (argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="level");
-    bool packPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="packs";
     bool gunPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="guns";
     bool smoke=benchmark || bloodPreview || checkBattle || combat || gait || (argc>=2 && string(argv[1])=="--smoke");
     bool checkLight=argc==2 && string(argv[1])=="--check-lighting";
@@ -663,7 +730,7 @@ static int run(int argc,char** argv) {
     bool checkPhotos=argc==2 && string(argv[1])=="--check-facades";
     bool check=checkPhotos || waterCheck || checkLight || (argc==2 && string(argv[1])=="--check-layers");
     SetConfigFlags(FLAG_MSAA_4X_HINT|FLAG_WINDOW_RESIZABLE|((smoke || check)?FLAG_WINDOW_HIDDEN:0));
-    InitWindow(1280,800,"MapWalker");
+    InitWindow(1280,800,"MapWalker 1.5.0");
     if(!IsWindowReady()) return 1;
     if(check) {
         int result=checkPhotos?checkFacades():waterCheck?checkWater():checkLight?checkLighting():checkLayers();
@@ -674,31 +741,58 @@ static int run(int argc,char** argv) {
     if(!benchmark) SetTargetFPS(60);
     SetExitKey(KEY_NULL);
     bool loadingPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="loading";
-    auto startup=[] {
-        auto task=async(launch::async,demo);
+    bool defaultPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="default";
+    string message;
+    auto startup=[&] {
+        atomic<bool> offline{loadingPreview};
+        atomic<MapStage> progress{MapStage::Cache};
+        auto task=async(launch::async,[&] {
+            if(!offline) {
+                streamCancel=&offline;
+                try {
+                    World district=loadWorld(lagunaLat,lagunaLon,&progress);
+                    streamCancel=nullptr;
+                    if(!offline) return district;
+                } catch(const exception& e) {
+                    streamCancel=nullptr;
+                    TraceLog(LOG_WARNING,"La Laguna unavailable: %s",e.what());
+                }
+            }
+            progress=MapStage::Start;
+            return demo();
+        });
         double start=GetTime();
         do {
+            if(IsKeyPressed(KEY_ESCAPE)) offline=true;
             BeginDrawing();
             ClearBackground({18,35,45,255});
-            loadingPanel(GetScreenWidth()/2,GetScreenHeight()/2,"",MapStage::Start,GetTime()-start);
+            auto status=offline?MapStage::Start:progress.load();
+            loadingPanel(GetScreenWidth()/2,GetScreenHeight()/2,status==MapStage::Start?"":"Catedral de La Laguna",status,GetTime()-start,true);
             EndDrawing();
-        } while(task.wait_for(chrono::seconds(0))!=future_status::ready && !WindowShouldClose());
+            if(WindowShouldClose()) { offline=true; break; }
+        } while(task.wait_for(chrono::seconds(0))!=future_status::ready);
+        if(!offline && progress==MapStage::Start) message="La Laguna unavailable. Loaded the offline district.";
         return task.get();
     };
-    World world=(!smoke || loadingPreview)?startup():demo();
+    World world=(!smoke || loadingPreview || defaultPreview)?startup():demo();
     if(loadingPreview) TakeScreenshot("startup.png");
-    Point player{};
+    Point player=world.spawn;
     float yaw=.58f,zoom=22,previousZoom=22;
+    if(world.cathedralView) { yaw=lagunaYaw; zoom=previousZoom=lagunaZoom; }
     Walker walker;
     bool menu=!benchmark;
     SurvivorPicker picker;
     string preview=smoke && argc==3?argv[2]:"";
+    bool reloadEyes=preview=="reload-fps";
+    bool reloadPreview=preview=="reload" || reloadEyes;
+    bool ammoPreview=preview=="ammo";
+    bool packPreview=preview=="packs" || ammoPreview;
     bool projectiles=preview=="projectiles";
     bool coopPreview=preview=="coop" || preview=="coop-default";
     bool minimiPreview=preview=="minimi";
     bool eyePreview=preview=="firstperson";
     bool harbourPreview=preview=="harbour";
-    bool firstPerson=eyePreview,captured=false;
+    bool firstPerson=eyePreview || reloadEyes,captured=false;
     MouseLook mouse;
     Survivor previewCharacter=Survivor::Count;
     // --smoke flux already exercises the in-world player.
@@ -713,7 +807,7 @@ static int run(int argc,char** argv) {
         zoom=argc>=6?stof(argv[5]):115;
         if(argc>=5) yaw=stof(argv[4]);
     }
-    string field,message;
+    string field;
     vector<Place> matches;
     future<vector<Place>> lookup;
     int selected=0;
@@ -754,13 +848,14 @@ static int run(int argc,char** argv) {
     } else if(levelPreview) {
         menu=false;
         if(patrolPreview) zoom=64;
-    } else if(gunPreview) {
+    } else if(gunPreview || reloadPreview) {
+        if(reloadEyes) mouse.face({0,1});
         menu=false;
         zoom=2.9f;
         yaw=-1.17f;
     } else if(packPreview) {
         menu=false;
-        zoom=10.f;
+        zoom=12.f;
         yaw=0;
     } else if(combat) {
         player={0,0};
@@ -796,10 +891,19 @@ static int run(int argc,char** argv) {
         }
         buildLand(world);
         yaw=.12f; zoom=31; menu=false;
+    } else if(preview=="alley") {
+        // Aim through the four-metre gap between two foreground buildings.
+        player={25,5};
+        yaw=0;
+        zoom=22;
+        menu=false;
     } else if(smoke && argc==3 && string(argv[2])=="pond") {
         player={21,-17};
         yaw=.25f;
         zoom=37;
+        menu=false;
+    } else if(defaultPreview) {
+        if(world.cathedralView) checkLagunaView(world);
         menu=false;
     } else if(smoke && !previewRoster && !loadingPreview && !coopPreview && argc==3 && string(argv[2])!="edge") {
         field=argv[2];
@@ -826,7 +930,9 @@ static int run(int argc,char** argv) {
     if(!smoke || levelPreview) encounter.beginLevel(stream,player);
     if(patrolPreview)
         for(int i=0;i<200;i++) encounter.update(stream,player,walker,.05f);
-    if(packPreview) encounter.placePacks(stream,player,true);
+    Point previewCrate{};
+    if(ammoPreview) previewCrate=encounter.setupAmmoPreview(player,walker);
+    else if(packPreview) encounter.placePacks(stream,player,true);
     if(checkBattle) {
         encounter.setupBattleCheck();
         for(float view:{2.8f,6.f,55.f,180.f}) for(float angle:{-.9f,0.f,1.6f}) {
@@ -922,6 +1028,7 @@ static int run(int argc,char** argv) {
             try {
                 stream.reset(job.get());
                 restart();
+                if(!stream.active().geographic) { yaw=.58f; zoom=22; }
                 if(stream.active().santaCruzView) { yaw=2.94f; zoom=113; }
                 if(stream.active().cathedralView) { yaw=lagunaYaw; zoom=lagunaZoom; }
                 if(stream.active().concepcionView) { yaw=concepcionYaw; zoom=concepcionZoom; }
@@ -992,7 +1099,7 @@ static int run(int argc,char** argv) {
                 shadowSeconds=sceneSeconds=0;
             }
         }
-        float frameTime=(projectiles || minimiPreview || eyePreview)?1.f/60:(benchmark || bloodPreview || checkBattle || combat || gait)?1.f/30:GetFrameTime();
+        float frameTime=reloadPreview?1.f/24:(projectiles || minimiPreview || eyePreview)?1.f/60:(benchmark || bloodPreview || checkBattle || combat || gait)?1.f/30:GetFrameTime();
         float dt=min(frameTime,.05f);
         bool playing=!smoke && !menu && !encounter.dead() && !encounter.won() && IsWindowFocused();
         if(playing && IsKeyPressed(KEY_V)) {
@@ -1025,6 +1132,10 @@ static int run(int argc,char** argv) {
             }
             for(int i=0;i<int(Weapon::Count);i++)
                 if(IsKeyPressed(KEY_ONE+i) && encounter.owns(Weapon(i))) walker.equip(Weapon(i));
+            if(IsKeyPressed(KEY_R) && walker.ranged()) {
+                if(online.ready && !online.host()) online.reload();
+                else encounter.reload(walker);
+            }
         }
         if(gunPreview) walker.equip(Weapon(int(Weapon::Pistol)+frames));
         Vector2 pixel=GetMousePosition();
@@ -1096,6 +1207,7 @@ static int run(int argc,char** argv) {
             yaw=lastMove%2?-1.07f:1.07f;
             if(frames%moveFrames==2) walker.attack(Strike(lastMove));
         } else if((playing && (captured || IsCursorOnScreen()) && !walker.attacking() &&
+                   !encounter.empty(walker.weapon()) && !encounter.reloading() &&
                    (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) ||
                     (walker.automatic() && IsMouseButtonDown(MOUSE_BUTTON_LEFT)))) ||
                   (checkBattle && frames==24)) {
@@ -1139,6 +1251,16 @@ static int run(int argc,char** argv) {
         const auto* eyes=eyesActive?&eyeView:nullptr;
         float sceneZoom=eyes?65.f:zoom;
         bool simulating=live && (!menu || online.running);
+        if(simulating) encounter.updateReload(walker,dt);
+        if(reloadPreview) {
+            int index=reloadEyes?frames:frames/84;
+            auto gun=Weapon(int(Weapon::Pistol)+index);
+            walker.equip(gun);
+            walker.select(Survivor(1+index));
+            look={0,1};
+            walker.aim(look);
+            walker.poseReload(reloadEyes?.48f:clamp((frames%84-6)/24.f/feeds[int(gun)].seconds,0.f,1.f));
+        }
         walker.update(at(player,elevation),moved.x,moved.z,live && !simulating?0:frameTime,slopeX,slopeZ,look,eyesActive);
         if(simulating) {
             if(online.running) online.animate(encounter,stream,walker,dt);
@@ -1151,6 +1273,15 @@ static int run(int argc,char** argv) {
             catch(const exception& e) { leaveRoom(e.what()); continue; }
         }
         Camera3D cam=eyes?eyes->camera:streetCamera(scene,player,back,zoom,elevation);
+        if(reloadPreview && !reloadEyes) {
+            cam={{player.x+1.8f,elevation+2.15f,player.z+1.45f},
+                 {player.x,elevation+1.45f,player.z+.24f},{0,1,0},1.48f,CAMERA_ORTHOGRAPHIC};
+        }
+        if(ammoPreview) {
+            Point p=previewCrate;
+            float y=stream.height(p);
+            cam={{p.x+.85f,y+1.1f,p.z+1.7f},{p.x,y+.26f,p.z},{0,1,0},1.05f,CAMERA_ORTHOGRAPHIC};
+        }
         if(projectiles) cam={{-10,5,-2},{0,1,0},{0,1,0},6.8f,CAMERA_ORTHOGRAPHIC};
         if(minimiPreview) {
             float angle=1.21f*cosf(PI*frames/149.f);
@@ -1192,6 +1323,13 @@ static int run(int argc,char** argv) {
         if(lit) lighting.endScene();
         encounter.drawShots(stream,cam);
         EndMode3D();
+        if(reloadPreview) {
+            DrawText(weaponNames[int(walker.weapon())],28,28,30,paper);
+            EndDrawing();
+            TakeScreenshot(TextFormat(reloadEyes?"view%03d.png":"reload%03d.png",frames));
+            if(++frames==(reloadEyes?6:504)) break;
+            continue;
+        }
         if(!lit) DrawRectangle(0,0,width,height,Fade({6,15,45,255},.66f*(1-sky.daylight)));
         if(benchmark) sceneSeconds+=GetTime()-renderStart;
         if(minimiPreview) {
@@ -1229,9 +1367,26 @@ static int run(int argc,char** argv) {
             bool all=smoke && !levelPreview && !packPreview;
             int count=0;
             for(int i=0;i<int(Weapon::Count);i++) if(all || encounter.owns(Weapon(i))) ++count;
-            DrawRectangle(width-242,18,224,showMove?77:45+21*((count+1)/2),ink);
+            int panel=showMove?77:45+21*((count+1)/2);
+            DrawRectangle(width-242,18,224,panel+(walker.ranged()?34:0),ink);
+            if(walker.ranged()) {
+                int left=encounter.loaded(walker.weapon()),maxAmmo=feeds[int(walker.weapon())].capacity;
+                Color color=!left?Color{255,112,88,255}:left*4<=maxAmmo?ORANGE:mint;
+                int y=18+panel;
+                DrawText(TextFormat("%d / %d",left,maxAmmo),width-226,y,17,color);
+                DrawText(TextFormat("%s %d",online.ready?"Team":"Reserve",encounter.ammo(walker.weapon())),
+                         width-133,y,16,paper);
+                DrawRectangle(width-226,y+22,192,4,{65,83,88,255});
+                if(encounter.reloading()) DrawRectangle(width-226,y+22,int(192*encounter.reloadProgress()),4,SKYBLUE);
+                else DrawRectangle(width-226,y+22,192*left/maxAmmo,4,color);
+            }
             const char* hint=walker.automatic()?"Hold left click   Fire":
                 walker.ranged()?"Left click   Fire":"Left click   Attack";
+            if(encounter.reloading()) hint="Reloading...";
+            else if(encounter.empty(walker.weapon())) hint=encounter.ammo(walker.weapon())?"Empty   /   R  Reload":"Empty   /   Find ammo";
+            else if(walker.ranged() && encounter.ammo(walker.weapon()) &&
+                    encounter.loaded(walker.weapon())<feeds[int(walker.weapon())].capacity)
+                hint=walker.automatic()?"Hold fire   R  Reload":"Fire   /   R  Reload";
             DrawText(hint,width-226,32,16,paper);
             if(showMove && lastMove>=0) {
                 const char* label=walker.ranged()?weaponNames[int(walker.weapon())]:moveNames[lastMove];
@@ -1334,7 +1489,7 @@ static int run(int argc,char** argv) {
                 preset(130,376,110,"Paris",48.853,2.3499);
                 preset(250,376,110,"Tokyo",35.6595,139.7005);
                 preset(370,376,202,"San Francisco",37.8024,-122.4187);
-                preset(0,426,174,"Catedral La Laguna",28.488871,-16.316197);
+                preset(0,426,174,"Catedral La Laguna",lagunaLat,lagunaLon);
                 preset(184,426,161,"La Concepci\xc3\xb3n",28.488871,-16.321307);
                 preset(355,426,217,"Santa Cruz de Tenerife",28.467531,-16.246993);
                 if(button(x,y+490,278,"Offline district") || (loadingPreview && frames==0)) {
@@ -1346,7 +1501,7 @@ static int run(int argc,char** argv) {
                 DrawRectangle(x,y+62,572,474,{24,41,52,255});
                 loadingPanel(width/2,y+248,destination,stage.load(),GetTime()-loadStart);
             }
-            if(button(x+294,y+490,278,"Resume   [Esc]")) menu=false;
+            if(button(x+294,y+490,278,scene.cathedralView?"Play La Laguna   [Esc]":"Resume   [Esc]")) menu=false;
         } else if(job.valid()) {
             double elapsed=GetTime()-loadStart;
             DrawRectangleRounded({float(width/2-190),126,380,64},.18f,5,ink);

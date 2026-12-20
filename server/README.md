@@ -1,4 +1,4 @@
-# MapWalker Linux relay 1.1.0
+# MapWalker Linux relay 1.5.0
 
 One public Linux machine can serve multiple private four-player rooms. The
 Windows games initiate outbound HTTPS connections. Players do not need port
@@ -27,7 +27,7 @@ docker compose logs --tail=50 https relay
 ```
 
 4. From another computer, verify the relay answers over HTTPS. The following
-   request uses an invalid room code. Expect HTTP 404 with an empty body.
+   request uses an invalid room code. Expect HTTP 404 with an empty body and the `X-MapWalker-Relay: 1.5.0` response header.
 
 ```sh
 curl -i --data-binary '0000000000' https://play.example.org/v1/join

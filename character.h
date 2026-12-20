@@ -21,6 +21,12 @@ struct WeaponAttack {
     float duration, reach, lowReach;
     int damage;
 };
+struct Feed { int capacity; float seconds; };
+// Shotgun time is per shell. All other times cover one complete reload.
+inline constexpr Feed feeds[]={
+    {0,0},{0,0},{0,0},{12,1.35f},{5,.68f},{20,1.55f},{1,2.1f},{24,2.65f},{50,3.25f}
+};
+static_assert(std::size(feeds)==int(Weapon::Count));
 inline constexpr WeaponAttack batSwing{Strike::BatSwing,.88f,1.73f,1.37f,65};
 inline constexpr WeaponAttack macheteSlash{Strike::MacheteSlash,.58f,1.54f,1.24f,45};
 inline constexpr WeaponAttack guns[]={
@@ -36,6 +42,7 @@ class Walker {
     float impactAge=2, hitSide=1, hitFront=1;
     bool lowHit=false, fatal=false;
     Weapon equipped=Weapon::None;
+    float reloadPhase=0;
     bool lowSwing=false;
     float minimiKick=0, minimiVelocity=0, minimiDip=0;
     Vector3 grip{}, gripRight{}, gripUp{}, gripForward{};
@@ -61,6 +68,7 @@ public:
     bool fallen() const { return fatal && impactAge>=fallDuration; }
     void equip(Weapon item) { if(!attacking()) equipped=item; }
     Weapon weapon() const { return equipped; }
+    void poseReload(float phase) { reloadPhase=phase; }
     bool automatic() const { return equipped==Weapon::Lewis || equipped==Weapon::Minimi; }
     bool ranged() const { return equipped>=Weapon::Pistol; }
     Vector3 muzzle() const;

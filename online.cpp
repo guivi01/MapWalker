@@ -16,7 +16,7 @@ void require(bool ok) {
 float gap(Point d) { return hypotf(d.x,d.z); }
 }
 
-// Version 1 uses little-endian IEEE floats and fixed-width integers. Never
+// Version 3 adds per-seat magazines and reloads. Use little-endian IEEE floats and fixed-width integers. Never
 // transmit C++ object representations, pointers, filenames or asset data.
 struct Packet {
     string data;
@@ -52,6 +52,9 @@ struct Packet {
 };
 
 void Online::Avatar::transfer(Packet& p) {
+    uint32_t version=0x4d570003;
+    p.number(version);
+    if(version!=0x4d570003) throw runtime_error("Co-op version mismatch. Use matching game versions.");
     p.value(round,1,1000000);
     p.point(position,limit);
     p.point(face,1);
@@ -61,6 +64,7 @@ void Online::Avatar::transfer(Packet& p) {
     p.choice(move,int(Strike::Fire));
     p.value(attack,0,100000000);
     p.value(collect,0,100000000);
+    p.value(reload,0,100000000);
     p.flag(low);
     p.flag(eyes);
     p.value(range,0,40);
@@ -80,6 +84,15 @@ void Online::state(Packet& p,Encounter& game,GameClock& clock) {
     p.flag(game.victory);
     p.value(game.immunity,0,2);
     for(auto& item:game.inventory) p.flag(item);
+    for(int i=int(Weapon::Pistol);i<int(Weapon::Count);++i)
+        p.value(game.rounds[i],0,Encounter::ammoLimit[i]);
+    for(auto& slot:game.loadouts) {
+        for(int i=int(Weapon::Pistol);i<int(Weapon::Count);++i)
+            p.value(slot.loaded[i],0,feeds[i].capacity);
+        p.choice(slot.loading,int(Weapon::Count)-1);
+        require(slot.loading==Weapon::None || slot.loading>=Weapon::Pistol);
+        p.value(slot.elapsed,0,feeds[int(slot.loading)].seconds);
+    }
     for(int i=0;i<zombieKindCount;i++) {
         auto old=game.roster[i];
         p.choice(game.roster[i],zombieKindCount-1);
@@ -176,6 +189,10 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
         if(!peer.connected || peer.serial!=serial) {
             peer={};
             game.allies[id]={};
+            if(host()) {
+                game.loadouts[id].loading=Weapon::None;
+                game.loadouts[id].elapsed=0;
+            }
             peer.connected=true;
             peer.serial=serial;
         }
@@ -218,6 +235,7 @@ void Online::begin(const MapStream& map,Point& player,Encounter& game) {
     ready=true;
     game.team=true;
     game.guest=!host();
+    game.localSeat=seat;
     local={};
     local.round=round;
     pendingPickup=Weapon::None;
@@ -237,6 +255,7 @@ void Online::begin(const MapStream& map,Point& player,Encounter& game) {
     for(auto& peer:peers) {
         peer.seenAttack=peer.avatar.round==round?peer.avatar.attack:0;
         peer.seenCollect=peer.avatar.round==round?peer.avatar.collect:0;
+        peer.seenReload=peer.avatar.round==round?peer.avatar.reload:0;
     }
 }
 
@@ -292,10 +311,18 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
         }
         if(peer.seenAttack!=a.attack && !w.attacking()) {
             peer.seenAttack=a.attack;
-            w.aim(a.face);
-            if(w.weaponAttack()) w.fightEnemy(a.face,a.low);
-            else w.attack(a.move);
+            auto& slot=game.loadouts[i];
+            if(!w.ranged() || (slot.loaded[int(w.weapon())] && slot.loading==Weapon::None)) {
+                w.aim(a.face);
+                if(w.weaponAttack()) w.fightEnemy(a.face,a.low);
+                else w.attack(a.move);
+            }
         }
+        if(host() && peer.seenReload!=a.reload) {
+            peer.seenReload=a.reload;
+            game.requestReload(w,i);
+        }
+        game.advanceReload(w,i,dt);
         w.update({pos.x,map.height(pos),pos.z},delta.x,delta.z,dt,0,0,a.face);
         if(!host() || !w.atContact() || game.dead() || game.won()) continue;
         if(w.ranged()) {
@@ -305,7 +332,7 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
             mouse.face(a.face);
             mouse.pitch=a.pitch;
             auto view=mouse.view(pos,map.height(pos),w.stature());
-            game.fire(map,pos,w,a.eyes?&view:nullptr);
+            game.fire(map,pos,w,a.eyes?&view:nullptr,i);
             game.aimDistance=saved;
         } else if(game.preparation<=0) {
             int saved=game.preferred;
@@ -372,6 +399,8 @@ void testOnline() {
     host.connect(endpoint,"");
     until("Host handshake",[&]{ host.poll(game,clock); return host.host(); });
     game.setupProjectilePreview();
+    game.level=2;
+    game.placePacks(map,a);
     game.packs[int(Encounter::Supply::Pistol)].position=Point{};
     host.begin(map,a,game);
     host.publish(game,clock,one,a,mouse,false);
@@ -406,12 +435,36 @@ void testOnline() {
     });
     two.fightEnemy({0,1},false);
     guest.attack(two,4);
-    until("Guest shot",[&] { tick(); return copy.enemies[0].hp==130; });
+    until("Guest shot with level bonus",[&] { tick(); return copy.enemies[0].hp==128; });
+    require(copy.loaded(Weapon::Pistol)==11 && game.loaded(Weapon::Pistol)==12);
+    guest.reload();
+    until("Guest reload animation",[&]{ tick(); return copy.reloadProgress()>.1f; });
+    until("Guest reload completed",[&]{ tick(); return !copy.reloading(); });
+    require(copy.loaded(Weapon::Pistol)==12 && copy.ammo(Weapon::Pistol)==23 && game.ammo(Weapon::Pistol)==23);
+    const int crate=int(Encounter::Supply::Ammo1);
+    game.packs[crate].position=b;
+    until("Ammo drop",[&]{ tick(); return copy.packs[crate].position && gap(*copy.packs[crate].position-b)<.01f; });
+    guest.collect(copy,map,b);
+    until("Shared ammo refill",[&] {
+        tick();
+        return copy.ammo(Weapon::Pistol)==24 && !copy.packs[crate].position && !game.packs[crate].position;
+    });
     b={0,3.2f};
     until("Remote motion",[&] { tick(); return gap(game.allies[1].position-b)<.05f; });
     game.enemies[0].stun=0;
     until("Zombie targets guest",[&] { tick(); return copy.hp<100; });
-    require(copy.hp==game.hp && game.hp==85 && game.enemies[0].hp==130);
+    require(copy.hp==game.hp && game.hp==83 && game.enemies[0].hp==128);
+    game.level=4;
+    game.beginLevel(map,a);
+    until("Shared level progression",[&] {
+        tick();
+        return copy.level==4 && copy.owns(Weapon::Pistol) &&
+            !copy.packs[int(Encounter::Supply::Pistol)].position &&
+            copy.packs[int(Encounter::Supply::Shotgun)].position &&
+            !copy.packs[int(Encounter::Supply::Minimi)].position &&
+            copy.packs[int(Encounter::Supply::Dressing)].position &&
+            !copy.packs[int(Encounter::Supply::Ammo2)].position;
+    });
     ++host.round;
     game.reset();
     game.beginLevel(map,a);
@@ -423,7 +476,9 @@ void testOnline() {
     guest.begin(map,b,copy);
     until("Round reset",[&] {
         tick();
-        return host.readyCount()==2 && guest.running && copy.hp==100 && !copy.owns(Weapon::Pistol);
+        return host.readyCount()==2 && guest.running && copy.hp==100 && !copy.owns(Weapon::Pistol) &&
+            copy.level==1 && copy.packs[int(Encounter::Supply::BBGun)].position &&
+            !copy.packs[int(Encounter::Supply::Pistol)].position && !copy.packs[crate].position;
     });
     guest.leave(copy);
     until("Guest departure",[&] { host.poll(game,clock); return host.count()==1; });

@@ -1,8 +1,8 @@
-# MapWalker 1.1.2
+# MapWalker 1.5.0
 
 [Play online](#online-co-op) · [Architecture](#how-multiplayer-works) · [Deploy the relay](#deploy-the-linux-relay) · [Publish the MSI](#build-and-publish-the-windows-client)
 
-A C++17 walking prototype with overhead and first-person cameras. Start MapWalker and choose **Offline district** for a fictional neighbourhood, select a city preset, or paste decimal latitude and longitude such as `51.5115, -0.128` and press Enter. You can also type or paste a place, landmark, postcode or street address. Press Enter to search, then click one of up to four matches or use Up/Down and Enter. Clear resets the field.
+A C++17 walking prototype with overhead and first-person cameras. MapWalker opens at **Catedral de La Laguna** in Plaza de los Remedios. Choose **Play La Laguna** or press **Esc** in the menu to start. You can also choose **Offline district** for a fictional neighbourhood, select a city preset, or paste decimal latitude and longitude such as `51.5115, -0.128` and press Enter. You can also type or paste a place, landmark, postcode or street address. Press Enter to search, then click one of up to four matches or use Up/Down and Enter. Clear resets the field.
 
 In the default overhead view, your character faces the mouse cursor while you move independently. **W** moves up the screen, **A** left, **S** down and **D** right, even when you rotate the camera. Hold **Shift** to run. **Left-click** to attack. The green dot turns red over a zombie, even outside attack range.
 
@@ -10,14 +10,16 @@ Press **V** during play to switch to first person. Move the mouse to turn and lo
 
 In overhead view, rotate with Q/E and zoom with the wheel. Press C to toggle a close-up of Flux. Use Q/E to see the outfit from different angles. The 24-hour clock above the radar starts at 09:00. One real second advances one game minute during active play. Tap `[` to rewind 15 minutes or `]` to advance 15 minutes. Hold either key to move three game hours per second after a short delay. The clock pauses in the menu, while the game is unfocused and after victory or defeat. Changing the time affects lighting and leaves combat speed unchanged. Press M to open the menu and Escape to toggle it. Close the window to quit. Closing the game waits for pending requests. A map request can take 40 seconds, plus one lighter retry after HTTP 502 or 504.
 
+In third person, foreground buildings automatically disappear when they block the area around your character. Zooming out widens the clear area to a maximum of six metres on each side. Slate-grey footprints mark the ground where hidden buildings still block movement. Walkable passages stay clear. Hidden buildings still block shots and cast shadows. Run `MapWalker --smoke alley` to preview the effect in a narrow gap.
+
 ## Online co-op
 
-Use matching MapWalker 1.1 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
+Use matching MapWalker 1.5.0 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
 
-1. Choose a character. The host chooses a location, then presses **M** and selects **Online**. Use the starting offline district for a match without downloading geographic data.
+1. Choose a character. The host chooses a location, then presses **M** and selects **Online**. The default host location is Catedral de La Laguna. Choose Offline district for a match without geographic data.
 2. The host clicks **Create private room**, then **Copy invite**. This starts a fresh team game on the current district and shares its location with the relay and guests. The default relay is `mapwalker.guivi.one`. Change **Relay server** or set `MAPWALKER_SERVER` to use another relay.
 3. Friends paste the full invite into **Invite code** and click **Join room**. A ten-character code alone works when both players use the same relay.
-4. Once the lobby shows everyone ready, the host selects **Start match**. Up to four survivors share team HP, weapon unlocks, supplies and zombie waves. The host controls time and can press **R** to restart after defeat or victory.
+4. Once the lobby shows everyone ready, the host selects **Start match**. Up to four survivors share team HP, weapon unlocks, ammunition, supplies and zombie waves. The host controls time and can press **R** to restart after defeat or victory.
 
 The match stays within one 500 m district. Press **M** to return to the room, copy the invite or leave. The match continues while the menu is open. The host must stay connected. Leaving ends your participation and returns you to solo play. There is no public matchmaking.
 
@@ -104,7 +106,7 @@ From Windows, verify the public relay with an intentionally invalid room code.
 curl.exe -i --data-binary '0000000000' https://mapwalker.guivi.one/v1/join
 ```
 
-Expect HTTP 404 with an empty body. For an end-to-end check, create a private room, join from a second client and start a match. See [relay checks](server/README.md#checks) for local automated tests.
+Expect HTTP 404 with an empty body and the `X-MapWalker-Relay: 1.5.0` response header. For an end-to-end check, create a private room, join from a second client and start a match. See [relay checks](server/README.md#checks) for local automated tests.
 
 ### Updating the relay
 
@@ -122,24 +124,24 @@ Preserve `.env`, `downloads/` and `compose.override.yaml`. Merge any proxy chang
 Follow the [Windows build prerequisites](installer/README.md#rebuild). From the repository root in PowerShell 7, use the same `$Key` and `$Target` as above. The publisher requires a trusted SSH host entry and a remote user with noninteractive sudo access to Docker.
 
 ```powershell
-$Version = '1.1.2'
+$Version = '1.5.0'
 ./installer/Build.ps1 -Version $Version
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target -CheckOnly
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
 ```
 
-1. **Build** creates `build/dist/MapWalker-1.1.2-x64.msi`. The MSI is unsigned. Use a new three-part version for each release and keep the WiX upgrade code unchanged.
+1. **Build** creates `build/dist/MapWalker-1.5.0-x64.msi`. The MSI is unsigned. Use a new three-part version for each release and keep the WiX upgrade code unchanged.
 2. **CheckOnly** confirms the local file and remote configuration without uploading. The publisher targets the MapWalker deployment and verifies downloads on `mapwalker.guivi.one` even when SSH uses an IP address.
 3. **Publish** uploads the MSI to a temporary file over SCP and checks its SHA-256 on the VM. The first run backs up the Caddyfile, adds a download route and mounts `$HOME/mapwalker/downloads` read-only in Caddy. Run the first publish between games because Caddy may briefly restart. The script stops for manual review if a Compose override already exists before setup.
 4. **Verify and share** only after the script prints `Verified download`. It downloads the public MSI over HTTPS and compares its SHA-256 with the local build. Anyone with the URL can download it. Older versions remain available under their own filenames.
 
-The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.1.2-x64.msi`. A Git tag alone does not upload an installer.
+The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.5.0-x64.msi`. A Git tag alone does not upload an installer.
 
 ## Loading a map
 
-The animated route appears while MapWalker prepares the offline district. After you choose a location, the menu shows its name, elapsed time and current loading stage. The moving dot indicates activity. It can repeat while a download is pending. Press **Esc** or choose **Resume** to keep playing on the current map while the new one loads. A smaller indicator stays visible until the game switches maps or reports an error.
+The animated route appears while MapWalker loads Catedral de La Laguna from the cache or downloads the map. Press **Esc** during startup to skip to the offline district. MapWalker also falls back to that district if the map fails to load. After you choose a location, the menu shows its name, elapsed time and current loading stage. The moving dot indicates activity. It can repeat while a download is pending. Press **Esc** or choose **Resume** to keep playing on the current map while the new one loads. A smaller indicator stays visible until the game switches maps or reports an error.
 
-Run `MapWalker --smoke loading` in an empty directory to capture startup, loading and entry into the offline district as `startup.png`, `loading.png` and `loaded.png`.
+Run `MapWalker --smoke default` to preview the default starting view. Run `MapWalker --smoke loading` in an empty directory to capture startup, loading and entry into the offline district as `startup.png`, `loading.png` and `loaded.png`.
 
 ## Choose a character
 
@@ -168,16 +170,22 @@ Flux steps into a two-handed bat sweep that stuns for 0.55 seconds. The machete 
 
 ## Ranged weapons
 
-Collect a gold-labelled weapon with **F**. Use its number key to re-equip it. Aim with the cursor or first-person crosshair. Hold the left mouse button for automatic fire with the Lewis gun or M249 Minimi, or click once for a single shot. Other guns fire once per click. Ammo is unlimited. You keep collected weapons between waves until you restart or change locations.
+Collect a gold-labelled weapon with **F**. Use its number key to re-equip it. Aim with the cursor or first-person crosshair. Hold the left mouse button for automatic fire with the Lewis gun or M249 Minimi, or click once for a single shot. Other guns fire once per click. Each shot spends one loaded round, shell or grenade. The upper-right panel shows loaded rounds, magazine size and spare ammo. Press **R** to reload, including with rounds still loaded. You can move during a reload. Switching weapons cancels it. The shotgun inserts one shell per cycle until full or out of shells. Shells already inserted stay loaded. After victory or defeat, **R** still restarts the match.
 
-| Key | Weapon | Damage | Range | Time per shot |
-| --- | --- | ---: | ---: | ---: |
-| **4** | Pistol | 45 | 30 m | 0.36 s |
-| **5** | Shotgun | 40–100 | 12 m | 0.87 s |
-| **6** | BB gun | 16 | 18 m | 0.16 s |
-| **7** | Grenade launcher | 67–135 | 27 m | 1.35 s |
-| **8** | Lewis gun | 32 | 36 m | 0.15 s |
-| **9** | M249 Minimi | 24 | 38 m | 0.10 s |
+Each player has a separate magazine for each gun. The team shares reserves in co-op. Your first pickup of a gun grants a loaded weapon and full reserves. Once collected, that weapon stops spawning for the rest of the run. Weapons, magazines and reserves carry between waves until you restart or change locations.
+
+**Ammo crates** have an orange label and three orange bars on the radar. Press **F** within 1.5 metres to add half of each owned gun's reserve capacity, up to its limit. A crate stays available if all reserves are full or you have no guns. All players need the updated client. The existing Linux relay works unchanged.
+
+Use `--smoke reload` in an empty directory for a 24 fps sequence of the six reload animations. Use `--smoke reload-fps` for first-person stills and `--smoke ammo` for the crate.
+
+| Key | Weapon | Base damage | Range | Time per shot | Loaded | Reserve | Reload |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **4** | Pistol | 45 | 30 m | 0.36 s | 12 | 24 | 1.35 s |
+| **5** | Shotgun | 40–100 | 12 m | 0.87 s | 5 | 10 | 0.68 s per shell |
+| **6** | BB gun | 16 | 18 m | 0.16 s | 20 | 60 | 1.55 s |
+| **7** | Grenade launcher | 67–135 | 27 m | 1.35 s | 1 | 4 | 2.10 s |
+| **8** | Lewis gun | 32 | 36 m | 0.15 s | 24 | 48 | 2.65 s |
+| **9** | M249 Minimi | 24 | 38 m | 0.10 s | 50 | 100 | 3.25 s |
 
 Pistol, Lewis gun, M249 and BB shots stop at the first zombie in their path. The shotgun hits a cone of zombies and deals more damage up close. Hits register when the gun fires, with short streaks showing the path of the shot. Grenades follow a gravity-driven arc toward the clicked spot and explode on arrival, about 0.4–1.13 seconds after launch depending on distance. They damage zombies within 3.4 metres, with the strongest effect at the centre. Cover blocks shots and blast damage.
 
@@ -195,9 +203,9 @@ Clear ten levels on your chosen map. Each level starts with eight seconds to col
 
 Level 1 has five zombies. Each new level adds one zombie and increases movement speed by 5% of base speed. Upright zombies gain 10 HP and 2 damage per level, while crawlers gain 6 HP and 1 damage. Level 10 has 14 zombies moving at 145% of base speed.
 
-Zombies spread out across nearby streets and open ground, typically 16 to 53 metres away. Cramped areas can bring them closer. Roamers spot you within 14 metres, patrols within 11 metres and guards near supplies within 8 metres. All need a clear line of sight to start chasing. Losing sight of you lets them resume their routines. If you walk over 115 metres away they can relocate to the new area with their remaining health.
+Zombies spread out across nearby streets and open ground, typically 16 to 53 metres away. Cramped areas can bring them closer. Roamers spot you within 14 metres, patrols within 11 metres and guards near supplies within 8 metres. Zombies that have not spotted anyone gradually leave their posts or wandering routes to approach the nearest player, even if everyone stays still. On level 1 the first search starts 6 to 8.5 seconds after spawning, with another zombie starting roughly every 3.5 seconds. Later waves shorten these delays. Searching zombies walk or crawl, checking the nearest player's position every 2 to 4 seconds and looking for ways around obstacles. They can still give chase immediately when they spot you nearby. If you walk over 115 metres away they can relocate to the new area with their remaining health.
 
-The radar rotates with the camera. Gold squares mark weapons, green crosses show health packs and red dots mark zombies. A ring around a zombie means it is chasing you. The radar covers 55 metres and keeps distant enemies on its rim. Run `MapWalker --smoke patrol` for an overview of a live wave.
+The radar rotates with the camera. Gold squares mark weapons, gold rings highlight new unlocks, orange bars mark ammo, green crosses show health packs and red dots mark zombies. A ring around a zombie means it is chasing you. The radar covers 55 metres and keeps distant enemies on its rim. Run `MapWalker --smoke patrol` for an overview of a live wave.
 
 Hold Shift to sprint away or break contact behind a building. Red bars show nearby enemy health. A yellow bar fills as a zombie winds up. Standing zombies swipe, slam or bite. Crawlers rake with one arm or snap forward. Zombies switch moves on consecutive attempts. Move out of range or land a strike to interrupt it.
 
@@ -221,7 +229,26 @@ Look for green crosses within 15 metres. Walk within 1.5 metres of a pack and pr
 | First aid case | 40 HP |
 | Trauma bag | 50 HP |
 
-Every level reshuffles the five single-use packs and eight weapons. Look for one weapon within 5 to 9 metres of the level start. The remaining weapons and health packs are scattered up to 45 metres away, sometimes around corners. Tight spaces can bring supplies closer together. Run `MapWalker --smoke packs` or `MapWalker --smoke level` in an empty directory to capture the supply models or level start in `smoke.png`.
+## Level progression
+
+You start with fists. Collect weapons with **F** to keep them for the run. Each new weapon appears about 5 to 9 metres from the wave start, with the bat also nearby on level 1. Missed weapons return on later levels. Once you have every available weapon, an ammo crate takes the nearest spot. Other supplies can be up to 45 metres away. Tight streets can bring them closer.
+
+| Level | New pickups | Ammo crates | Health drops | Gun damage |
+| ---: | --- | ---: | --- | ---: |
+| 1 | Bat and BB gun | 0 | 10 | Base |
+| 2 | Pistol | 1 | 10 | +5% |
+| 3 | Machete | 1 | 10 + 20 | +10% |
+| 4 | Shotgun | 1 | 10 + 20 | +15% |
+| 5 | � | 2 | 20 + 30 | +20% |
+| 6 | Lewis gun | 2 | 20 + 30 | +25% |
+| 7 | � | 2 | 30 + 40 | +30% |
+| 8 | M249 Minimi | 3 | 30 + 40 | +35% |
+| 9 | Grenade launcher | 3 | 40 + 50 | +40% |
+| 10 | � | 3 | 30 + 40 + 50 | +45% |
+
+Each level adds 5% of base ranged damage. The game applies the bonus after range or blast falloff and rounds to the nearest whole point. Melee damage stays constant. The host controls drops and damage for everyone in co-op.
+
+Run `MapWalker --smoke packs` or `MapWalker --smoke level` in an empty directory to capture the supply models or level start in `smoke.png`.
 
 ## Continuous walking
 

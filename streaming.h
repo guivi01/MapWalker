@@ -38,7 +38,7 @@ public:
     Point origin() const { return offset({0,0})*(-1); }
     float height(Point p) const;
     bool canEnter(Point p) const;
-    bool clearPath(Point from,Point to) const;
+    bool clearPath(Point from,Point to,float treeClearance=0) const;
     std::optional<FightTarget> targetAhead(Point p,Point facing) const;
     std::string status;
     bool busy() const { return task.valid(); }
