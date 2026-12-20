@@ -1,6 +1,6 @@
 # Run against a configured Visual Studio x64 build.
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.0.0',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.1.2',
     [string]$Build = (Join-Path $PSScriptRoot '../build'),
     [string]$Packages = (Join-Path $HOME '.nuget/packages')
 )
@@ -49,6 +49,8 @@ Copy-Item -LiteralPath "$raylib/LICENSE" -Destination "$payload/licenses/raylib.
 Copy-Item -LiteralPath "$release/LICENSE" -Destination "$payload/licenses/ONNX-Runtime.txt"
 Copy-Item -LiteralPath "$release/ThirdPartyNotices.txt","$release/CLIP-LICENSE" -Destination "$payload/licenses"
 Copy-Item -LiteralPath "$PSScriptRoot/QuickStart.txt","$PSScriptRoot/../README.md" -Destination $payload
+New-Item -ItemType Directory -Path "$payload/server" | Out-Null
+Copy-Item -LiteralPath "$PSScriptRoot/../server/README.md" -Destination "$payload/server"
 
 $msi = Join-Path $dist "MapWalker-$Version-x64.msi"
 & $wix build "$PSScriptRoot/MapWalker.wxs" -arch x64 -ext $ui -pdbtype none -o "$stage/setup.msi" -d "Version=$Version" -d "Payload=$payload" -d "Assets=$PSScriptRoot"

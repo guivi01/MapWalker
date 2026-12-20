@@ -367,7 +367,7 @@ static size_t receive(char* bytes,size_t size,size_t count,void* ptr) {
 struct GatewayError : runtime_error { using runtime_error::runtime_error; };
 static string download(string url,const string& query,bool search);
 
-static World loadMap(double lat,double lon,double scale,bool section) {
+static World loadMap(double lat,double lon,double scale,bool section,atomic<MapStage>* stage=nullptr) {
     if(!(abs(lat)<89.9 && abs(lon)<180)) throw runtime_error("Invalid coordinates.");
     double dy=(limit+(section?20:0))/111320., dx=dy/scale;
     if(dx>0.03 || abs(lon)+dx>=180) throw runtime_error("Too close to pole or date line.");
@@ -391,15 +391,18 @@ static World loadMap(double lat,double lon,double scale,bool section) {
     auto endpoint=getenv("MAPWALKER_OVERPASS");
     string url=endpoint?endpoint:"https://maps.vk.com/osm/tools/overpass/api/interpreter";
     string body;
+    if(stage) *stage=MapStage::Download;
     try {
         body=download(url,ways+extra+");out geom;",false);
     } catch(const GatewayError&) {
+        if(stage) *stage=MapStage::Retry;
         // The Cabildo and many large blocks are relations. Retain these
         // on the lighter retry even when trees and entrances are omitted.
         string buildings=nearTenerifeSurvey(lat,lon)
             ? "rel[building]"+bbox : "";
         body=download(url,ways+buildings+");out geom;",false);
     }
+    if(stage) *stage=MapStage::Streets;
     World w=parse(body,lat,lon,scale,section);
     error_code ec;
     filesystem::create_directories("maps",ec);
@@ -410,9 +413,11 @@ static World loadMap(double lat,double lon,double scale,bool section) {
     return w;
 }
 
-World loadWorld(double lat,double lon) {
-    auto world=loadMap(lat,lon,cos(lat*.017453292519943295),false);
+World loadWorld(double lat,double lon,atomic<MapStage>* stage) {
+    auto world=loadMap(lat,lon,cos(lat*.017453292519943295),false,stage);
+    if(stage) *stage=MapStage::Scenery;
     loadScenery(world,{});
+    if(stage) *stage=MapStage::Geometry;
     buildLand(world);
     return world;
 }

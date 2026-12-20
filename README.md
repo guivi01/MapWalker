@@ -1,4 +1,6 @@
-# MapWalker
+# MapWalker 1.1.2
+
+[Play online](#online-co-op) · [Architecture](#how-multiplayer-works) · [Deploy the relay](#deploy-the-linux-relay) · [Publish the MSI](#build-and-publish-the-windows-client)
 
 A C++17 walking prototype with overhead and first-person cameras. Start MapWalker and choose **Offline district** for a fictional neighbourhood, select a city preset, or paste decimal latitude and longitude such as `51.5115, -0.128` and press Enter. You can also type or paste a place, landmark, postcode or street address. Press Enter to search, then click one of up to four matches or use Up/Down and Enter. Clear resets the field.
 
@@ -7,6 +9,137 @@ In the default overhead view, your character faces the mouse cursor while you mo
 Press **V** during play to switch to first person. Move the mouse to turn and look up or down. **W/S** move forward and back, **A/D** strafe, and **Shift** runs. Aim with the centre crosshair and left-click to attack. You can move while firing. **F** collects supplies and **1–9** select weapons. **Esc** or **M** opens the menu and releases the mouse. Press **V** again to restore the previous overhead angle and zoom.
 
 In overhead view, rotate with Q/E and zoom with the wheel. Press C to toggle a close-up of Flux. Use Q/E to see the outfit from different angles. The 24-hour clock above the radar starts at 09:00. One real second advances one game minute during active play. Tap `[` to rewind 15 minutes or `]` to advance 15 minutes. Hold either key to move three game hours per second after a short delay. The clock pauses in the menu, while the game is unfocused and after victory or defeat. Changing the time affects lighting and leaves combat speed unchanged. Press M to open the menu and Escape to toggle it. Close the window to quit. Closing the game waits for pending requests. A map request can take 40 seconds, plus one lighter retry after HTTP 502 or 504.
+
+## Online co-op
+
+Use matching MapWalker 1.1 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
+
+1. Choose a character. The host chooses a location, then presses **M** and selects **Online**. Use the starting offline district for a match without downloading geographic data.
+2. The host clicks **Create private room**, then **Copy invite**. This starts a fresh team game on the current district and shares its location with the relay and guests. The default relay is `mapwalker.guivi.one`. Change **Relay server** or set `MAPWALKER_SERVER` to use another relay.
+3. Friends paste the full invite into **Invite code** and click **Join room**. A ten-character code alone works when both players use the same relay.
+4. Once the lobby shows everyone ready, the host selects **Start match**. Up to four survivors share team HP, weapon unlocks, supplies and zombie waves. The host controls time and can press **R** to restart after defeat or victory.
+
+The match stays within one 500 m district. Press **M** to return to the room, copy the invite or leave. The match continues while the menu is open. The host must stay connected. Leaving ends your participation and returns you to solo play. There is no public matchmaking.
+
+## How multiplayer works
+
+The host's Windows game runs the match. The Ubuntu VM on Oracle Cloud runs a Python relay and Caddy in Docker Compose. The VM needs no game assets, graphics hardware or database. The one.com DNS A record for `mapwalker.guivi.one` points to the VM's public IPv4 address. Players make outbound HTTPS requests, so nobody needs to forward ports at home.
+
+```mermaid
+flowchart LR
+    H[Host game] <-->|HTTPS 443| C
+    G[Up to three guest games] <-->|HTTPS 443| C
+    B[Installer download] -->|HTTPS GET| C
+    subgraph VM[Oracle Cloud Ubuntu VM]
+        C[Caddy] <-->|HTTP POST on internal port 8787| R[Python relay]
+        R --- M[Rooms in memory]
+        C -->|Read only| D[Versioned MSI files]
+    end
+    W[Windows release machine] -->|SCP over SSH| D
+```
+
+### What travels over the network
+
+[online.cpp](online.cpp) packs player positions, aim, characters, weapons and actions into binary messages. The host also sends the map location, game clock, enemies, pickups and shared combat state. Each client loads the district locally. Different map caches can produce scenery differences. The relay can see the shared location and gameplay data, so choose a location you are comfortable sharing.
+
+[relay.cpp](relay.cpp) runs the HTTPS requests on a worker thread. Each player aims for one sync every 50 ms. Slow responses reduce that rate. [server/relay.py](server/relay.py) keeps only the latest update per seat and returns the other seats' updates on each sync.
+
+```mermaid
+sequenceDiagram
+    participant H as Host
+    participant R as Relay via Caddy
+    participant G as Guest
+    H->>R: POST /v1/create
+    R-->>H: Room code and host ticket
+    H-->>G: Share hostname#code privately
+    G->>R: POST /v1/join with code
+    R-->>G: Guest ticket
+    loop While connected
+        H->>R: POST /v1/sync with ticket and match state
+        R-->>H: Latest guest updates
+        G->>R: POST /v1/sync with ticket and player actions
+        R-->>G: Latest host and other player updates
+    end
+    H->>R: POST /v1/leave closes room
+```
+
+Each ticket includes the ten-character room code, a seat number and a private 32-byte key. Share only the invite. There are no accounts or anti-cheat checks. Anyone reaching the service can create a room, up to 64 concurrent rooms. A guest leaving frees their seat. After 15 seconds without contact a seat expires. Losing the host or restarting the relay ends the match.
+
+## Deploy the Linux relay
+
+The current installation uses Ubuntu 24.04 on an Oracle AMD E2 Micro VM. The following steps reproduce it on a fresh VM. For an existing installation, see [Updating the relay](#updating-the-relay).
+
+1. Use a public subnet with a public IPv4 address and a `0.0.0.0/0` route to the internet gateway. Allow inbound TCP 80 and 443 for Caddy. Limit SSH on TCP 22 to the administrator's public IP where possible. Keep 8787 private.
+2. In one.com DNS, point the `mapwalker` A record at that public IP. Check it with `nslookup mapwalker.guivi.one`. Update DNS if the VM address changes.
+3. From the repository root in Windows PowerShell, set the variables below for your VM. Use the actual path to your private key. Keep the key outside the repository. Verify the SSH host fingerprint on first connection.
+
+```powershell
+$Target = 'ubuntu@mapwalker.guivi.one'
+$Key = "$HOME\.ssh\mapwalker.key"
+ssh -i $Key $Target 'mkdir -p ~/mapwalker'
+scp -i $Key server/relay.py server/Dockerfile server/Caddyfile server/compose.yaml server/test_relay.py "$($Target):mapwalker/"
+ssh -i $Key $Target
+```
+
+Run these commands in the Ubuntu session. Replace the domain if hosting your own relay.
+
+```bash
+sudo apt update
+sudo apt install -y docker.io docker-compose-v2
+sudo systemctl enable --now docker
+cd ~/mapwalker
+python3 -B test_relay.py
+printf 'MAPWALKER_DOMAIN=%s\n' mapwalker.guivi.one > .env
+sudo docker compose config --quiet
+sudo docker compose up --build -d
+sudo docker compose ps
+sudo docker compose logs --tail=30 https relay
+```
+
+Caddy requests and renews the HTTPS certificate. Keep its named volumes across deployments. If certificate validation times out, check DNS, the subnet's security list and the internet gateway. Both containers can be running while public access is blocked.
+
+From Windows, verify the public relay with an intentionally invalid room code.
+
+```powershell
+curl.exe -i --data-binary '0000000000' https://mapwalker.guivi.one/v1/join
+```
+
+Expect HTTP 404 with an empty body. For an end-to-end check, create a private room, join from a second client and start a match. See [relay checks](server/README.md#checks) for local automated tests.
+
+### Updating the relay
+
+Schedule relay restarts between matches. For a Python or Dockerfile update, use the same PowerShell variables and run from the repository root.
+
+```powershell
+scp -i $Key server/relay.py server/Dockerfile server/test_relay.py "$($Target):mapwalker/"
+ssh -i $Key $Target 'cd ~/mapwalker && python3 -B test_relay.py && sudo docker compose up -d --build --no-deps relay && sudo docker compose ps'
+```
+
+Preserve `.env`, `downloads/` and `compose.override.yaml`. Merge any proxy changes into the deployed `Caddyfile` so the download route survives. Publishing a client alone requires no relay rebuild.
+
+## Build and publish the Windows client
+
+Follow the [Windows build prerequisites](installer/README.md#rebuild). From the repository root in PowerShell 7, use the same `$Key` and `$Target` as above. The publisher requires a trusted SSH host entry and a remote user with noninteractive sudo access to Docker.
+
+```powershell
+$Version = '1.1.2'
+./installer/Build.ps1 -Version $Version
+./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target -CheckOnly
+./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
+```
+
+1. **Build** creates `build/dist/MapWalker-1.1.2-x64.msi`. The MSI is unsigned. Use a new three-part version for each release and keep the WiX upgrade code unchanged.
+2. **CheckOnly** confirms the local file and remote configuration without uploading. The publisher targets the MapWalker deployment and verifies downloads on `mapwalker.guivi.one` even when SSH uses an IP address.
+3. **Publish** uploads the MSI to a temporary file over SCP and checks its SHA-256 on the VM. The first run backs up the Caddyfile, adds a download route and mounts `$HOME/mapwalker/downloads` read-only in Caddy. Run the first publish between games because Caddy may briefly restart. The script stops for manual review if a Compose override already exists before setup.
+4. **Verify and share** only after the script prints `Verified download`. It downloads the public MSI over HTTPS and compares its SHA-256 with the local build. Anyone with the URL can download it. Older versions remain available under their own filenames.
+
+The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.1.2-x64.msi`. A Git tag alone does not upload an installer.
+
+## Loading a map
+
+The animated route appears while MapWalker prepares the offline district. After you choose a location, the menu shows its name, elapsed time and current loading stage. The moving dot indicates activity. It can repeat while a download is pending. Press **Esc** or choose **Resume** to keep playing on the current map while the new one loads. A smaller indicator stays visible until the game switches maps or reports an error.
+
+Run `MapWalker --smoke loading` in an empty directory to capture startup, loading and entry into the offline district as `startup.png`, `loading.png` and `loaded.png`.
 
 ## Choose a character
 

@@ -1,0 +1,25 @@
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 320
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [relay]
+    environment:
+      MAPWALKER_DOMAIN: ${MAPWALKER_DOMAIN:?Set MAPWALKER_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - config:/config
+volumes:
+  certificates:
+  config:

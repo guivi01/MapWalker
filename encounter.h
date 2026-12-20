@@ -9,6 +9,15 @@
 struct FirstPersonView;
 
 class Encounter {
+    friend class Online;
+    friend void testOnline();
+    struct Ally {
+        Walker walker;
+        Point position{};
+        bool present=false;
+    };
+    std::array<Ally,4> allies{};
+    bool team=false,guest=false;
     enum class Supply { Bandage, Dressing, Pouch, FirstAid, Trauma, Bat, Machete, Pistol, Shotgun, BBGun, Launcher, Lewis, Minimi, Count };
     struct Pack {
         const char* name;
@@ -64,6 +73,7 @@ class Encounter {
     float aimDistance=0;
     void hit(Enemy& e,Point origin,int amount,Strike move,float visualDelay=0);
     void fire(const MapStream& map,Point player,const Walker& walker,const FirstPersonView* view);
+    void melee(const MapStream& map,Point player,const Walker& walker);
     int waveSize() const { return 4+level; }
     int health(bool low) const { return (low?50:80)+(level-1)*(low?6:10); }
     int damage(bool low) const { return (low?10:15)+(level-1)*(low?1:2); }

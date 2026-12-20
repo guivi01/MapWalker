@@ -16,6 +16,7 @@ if(NOT TARGET raylib)
   endif()
 endif()
 add_executable(MapWalker main.cpp facades.cpp vision.cpp navigation.cpp encounter.cpp character.cpp zombies.cpp world.cpp architecture.cpp laguna.cpp plaza.cpp lighting.cpp landscape.cpp terrain.cpp streaming.cpp)
+target_sources(MapWalker PRIVATE relay.cpp online.cpp)
 target_include_directories(MapWalker PRIVATE "${BOOST_INCLUDE_DIR}")
 target_compile_features(MapWalker PRIVATE cxx_std_17)
 target_link_libraries(MapWalker PRIVATE raylib PNG::PNG CURL::libcurl pugixml::pugixml

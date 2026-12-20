@@ -2,6 +2,7 @@
 #include "facades.h"
 #include "architecture.h"
 #include "encounter.h"
+#include "online.h"
 #include "zombies.h"
 #include "character.h"
 #include "survivor_picker.h"
@@ -362,6 +363,57 @@ static string fit(string text,int size,int width) {
     return text+"...";
 }
 
+static const char* loadingLabel(MapStage stage) {
+    switch(stage) {
+        case MapStage::Start: return "Preparing the offline district";
+        case MapStage::Cache: return "Checking saved maps";
+        case MapStage::Download: return "Downloading map data";
+        case MapStage::Retry: return "Retrying with a smaller download";
+        case MapStage::Streets: return "Reading streets and buildings";
+        case MapStage::Scenery: return "Loading terrain and local scenery";
+        case MapStage::Geometry: return "Building the district";
+    }
+    return "Loading map";
+}
+
+// A travelling dot shows activity without implying a download percentage.
+static void loadingPanel(int cx,int cy,const string& destination,MapStage stage,double elapsed) {
+    auto center=[&](const string& text,int dy,int size,Color color) {
+        DrawText(text.c_str(),cx-MeasureText(text.c_str(),size)/2,cy+dy,size,color);
+    };
+    constexpr Color street{65,91,103,255};
+    Vector2 route[]={{-104,12},{-56,12},{-56,-12},{4,-12},{4,12},{59,12},{59,-12},{104,-12}};
+    for(auto& p:route) { p.x+=cx; p.y+=cy-78; }
+    for(int i=1;i<int(size(route));i++) DrawLineEx(route[i-1],route[i],4,street);
+    DrawCircleV(route[0],6,mint);
+    auto pin=route[size(route)-1];
+    DrawTriangle(pin,{pin.x+10,pin.y-14},{pin.x-10,pin.y-14},mint);
+    DrawCircleV({pin.x,pin.y-18},11,mint);
+    DrawCircleV({pin.x,pin.y-18},5,ink);
+    float remaining=float(fmod(elapsed,2.4)/2.4)*280; // 208 horizontal + 3 turns of 24
+    for(int i=1;i<int(size(route));i++) {
+        auto a=route[i-1],b=route[i];
+        float span=hypotf(b.x-a.x,b.y-a.y);
+        float t=min(1.f,remaining/span);
+        Vector2 tip{a.x+t*(b.x-a.x),a.y+t*(b.y-a.y)};
+        DrawLineEx(a,tip,4,mint);
+        if(remaining<=span) {
+            DrawCircleV(tip,12,Fade(mint,.22f));
+            DrawCircleV(tip,6,paper);
+            break;
+        }
+        remaining-=span;
+    }
+    center(stage==MapStage::Start?"MAPWALKER":"Loading map",-31,32,paper);
+    if(!destination.empty()) center(fit(destination,22,524),16,22,mint);
+    center(loadingLabel(stage),destination.empty()?18:63,18,paper);
+    if(stage!=MapStage::Start) {
+        int seconds=int(elapsed);
+        center(TextFormat("%d:%02d elapsed",seconds/60,seconds%60),95,16,mint);
+        if(seconds>=10) center("You can resume playing while the map loads.",139,16,paper);
+    }
+}
+
 static void editQuery(string& field) {
     bool paste=(IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)
                 || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER)) && IsKeyPressed(KEY_V);
@@ -385,6 +437,76 @@ static void editQuery(string& field) {
     for(int k=GetCharPressed();k;k=GetCharPressed()) if(!paste) append(k);
     if(IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) eraseLast(field);
 }
+
+struct RoomMenu {
+    bool open=false,editingCode=true;
+    double copiedUntil=0;
+    string server=[] {
+        const char* configured=getenv("MAPWALKER_SERVER");
+        return configured && *configured ? configured : "mapwalker.guivi.one";
+    }();
+    string invite,notice;
+    void draw(int x,int y,Online& online,bool& menu,const World& scene) {
+        DrawText("Online co-op",x,y+20,30,paper);
+        if(!online.busy()) {
+            if(button(x+414,y+14,158,"Back to maps")) { open=false; return; }
+            auto input=[&](int top,bool code,const char* label,const char* hint,string& text) {
+                Rectangle rect{float(x),float(top),572,42};
+                if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(),rect))
+                    editingCode=code;
+                DrawText(label,x,top-25,17,mint);
+                DrawRectangleRec(rect,paper);
+                if(editingCode==code) DrawRectangleLinesEx(rect,3,mint);
+                DrawText(fit(text.empty()?hint:text,18,550).c_str(),x+12,top+12,18,
+                         text.empty()?Color{87,99,108,255}:ink);
+            };
+            if(IsKeyPressed(KEY_TAB)) editingCode=!editingCode;
+            auto& field=editingCode?invite:server;
+            editQuery(field);
+            auto split=field.find('#');
+            if(split!=string::npos) {
+                auto address=field.substr(0,split);
+                invite=field.substr(split+1);
+                server=move(address);
+            }
+            for(char& c:invite) if(c>='a' && c<='z') c-=32;
+            input(y+101,false,"Relay server","Enter a hostname or paste a full invite",server);
+            input(y+198,true,"Invite code","Only needed to join a friend",invite);
+            bool create=button(x,y+266,278,"Create private room");
+            bool join=button(x+294,y+266,278,"Join room");
+            if(create || join) {
+                if(server.empty()) notice="Enter the address of your group's relay server.";
+                else if(join && (invite.size()!=10 || invite.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")!=string::npos))
+                    notice="Enter the ten-character code from the host.";
+                else { notice.clear(); online.connect(server,join?invite:""); }
+            }
+            DrawText("Up to four players share health, weapons and zombie waves.",x,y+338,17,paper);
+            DrawText("Creating starts a new game on the current map.",x,y+372,17,paper);
+            DrawText(fit(scene.source,16,564).c_str(),x,y+399,16,mint);
+            DrawText("Joining loads the host's map. Only use a relay you trust.",x,y+440,16,paper);
+        } else {
+            if(online.connected()) {
+                DrawText(online.host()?"Share this invite code":"Private room",x,y+101,19,mint);
+                DrawText(online.code.c_str(),x,y+138,38,paper);
+                if(button(x+386,y+134,186,GetTime()<copiedUntil?"Copied!":"Copy invite")) {
+                    SetClipboardText((server+"#"+online.code).c_str());
+                    copiedUntil=GetTime()+2;
+                }
+                DrawText(TextFormat("%d / 4 connected    %d ready",online.count(),online.readyCount()),x,y+220,22,mint);
+                DrawText(fit(server,18,552).c_str(),x,y+260,18,paper);
+                DrawText(online.running?"The match continues while this menu is open.":
+                         online.host()?"Wait for your friends, then start the match.":"Waiting for the host...",x,y+324,18,paper);
+                DrawText("Stay in this 500 m district. Leaving returns you to solo play.",x,y+361,16,paper);
+                if(online.ready && (online.host() || online.running) &&
+                   button(x+294,y+490,278,online.running?"Resume":"Start match")) {
+                    online.running=true;
+                    menu=false;
+                }
+            } else DrawText("Connecting to the relay...",x,y+177,22,mint);
+        }
+        DrawText(fit(notice,16,562).c_str(),x,y+481,16,ORANGE);
+    }
+};
 
 // Frame the whole cathedral on arrival. Blend back to the usual player-centred
 // view as the player walks away, turns the camera or zooms in.
@@ -477,6 +599,7 @@ static void testClock() {
 }
 
 static int run(int argc,char** argv) {
+    if(argc==2 && string(argv[1])=="--test-online") { testOnline(); return 0; }
     if(argc==2 && string(argv[1])=="--check-district") { checkDistrict(); return 0; }
     if(argc==2 && string(argv[1])=="--test-survivors") { testWalker(); return 0; }
     if(argc==2 && string(argv[1])=="--check-laguna") {
@@ -550,7 +673,20 @@ static int run(int argc,char** argv) {
     SetWindowMinSize(800,600);
     if(!benchmark) SetTargetFPS(60);
     SetExitKey(KEY_NULL);
-    World world=demo();
+    bool loadingPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="loading";
+    auto startup=[] {
+        auto task=async(launch::async,demo);
+        double start=GetTime();
+        do {
+            BeginDrawing();
+            ClearBackground({18,35,45,255});
+            loadingPanel(GetScreenWidth()/2,GetScreenHeight()/2,"",MapStage::Start,GetTime()-start);
+            EndDrawing();
+        } while(task.wait_for(chrono::seconds(0))!=future_status::ready && !WindowShouldClose());
+        return task.get();
+    };
+    World world=(!smoke || loadingPreview)?startup():demo();
+    if(loadingPreview) TakeScreenshot("startup.png");
     Point player{};
     float yaw=.58f,zoom=22,previousZoom=22;
     Walker walker;
@@ -558,6 +694,7 @@ static int run(int argc,char** argv) {
     SurvivorPicker picker;
     string preview=smoke && argc==3?argv[2]:"";
     bool projectiles=preview=="projectiles";
+    bool coopPreview=preview=="coop" || preview=="coop-default";
     bool minimiPreview=preview=="minimi";
     bool eyePreview=preview=="firstperson";
     bool harbourPreview=preview=="harbour";
@@ -664,7 +801,7 @@ static int run(int argc,char** argv) {
         yaw=.25f;
         zoom=37;
         menu=false;
-    } else if(smoke && !previewRoster && argc==3 && string(argv[2])!="edge") {
+    } else if(smoke && !previewRoster && !loadingPreview && !coopPreview && argc==3 && string(argv[2])!="edge") {
         field=argv[2];
         matches=searchPlaces(field);
     }
@@ -684,7 +821,7 @@ static int run(int argc,char** argv) {
     }
     auto battle=make_unique<Encounter>();
     auto& encounter=*battle;
-    bool live=!smoke || checkBattle || bloodPreview || levelPreview || projectiles || minimiPreview || eyePreview;
+    bool live=!smoke || checkBattle || bloodPreview || levelPreview || projectiles || minimiPreview || eyePreview || coopPreview;
     if(projectiles || minimiPreview || eyePreview) encounter.setupProjectilePreview();
     if(!smoke || levelPreview) encounter.beginLevel(stream,player);
     if(patrolPreview)
@@ -722,11 +859,39 @@ static int run(int argc,char** argv) {
         if(stream.sections().size()<2) throw runtime_error("Could not load neighbouring section");
         stream.advance(player,{4,0});
     }
+    // The future joins its worker before the shared stage is destroyed.
+    atomic<MapStage> stage{MapStage::Cache};
     future<World> job;
-    auto request=[&](double lat,double lon) {
+    Online online;
+    RoomMenu room;
+    if(coopPreview) {
+        room.open=true;
+        if(preview=="coop") room.server="http://127.0.0.1:8787";
+        if(auto invite=getenv("MAPWALKER_TEST_CODE")) {
+            room.invite=invite;
+            walker.select(Survivor::Vex);
+        }
+        zoom=6;
+    }
+    auto leaveRoom=[&](string reason) {
+        bool started=online.ready;
+        online.leave(encounter);
+        if(started) restart();
+        room.notice=move(reason);
+        room.open=menu=true;
+    };
+    string destination;
+    double loadStart=0;
+    auto beginLoad=[&](string name,MapStage first) {
         message.clear();
         stream.stop();
-        job=async(launch::async,loadWorld,lat,lon);
+        destination=move(name);
+        loadStart=GetTime();
+        stage=first;
+    };
+    auto request=[&](string name,double lat,double lon) {
+        beginLoad(move(name),MapStage::Cache);
+        job=async(launch::async,loadWorld,lat,lon,&stage);
     };
     Daylight lighting;
     PhotoLayer photos;
@@ -760,9 +925,13 @@ static int run(int argc,char** argv) {
                 if(stream.active().santaCruzView) { yaw=2.94f; zoom=113; }
                 if(stream.active().cathedralView) { yaw=lagunaYaw; zoom=lagunaZoom; }
                 if(stream.active().concepcionView) { yaw=concepcionYaw; zoom=concepcionZoom; }
-                menu=false;
+                if(online.busy()) online.begin(stream,player,encounter);
+                else menu=false;
             }
-            catch(const exception& e) { message=e.what(); menu=true; }
+            catch(const exception& e) {
+                if(online.busy()) leaveRoom(e.what());
+                else { message=e.what(); menu=true; }
+            }
         }
         if(lookup.valid() && lookup.wait_for(chrono::seconds(0))==future_status::ready) {
             try {
@@ -770,12 +939,49 @@ static int run(int argc,char** argv) {
                 if(matches.empty()) message="No matches. Add a city or country and try again.";
             } catch(const exception& e) { message=e.what(); }
         }
-        if(IsKeyPressed(KEY_ESCAPE)) menu=!menu;
+        if(online.busy() && !job.valid()) {
+            try {
+                bool wasRunning=online.running;
+                online.poll(encounter,gameClock);
+                if(!online.ready && (online.host() || online.offered)) {
+                    const auto& current=stream.active();
+                    if(!online.host() && online.geographic &&
+                       (!current.geographic || current.latitude!=online.latitude || current.longitude!=online.longitude)) {
+                        request("Host's district",online.latitude,online.longitude);
+                    } else if(!online.host() && !online.geographic && current.geographic) {
+                        beginLoad("Offline district",MapStage::Geometry);
+                        job=async(launch::async,demo);
+                    } else {
+                        stream.stop();
+                        restart();
+                        online.begin(stream,player,encounter);
+                    }
+                    menu=true;
+                }
+                if(!wasRunning && online.running) menu=false;
+            } catch(const exception& e) { leaveRoom(e.what()); }
+        }
+        if(coopPreview) {
+            if(!room.notice.empty()) throw runtime_error(room.notice);
+            if(GetTime()>25) throw runtime_error("Co-op preview timed out");
+            if(online.host() && online.count()>1 && !online.running) {
+                online.running=true;
+                menu=false;
+            }
+        }
+        if(IsKeyPressed(KEY_ESCAPE)) {
+            if(room.open && !online.busy()) room.open=false;
+            else if(!online.busy() || online.running) menu=!menu;
+        }
         else if(!menu && IsKeyPressed(KEY_M)) {
             menu=true;
             while(GetCharPressed()) {} // Don't insert the shortcut into the query.
         }
-        if(!menu && (encounter.dead() || encounter.won()) && IsKeyPressed(KEY_R)) restart();
+        if(!menu && (encounter.dead() || encounter.won()) && IsKeyPressed(KEY_R) &&
+           (!online.busy() || online.host())) {
+            restart();
+            if(online.host()) { ++online.round; online.begin(stream,player,encounter); }
+        }
         int view=frames/period;
         if(benchmark) {
             zoom=view==0?22.f:view==1?37.f:150.f;
@@ -812,8 +1018,11 @@ static int run(int argc,char** argv) {
         if(playing) {
             int forward=IsKeyPressed(KEY_RIGHT_BRACKET) || IsKeyDown(KEY_RIGHT_BRACKET);
             int backward=IsKeyPressed(KEY_LEFT_BRACKET) || IsKeyDown(KEY_LEFT_BRACKET);
-            gameClock.update(frameTime,forward-backward);
-            if(IsKeyPressed(KEY_F)) encounter.collect(stream,player,walker);
+            if(!online.busy() || online.host()) gameClock.update(frameTime,forward-backward);
+            if(IsKeyPressed(KEY_F)) {
+                if(online.ready && !online.host()) online.collect(encounter,stream,player);
+                else encounter.collect(stream,player,walker);
+            }
             for(int i=0;i<int(Weapon::Count);i++)
                 if(IsKeyPressed(KEY_ONE+i) && encounter.owns(Weapon(i))) walker.equip(Weapon(i));
         }
@@ -892,6 +1101,7 @@ static int run(int argc,char** argv) {
                   (checkBattle && frames==24)) {
             if(length(look)>0) walker.aim(look);
             lastMove=int(encounter.fight(walker,stream,player,hovered,length(look)));
+            if(online.ready) online.attack(walker,length(look));
         }
         if(combat) back={sin(yaw),cos(yaw)};
         Point moved{};
@@ -904,6 +1114,11 @@ static int run(int argc,char** argv) {
                 d=direction*(dt*(frames>=66?Walker::runSpeed:Walker::walkSpeed));
             }
             if(length(d)>0) {
+                // Room coordinates stay relative to the selected section on every client.
+                if(online.ready) {
+                    if(abs(player.x+d.x)>=limit-.1f) d.x=0;
+                    if(abs(player.z+d.z)>=limit-.1f) d.z=0;
+                }
                 Point before=player,origin=stream.origin();
                 if(!encounter.blocked(player,player+d)) stream.advance(player,d);
                 Point shift=origin-stream.origin();
@@ -911,7 +1126,7 @@ static int run(int argc,char** argv) {
                 moved=player-before-shift;
             }
         }
-        stream.update(player,GetTime(),menu || job.valid() || harbourPreview);
+        stream.update(player,GetTime(),menu || job.valid() || online.busy() || harbourPreview);
         photos.update(stream);
         const World& scene=stream.active();
         Point offset=stream.origin();
@@ -923,10 +1138,17 @@ static int run(int argc,char** argv) {
         if(eyesActive) eyeView=mouse.view(player,elevation,walker.stature());
         const auto* eyes=eyesActive?&eyeView:nullptr;
         float sceneZoom=eyes?65.f:zoom;
-        walker.update(at(player,elevation),moved.x,moved.z,live && menu?0:frameTime,slopeX,slopeZ,look,eyesActive);
-        if(live && !menu) {
-            encounter.update(stream,player,walker,dt,eyes);
-            encounter.prepare(player,drawRadius(sceneZoom));
+        bool simulating=live && (!menu || online.running);
+        walker.update(at(player,elevation),moved.x,moved.z,live && !simulating?0:frameTime,slopeX,slopeZ,look,eyesActive);
+        if(simulating) {
+            if(online.running) online.animate(encounter,stream,walker,dt);
+            if(!online.ready || online.host()) encounter.update(stream,player,walker,dt,eyes);
+            // Host-side first-person shots can target zombies near a distant teammate.
+            encounter.prepare(player,online.host()?3*limit:drawRadius(sceneZoom));
+        }
+        if(online.ready) {
+            try { online.publish(encounter,gameClock,walker,player,mouse,eyesActive); }
+            catch(const exception& e) { leaveRoom(e.what()); continue; }
         }
         Camera3D cam=eyes?eyes->camera:streetCamera(scene,player,back,zoom,elevation);
         if(projectiles) cam={{-10,5,-2},{0,1,0},{0,1,0},6.8f,CAMERA_ORTHOGRAPHIC};
@@ -1032,13 +1254,29 @@ static int run(int argc,char** argv) {
         DrawText("OpenStreetMap contributors | ODbL",width-294,height-26,15,mint);
         if(scene.surveyedBuildings>0)
             DrawText("Buildings: D.G. del Catastro",width-294,height-13,11,mint);
+        if(online.running && !menu) {
+            online.labels(stream,encounter,cam,player);
+            DrawRectangle(18,height-218,256,30,ink);
+            DrawText(TextFormat("Co-op  %d / 4   |   M  Room",online.count()),32,height-211,16,mint);
+        }
         if((live || packPreview) && !menu) encounter.hud(stream,cam,player,walker.fallen(),gameClock.minuteOfDay());
-        if(menu) {
+        if(menu && room.open) {
+            int x=(width-620)/2,y=(height-554)/2;
+            DrawRectangle(0,0,width,height,{18,33,48,85});
+            DrawRectangleRounded({float(x),float(y),620,554},.06f,6,ink);
+            if(job.valid()) loadingPanel(width/2,y+258,destination,stage.load(),GetTime()-loadStart);
+            else {
+                room.draw(x+24,y,online,menu,scene);
+                if(online.busy() && button(x+24,y+490,278,online.host()?"Close room":"Leave room"))
+                    leaveRoom("Disconnected.");
+            }
+        } else if(menu) {
             int x=(width-620)/2,y=(height-554)/2;
             DrawRectangle(0,0,width,height,{18,33,48,85});
             DrawRectangleRounded({float(x),float(y),620,554},.06f,6,ink);
             x+=24;
-            DrawText("Where to walk?",x,y+20,30,paper);
+            DrawText("Where to walk?",x,y+24,22,paper);
+            if(!job.valid() && !lookup.valid() && button(x+190,y+14,112,"Online")) room.open=true;
             if(button(x+314,y+14,258,TextFormat("Character   /   %s",survivorName(walker.survivor()))))
                 picker.open(walker.survivor());
             if(!job.valid() && !lookup.valid()) {
@@ -1062,7 +1300,7 @@ static int run(int argc,char** argv) {
                         istringstream input(query);
                         double lat,lon; char comma,extra;
                         matches.clear(); message.clear(); selected=0;
-                        if(input>>lat>>comma>>lon && comma==',' && !(input>>extra)) request(lat,lon);
+                        if(input>>lat>>comma>>lon && comma==',' && !(input>>extra)) request(query,lat,lon);
                         else lookup=async(launch::async,searchPlaces,query);
                     }
                 }
@@ -1084,22 +1322,38 @@ static int run(int argc,char** argv) {
                         DrawText(fit(place.name,18,542).c_str(),x+12,top+6,18,fg);
                         DrawText(fit(place.detail,15,542).c_str(),x+12,top+28,15,fg);
                         if(!job.valid() && ((hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ||
-                                             (enter && selected==i))) request(place.lat,place.lon);
+                                             (enter && selected==i))) request(place.name,place.lat,place.lon);
                     }
                 }
                 DrawText(fit(message.empty() && !matches.empty()?"Click a match or use arrows and Enter":message,16,572).c_str(),
                          x,y+348,16,message.empty()?mint:ORANGE);
-                if(button(x,y+376,120,"London")) request(51.5115,-.128);
-                else if(button(x+130,y+376,110,"Paris")) request(48.853,2.3499);
-                else if(button(x+250,y+376,110,"Tokyo")) request(35.6595,139.7005);
-                else if(button(x+370,y+376,202,"San Francisco")) request(37.8024,-122.4187);
-                else if(button(x,y+426,174,"Catedral La Laguna")) request(28.488871,-16.316197);
-                else if(button(x+184,y+426,161,"La Concepci\xc3\xb3n")) request(28.488871,-16.321307);
-                else if(button(x+355,y+426,217,"Santa Cruz de Tenerife")) request(28.467531,-16.246993);
-                if(button(x,y+490,278,"Offline district")) { stream.reset(demo()); restart(); menu=false; message.clear(); }
-            } else DrawText(job.valid()?"Loading map, terrain and local scenery...":"Searching for places...",x,y+140,20,mint);
+                auto preset=[&](int dx,int dy,int w,const char* name,double lat,double lon) {
+                    if(button(x+dx,y+dy,w,name)) request(name,lat,lon);
+                };
+                preset(0,376,120,"London",51.5115,-.128);
+                preset(130,376,110,"Paris",48.853,2.3499);
+                preset(250,376,110,"Tokyo",35.6595,139.7005);
+                preset(370,376,202,"San Francisco",37.8024,-122.4187);
+                preset(0,426,174,"Catedral La Laguna",28.488871,-16.316197);
+                preset(184,426,161,"La Concepci\xc3\xb3n",28.488871,-16.321307);
+                preset(355,426,217,"Santa Cruz de Tenerife",28.467531,-16.246993);
+                if(button(x,y+490,278,"Offline district") || (loadingPreview && frames==0)) {
+                    beginLoad("Offline district",MapStage::Geometry);
+                    job=async(launch::async,demo);
+                }
+            } else if(lookup.valid()) DrawText("Searching for places...",x,y+140,20,mint);
+            if(job.valid()) {
+                DrawRectangle(x,y+62,572,474,{24,41,52,255});
+                loadingPanel(width/2,y+248,destination,stage.load(),GetTime()-loadStart);
+            }
             if(button(x+294,y+490,278,"Resume   [Esc]")) menu=false;
-        } else if(job.valid()) DrawText("Loading map...",width-185,30,20,ink);
+        } else if(job.valid()) {
+            double elapsed=GetTime()-loadStart;
+            DrawRectangleRounded({float(width/2-190),126,380,64},.18f,5,ink);
+            DrawRing({float(width/2-162),158},9,13,float(elapsed*240),float(elapsed*240+270),32,mint);
+            DrawText(fit("Loading "+destination,18,320).c_str(),width/2-138,137,18,mint);
+            DrawText(loadingLabel(stage.load()),width/2-138,163,15,paper);
+        }
 
         bool dot=(playing || eyePreview) && !encounter.dead() && !encounter.won() && (eyes || IsCursorOnScreen());
         if(checkBattle) {
@@ -1128,6 +1382,31 @@ static int run(int argc,char** argv) {
             }
         } else if(!smoke && !captured && IsCursorHidden()) ShowCursor();
         EndDrawing();
+        if(coopPreview) {
+            if(!online.busy()) {
+                if(room.invite.empty()) TakeScreenshot("online.png");
+                online.connect(room.server,room.invite);
+            } else if(!frames && online.host()) {
+                cout<<"TEST ROOM "<<online.code<<endl;
+                TakeScreenshot("lobby.png");
+                frames=1;
+            } else if(online.running) {
+                ++frames;
+                if(online.host() && frames==12) TakeScreenshot("host.png");
+                if(!online.host() && frames==30) { TakeScreenshot("guest.png"); break; }
+                if(online.host() && frames>12 && online.count()==1) break;
+            }
+            continue;
+        }
+        if(loadingPreview) {
+            if(!frames++) TakeScreenshot("loading.png");
+            if(!job.valid()) {
+                if(menu) throw runtime_error("Loading preview did not enter the game");
+                TakeScreenshot("loaded.png");
+                break;
+            }
+            continue;
+        }
         if(harbourPreview) {
             if(frames==2) { TakeScreenshot("harbour.png"); firstPerson=false; }
             if(frames==4) { TakeScreenshot("harbour-overhead.png"); break; }

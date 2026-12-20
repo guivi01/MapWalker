@@ -132,7 +132,8 @@ extern thread_local const std::atomic<bool>* streamCancel;
 void buildLand(World& world);
 void testTerrain();
 World demo();
-World loadWorld(double lat,double lon);
+enum class MapStage { Start, Cache, Download, Retry, Streets, Scenery, Geometry };
+World loadWorld(double lat,double lon,std::atomic<MapStage>* stage=nullptr);
 struct Place {
     std::string name, detail;
     double lat, lon;

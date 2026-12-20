@@ -506,6 +506,68 @@ struct Outfit {
             oval(1,0x874134,i*12,1670+i*i*.9f,151-i*i*.5f,10,5,6,8);
         oval(1,hair,0,1652,151,24,10,9);
     }
+    void prismHead(unsigned skin) {
+        // Broad cheeks, inset sockets and a rounded chin. Flatten the face
+        // towards the temples while keeping the back of the skull round.
+        constexpr int n=32;
+        int first=int(verts.size());
+        loft(1,skin,{{1610,0,77,31,54},{1621,0,58,61,84},{1644,0,36,87,108},
+            {1668,0,20,102,124},{1692,0,11,110,136},{1718,0,7,116,141},
+            {1740,0,5,117,142},{1759,0,4,116,135},{1780,0,3,116,142},
+            {1822,0,0,114,139},{1860,0,-2,108,127},{1890,0,-5,93,109},
+            {1916,0,-7,66,76},{1928,0,-8,36,41}},n);
+        for(int i=first;i<int(verts.size());++i) {
+            auto& v=verts[i];
+            float a=2*PI*((i-first)%n+.5f)/n;
+            if(cosf(a)>0) v.z+=short(lroundf(40*sinf(a)*sinf(a)*cosf(a)));
+        }
+        // Soft five o'clock shadow follows the jaw and climbs by the ears.
+        for(auto& f:tris) if(f.a>=first) {
+            auto v=verts[f.a];
+            if(v.y<1621) f.rgb=0x88675a;
+            else if(v.y<1644 || (v.y<1740 && abs(v.x)>73+(v.y-1668)/2))
+                f.rgb=0xae8066;
+            else if(v.y<1668) f.rgb=0xc18e70;
+        }
+        loft(1,skin,{{1702,0,148,12,9},{1710,0,158,20,16},{1719,0,160,17,21},
+            {1742,0,144,12,19},{1780,0,136,13,11}},16);
+        for(int s:{-1,1}) {
+            oval(1,skin,s*115,1737,4,18,38,24);
+            oval(1,0xa56650,s*120,1740,21,9,23,7);
+            oval(1,skin,s*17,1712,151,12,9,12);
+            oval(1,0x7b4737,s*15,1707,161,6,2,3,8);
+            strip(0x49302a,{{18,1778,1786,147},{40,1785,1795,145},{59,1785,1796,137},
+                {76,1780,1788,126},{87,1774,1776,113}},s);
+            strip(0x704235,{{21,1755,1757,144},{34,1754,1765,143},{51,1753,1769,138},
+                {65,1754,1766,131},{79,1756,1758,119}},s);
+            strip(0xffe4c9,{{25,1756,1757,145},{41,1755,1763,143},{57,1755,1764,137},
+                {74,1757,1759,126}},s);
+            strip(0x34201b,{{40,1756,1763,146},{44,1753,1765,145},{54,1754,1765,141},
+                {57,1757,1763,139}},s);
+            oval(1,0xffe8cf,s*46,1762,146,2,2,2,6);
+            strip(0xb47859,{{28,1742,1744,147},{53,1738,1741,141},{73,1743,1746,131},
+                {85,1750,1751,117}},s);
+            strip(0x995940,{{59,1680,1684,138},{65,1687,1691,135},{68,1701,1702,133}},s);
+            // Closed smile with raised corners and a fuller lower lip.
+            strip(0xc07760,{{0,1662,1678,148},{21,1663,1678,147},{43,1670,1680,144},
+                {59,1681,1685,139}},s);
+            strip(0x603128,{{0,1671,1675,150},{20,1671,1675,149},{42,1675,1679,146},
+                {57,1681,1686,140},{63,1685,1686,137}},s);
+        }
+        // High temples and a cropped, slightly uneven crest.
+        constexpr unsigned brown=0x382923;
+        oval(1,brown,0,1814,-71,117,107,80,24);
+        for(float s:{-1.f,1.f})
+            loft(1,brown,{{1746,s*114,19,5,15},{1795,s*111,3,10,59},
+                {1845,s*103,-2,17,75},{1884,s*85,-3,18,74}},16);
+        loft(1,brown,{{1860,0,-18,112,115},{1882,0,-3,106,123},
+            {1910,0,-4,91,107},{1932,0,-4,60,75},{1940,0,-3,31,42}},24);
+        for(int i=-5;i<=5;i++) {
+            float x=i*13.f, y=1937.f-i*i*.85f;
+            loft(1,i%3?0x402e26:0x51392e,{{1881,x,105-i*i*1.1f,13,13},
+                {y-13,x+3,65,14,31},{y+i%3,x+8,32,5,15}},8);
+        }
+    }
     void prismPrint() {
         // Pixel art adapted from the shirt. Dots leave the fabric visible.
         constexpr char print[][17]={
@@ -1172,7 +1234,10 @@ struct Outfit {
                     {1536,shoulder,0,86,90},{1569,shoulder,0,48,54}});
                 band(arm,trim,side*296,1340,-14,88,6,101);
             } else if(!tank && !jacket) {
-                loft(arm,skin,{{1138,elbow,-35,74*b,81*b},{1320,side*304,-20,88*b,96*b}});
+                if(prism)
+                    loft(arm,skin,{{1138,elbow,-35,76,84},{1195,elbow,-26,86,97},
+                        {1258,side*315,-12,96,107},{1320,side*304,-19,91,99}},16);
+                else loft(arm,skin,{{1138,elbow,-35,74*b,81*b},{1320,side*304,-20,88*b,96*b}});
                 band(arm,plainTrim?top:trim,side*304,1325,-19,93*b,15,102*b);
             }
             unsigned cuff=jacket || diver?top:skin;
@@ -1197,6 +1262,8 @@ struct Outfit {
         // Clothing details follow the chest rather than the head or sleeves.
         if(prism) {
             prismPrint();
+            prismHead(skin);
+            return;
         } else if(volt) {
             // Open polo collar, short zip and embroidered chest patch.
             loft(0,skin,{{1496,0,144,5,6},{1540,0,114,51,23},{1590,0,67,74,40}});
@@ -1271,14 +1338,14 @@ struct Outfit {
             helixHead(skin,hair);
             return;
         }
-        bool rugged=prism || ember || volt || id==S::Flint;
+        bool rugged=ember || volt || id==S::Flint;
         float jaw=rugged?105.f:id==S::Cinder?99.f:84.f;
         loft(1,skin,{{1625,0,52,62,72},{1669,0,34,jaw,103},{1750,0,15,123,130},
             {1838,0,8,119,129},{1903,0,1,92,102},{1931,0,-5,47,62}},16);
         for(float s:{-1.f,1.f}) {
             oval(1,skin,s*120,1740,4,21,39,25);
             if(id==S::Cinder) continue;
-            if(prism || volt) continue;
+            if(volt) continue;
             bar(1,white,s*51,1761,137,24,10,6);
             bar(1,dark,s*48,1761,145,10,12,4);
             bar(1,hair,s*54,1791,135,31,rugged?10.f:7.f,9);
@@ -1336,14 +1403,7 @@ struct Outfit {
         }
         if(!ember) {
 
-            if(prism) {
-                oval(1,hair,0,1809,-66,121,108,72);
-                for(float s:{-1.f,1.f})
-                    loft(1,hair,{{1752,s*118,6,6,30},{1825,s*112,1,14,65},
-                        {1876,s*92,0,19,72}});
-                loft(1,hair,{{1859,0,0,118,129},{1895,0,0,107,115},
-                    {1927,0,0,78,87},{1948,0,8,34,48}},16);
-            } else if(id==S::Cinder) {
+            if(id==S::Cinder) {
                 loft(1,hair,{{1843,0,6,124,134},{1907,0,1,96,106},{1939,0,-5,50,65}},16);
                 oval(1,hair,0,1834,-63,122,94,75);
                 for(float s:{-1.f,1.f}) oval(1,hair,s*111,1826,-2,15,54,81);
@@ -1353,20 +1413,7 @@ struct Outfit {
                 oval(1,hair,0,1795,-72,124,93,77);
             }
         }
-        if(prism) {
-            // Wide metal frames with a lighter tint along the lower edge.
-            constexpr unsigned frame=0x514746;
-            for(float s:{-1.f,1.f}) {
-                float x=s*60;
-                loft(1,frame,{{1721,x,148,34,8},{1737,x,148,51,10},
-                    {1788,x,148,54,10},{1797,x,148,38,8}});
-                loft(1,0x53495c,{{1726,x,156,32,6},{1740,x,156,46,8},{1760,x,156,47,8}});
-                loft(1,0x1a1a32,{{1759,x,156,47,8},{1786,x,156,49,8},{1792,x,156,36,7}});
-                bar(1,0x595671,x-12,1781,164,18,3,2);
-                bar(1,frame,s*112,1778,80,4,6,73);
-            }
-            bar(1,frame,0,1781,154,16,5,5);
-        } else if(ember) {
+        if(ember) {
             // Open rectangular rims keep the eyes visible in the portrait.
             constexpr unsigned frame=0x262126;
             for(float s:{-1.f,1.f}) {

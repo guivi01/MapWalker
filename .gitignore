@@ -5,3 +5,4 @@
 *.blend[0-9]*
 __pycache__/
 /.vs/
+/server/.env

@@ -9,6 +9,19 @@ weapons. Press V to switch between overhead and first-person views.
 In overhead view use Q and E to rotate and the wheel to zoom.
 Press M or Esc for the menu. Close the window to quit.
 
+ONLINE CO-OP
+
+Online uses mapwalker.guivi.one by default. To join a friend, paste
+their full invite or code into Invite code and click Join room. The host
+clicks Start match when everyone is ready. No player needs to open ports.
+
+To host, choose your character and map, press M and select Online.
+Click Create private room, then Copy invite.
+The host shares the map location with the relay and the other players.
+Use a trusted relay and share the invite privately. A match supports
+four players within one 500 m district, with shared health and weapons.
+The menu does not pause the match. The host leaving closes the room.
+
 Real locations need internet access on first use. Searches and map
 locations are sent to online map services. Searches, downloaded maps
 and street imagery can reveal places you visited. The Start shortcut

@@ -23,6 +23,8 @@ ZombieMotion nextAttack(bool crawling,ZombieMotion previous,std::mt19937& rng) {
 }
 
 void Encounter::reset() {
+    allies={};
+    team=guest=false;
     for(auto& pack:packs) pack.position.reset();
     enemies={};
     preferred=-1;
@@ -660,6 +662,15 @@ void Encounter::drawShots(const MapStream& map,Camera camera) const {
     rlEnableDepthMask();
 }
 
+void Encounter::melee(const MapStream& map,Point player,const Walker& walker) {
+    auto move=walker.currentStrike();
+    auto weapon=walker.weaponAttack();
+    if(auto e=target(map,player,walker.facing(),walker.targetsCrawler(),weapon)) {
+        int damage=weapon?weapon->damage:(move==Strike::LeftPunch || move==Strike::RightPunch?32:50);
+        hit(*e,player,damage,move);
+    }
+}
+
 void Encounter::update(const MapStream& map,Point player,Walker& walker,float dt,const FirstPersonView* view) {
     advanceBlood(map,dt);
     immunity=std::max(0.f,immunity-dt);
@@ -705,14 +716,7 @@ void Encounter::update(const MapStream& map,Point player,Walker& walker,float dt
             return;
         }
     }
-    if(walker.atContact() && !walker.ranged()) {
-        auto move=walker.currentStrike();
-        auto weapon=walker.weaponAttack();
-        if(auto e=target(map,player,walker.facing(),walker.targetsCrawler(),weapon)) {
-            int damage=weapon?weapon->damage:(move==Strike::LeftPunch || move==Strike::RightPunch?32:50);
-            hit(*e,player,damage,move);
-        }
-    }
+    if(walker.atContact() && !walker.ranged()) melee(map,player,walker);
     for(int i=0;i<waveSize();i++) {
         auto& e=enemies[i];
         if(e.hp==0) {
@@ -725,9 +729,17 @@ void Encounter::update(const MapStream& map,Point player,Walker& walker,float dt
         }
         // Ordinary loss of sight must never move a zombie. Only recycle
         // distant enemies when the player walks away from the encounter.
-        if(distance(e.p-player)>115 && (e.respawn-=dt)<=0 && spawn(e,map,player,i)) continue;
+        Point focus=player;
+        Walker* victim=&walker;
+        for(auto& ally:allies) if(ally.present &&
+            distance(ally.position-e.p)<distance(focus-e.p) && map.clearPath(e.p,ally.position)) {
+            focus=ally.position;
+            victim=&ally.walker;
+        }
+        if(distance(e.p-focus)>115 && (e.respawn-=dt)<=0 && spawn(e,map,focus,i)) continue;
         Point before=e.p;
-        pursue(walker,e,i,map,player,dt);
+        pursue(*victim,e,i,map,focus,dt);
+        if(dead() && victim!=&walker) walker.takeHit(e.p-player,false,true);
         bool stepped=distance(e.p-before)>.00001f;
         e.idleTime+=dt;
         // Pick the gait while fully at rest. Finish the idle transition
@@ -935,6 +947,7 @@ void Encounter::drawBlood(const MapStream& map,Point player,float radius) const 
 }
 
 void Encounter::draw(const MapStream& map,Point player,float radius,bool shadowPass) const {
+    for(auto& ally:allies) if(ally.present) ally.walker.draw(shadowPass);
     ViewBounds view;
     for(int i=0;i<int(packs.size());i++) {
         auto p=packs[i].position;
@@ -1003,6 +1016,7 @@ void Encounter::radar(Camera camera,Point player,int minutes) const {
         if(e.aggressive) DrawCircleLines(int(p.x),int(p.y),6,{255,166,115,255});
         DrawCircleV(p,3.6f,{255,83,80,255});
     }
+    for(auto& ally:allies) if(ally.present) DrawCircleV(marker(ally.position),4,SKYBLUE);
     DrawCircle(x,y,3,WHITE);
 }
 
@@ -1067,14 +1081,14 @@ void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen,
         DrawRectangle((w-width)/2-15,163,width+30,40,dark);
         DrawText(notice,(w-width)/2,174,19,{255,203,100,255});
     }
-    DrawText(TextFormat("HP  %d / 100",hp),32,h-97,17,pale);
+    DrawText(TextFormat(team?"Team HP %d":"HP  %d / 100",hp),32,h-97,17,pale);
     DrawText(TextFormat("Kills  %d",kills),183,h-97,17,pale);
     DrawRectangle(32,h-70,226,9,{63,81,87,255});
     DrawRectangle(32,h-70,226*hp/100,9,hp>30?Color{133,236,186,255}:red);
     if((dead() && fallen) || victory) {
         DrawRectangle(0,0,w,h,{13,15,24,176});
-        const char* title=victory?"All levels cleared":"You fell";
-        const char* prompt="R   Try again       M   Choose a place";
+        const char* title=victory?"All levels cleared":team?"Your team fell":"You fell";
+        const char* prompt=guest?"Waiting for host    M   Room menu":team?"R   Restart team    M   Room menu":"R   Try again       M   Choose a place";
         DrawText(title,(w-MeasureText(title,46))/2,h/2-57,46,pale);
         DrawText(prompt,(w-MeasureText(prompt,20))/2,h/2+13,20,pale);
     }
