@@ -7,7 +7,7 @@
 
 namespace {
 constexpr int resolution=3072;
-constexpr int shadowSlot=7,waterSlot=6;
+constexpr int shadowSlot=7,waterSlot=6,trackSlot=5;
 constexpr char vertexShader[]=R"glsl(
 #version 330
 in vec3 vertexPosition;
@@ -49,6 +49,13 @@ uniform vec3 origin;
 uniform vec3 toEye;
 uniform sampler2D reflected;
 uniform mat4 mirrorMatrix;
+uniform vec4 weather; // cloud cover, rain, snow, extinction per metre
+uniform vec2 snowCover;
+uniform sampler2D tracks;
+uniform vec3 trackArea;
+uniform vec4 observer; // viewing position and virtual overhead distance
+uniform vec3 hazeColor;
+uniform vec2 drift;
 
 // Hash in surface coordinates so grain and block variations stay attached
 // to the masonry. Fade fine detail when one pixel spans multiple courses.
@@ -259,9 +266,47 @@ void main() {
     vec3 base=material(n);
     float diffuse=max(dot(n,sun),0.);
     float light=diffuse>0.?diffuse*visibility(n,diffuse):0.;
+    float cover=weather.x;
+    float shade=0.;
+    if(cover>0.) {
+        vec2 q=(world.xz+origin.xz-drift)*.015;
+        float field=noise(q)+.45*noise(q*2.3);
+        shade=mix(cover,smoothstep(.28,.75,cover+field*.66),.62)*smoothstep(0.,.24,cover);
+        light*=1.-.91*shade;
+    }
     vec3 sky=vec3(.55,.605,.70)+vec3(.075,.074,.068)*n.y;
     float day=cycle.x, dusk=cycle.y;
     vec3 ambient=mix(vec3(.17,.235,.37),sky,day);
+    ambient=mix(ambient,ambient.bgr*vec3(.77,.95,1.05),cover*.55);
+    ambient*=1.-.17*max(weather.y,weather.z);
+    if(weather.y>0. && finish>2 && finish<23 && n.y>.45) {
+        float exposed=smoothstep(.45,.93,n.y);
+        base*=1.-.29*exposed*weather.y;
+    }
+    // Negative V marks only static land and building meshes. Keep water,
+    // facade photos, characters and weapons free of accumulated snow.
+    if(facadeUV.y<-.5 && finish!=32 && finish!=16 && finish!=23 && n.y>.36) {
+        float depth=facadeUV.y<-1.5?snowCover.y:snowCover.x;
+        if(depth>0.) {
+            vec2 p=world.xz+origin.xz;
+            float variation=noise(p*.38)*.56+noise(p*1.65)*.26+noise(p*6.4)*.10;
+            float slope=1.-smoothstep(.36,.94,n.y);
+            float threshold=.49+variation+slope*.42;
+            float coverage=smoothstep(threshold-.19,threshold+.19,depth*1.25-.12);
+            vec3 snow=vec3(.88,.93,.99)*(1.+variation*.10);
+            if(facadeUV.y>-1.5 && trackArea.z>0.) {
+                vec2 uv=(p-trackArea.xy)*vec2(1.,-1.)*trackArea.z+.5;
+                if(all(lessThan(abs(uv-.5),vec2(.5)))) {
+                    // Red stores the remaining impression and green the amount
+                    // of snow at contact. Bare patches cannot gain old prints.
+                    vec2 mark=texture(tracks,uv).rg;
+                    float pressed=mark.r*smoothstep(threshold-.19,threshold+.19,mark.g*1.25-.12);
+                    snow=mix(snow,vec3(.27,.37,.49),pressed);
+                }
+            }
+            base=mix(base,snow,coverage*(1.-slope)*.96);
+        }
+    }
     vec3 direct=mix(vec3(.16,.21,.33),vec3(.58,.515,.414),day);
     direct=mix(direct,vec3(.80,.36,.15),dusk);
     vec3 lit=base*(ambient+direct*light);
@@ -269,11 +314,58 @@ void main() {
     // The pale glass panes are scattered by the facade generator.
     if(finish==10 && tint.r>.46 && tint.r<.52)
         lit=mix(lit,vec3(1.,.74,.40),.87*(1.-day));
-    finalColor=vec4(lit,1.);
+    float distanceToEye=length(world-observer.xyz)+observer.w;
+    float mist=1.-exp(-weather.w*max(0.,distanceToEye-3.));
+    finalColor=vec4(mix(lit,hazeColor,mist),1.);
 }
 )glsl";
 
-void triangle(const Face& f,bool shadowPass) {
+constexpr char skyFragment[]=R"glsl(
+#version 330
+uniform vec3 forwardRay, rightRay, upRay, horizon, sun;
+uniform vec2 screen, offset;
+uniform vec4 skyState;
+out vec4 finalColor;
+float hash(vec2 p) {
+    vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
+    q+=dot(q,q.yzx+33.33);
+    return fract((q.x+q.y)*q.z);
+}
+float field(vec2 p) {
+    vec2 i=floor(p), f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+               mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);
+}
+void main() {
+    vec2 uv=gl_FragCoord.xy/screen*2.-1.;
+    vec3 ray=normalize(forwardRay+rightRay*uv.x+upRay*uv.y);
+    float day=skyState.x, dusk=skyState.y, cover=skyState.z, fog=skyState.w;
+    float height=max(ray.y,0.);
+    vec3 zenith=mix(vec3(.018,.035,.093),vec3(.19,.48,.81),day);
+    vec3 sky=mix(horizon,zenith,sqrt(height));
+    float alignment=max(0.,dot(ray,sun));
+    sky+=vec3(1.,.84,.56)*(pow(alignment,4800.)+.28*pow(alignment,14.))*day;
+    if(cover>0. && height>0.) {
+        vec2 p=ray.xz*2.6/(height+.09)+offset;
+        float density=0., amplitude=.52;
+        for(int i=0;i<5;i++) {
+            density+=field(p)*amplitude;
+            p=mat2(1.71,1.18,-1.18,1.71)*p;
+            amplitude*=.5;
+        }
+        float edge=.87-.77*cover;
+        float mask=smoothstep(edge-.08,edge+.07,density)*smoothstep(0.,.1,cover);
+        vec3 cloud=mix(vec3(.13,.17,.25),vec3(.99,.99,1.),day);
+        cloud=mix(cloud,vec3(.96,.64,.5),.56*dusk);
+        cloud*=1.-.28*cover-.25*smoothstep(edge,edge+.35,density);
+        sky=mix(sky,cloud,mask);
+    }
+    finalColor=vec4(mix(horizon,sky,smoothstep(0.,.16,height)*(1.-fog)),1.);
+}
+)glsl";
+
+void triangle(const Face& f,bool shadowPass,bool land=false) {
     if(!shadowPass) {
         // Use a constant plane basis. Derivatives of large world positions
         // can rotate tiny mortar joints as the player walks.
@@ -282,7 +374,7 @@ void triangle(const Face& f,bool shadowPass) {
         };
         auto n=Vector3CrossProduct(edge(f.b),edge(f.c));
         rlNormal3f(n.x,n.y,n.z);
-        rlTexCoord2f(float(f.finish),0);
+        rlTexCoord2f(float(f.finish),land?-1.f:-2.f);
         rlColor4ub((f.rgb>>16)&255,(f.rgb>>8)&255,f.rgb&255,255);
     }
     rlVertex3f(f.a.p.x,f.a.y,f.a.p.z);
@@ -353,6 +445,14 @@ bool Daylight::init() {
     if(!IsShaderValid(shader) || shader.id==rlGetShaderIdDefault()) return false;
     matrixLoc=GetShaderLocation(shader,"lightMatrix");
     cycleLoc=GetShaderLocation(shader,"cycle");
+    weatherLoc=GetShaderLocation(shader,"weather");
+    snowLoc=GetShaderLocation(shader,"snowCover");
+    trackLoc=GetShaderLocation(shader,"tracks");
+    trackAreaLoc=GetShaderLocation(shader,"trackArea");
+    observerLoc=GetShaderLocation(shader,"observer");
+    hazeLoc=GetShaderLocation(shader,"hazeColor");
+    driftLoc=GetShaderLocation(shader,"drift");
+    skyShader=LoadShaderFromMemory(nullptr,skyFragment);
     sunLoc=GetShaderLocation(shader,"sun");
     mapLoc=GetShaderLocation(shader,"shadowMap");
     texelLoc=GetShaderLocation(shader,"texelMetres");
@@ -370,9 +470,155 @@ bool Daylight::init() {
 }
 
 void Daylight::close() {
+    if(trackMask.id) UnloadRenderTexture(trackMask);
+    if(sole.id) UnloadTexture(sole);
+    if(skyShader.id && skyShader.id!=rlGetShaderIdDefault()) UnloadShader(skyShader);
     if(reflection.id) UnloadRenderTexture(reflection);
     if(shadow.id) rlUnloadFramebuffer(shadow.id); // Owns its depth attachment.
     if(shader.id && shader.id!=rlGetShaderIdDefault()) UnloadShader(shader);
+}
+
+// Cache the impressions in a local, world-aligned texture. This keeps the
+// fragment cost independent of the number of walkers and follows sloped land.
+void Daylight::updateTracks(const Footprints& prints,Point centre) {
+    constexpr int pixels=2048;
+    constexpr float span=48,scale=pixels/span;
+    if(prints.marks.empty()) { trackArea.z=0; return; }
+    float strength=prints.marks.back().remaining;
+    if(trackArea.z && trackRevision==prints.revision && fabsf(strength-lastStrength)<.02f &&
+       fabsf(centre.x-trackArea.x)<6 && fabsf(centre.z-trackArea.y)<6) return;
+    if(!trackMask.id) {
+        trackMask=LoadRenderTexture(pixels,pixels);
+        if(!IsRenderTextureValid(trackMask)) return;
+        SetTextureFilter(trackMask.texture,TEXTURE_FILTER_BILINEAR);
+        // A rounded forefoot, narrow inner arch, heel and transverse tread.
+        Image image=GenImageColor(32,64,BLANK);
+        for(int y=0;y<64;++y) for(int x=0;x<32;++x) {
+            float u=(x-15.5f)/16, v=(y+.5f)/64;
+            bool toe=hypotf(u,(v-.31f)/.31f)<1;
+            bool heel=hypotf(u/.79f,(v-.83f)/.17f)<1;
+            bool arch=v>.4f && v<.8f && u>-.23f && u<.72f;
+            if(toe || heel || arch)
+                ImageDrawPixel(&image,x,y,(y%10<2)?Color{153,255,255,255}:WHITE);
+        }
+        sole=LoadTextureFromImage(image);
+        UnloadImage(image);
+        SetTextureFilter(sole,TEXTURE_FILTER_BILINEAR);
+    }
+    trackRevision=prints.revision;
+    lastStrength=strength;
+    trackArea={centre.x,centre.z,1/span};
+    BeginTextureMode(trackMask);
+    ClearBackground(BLACK);
+    for(const auto& mark:prints.marks) {
+        Point p=mark.centre-centre;
+        if(fabsf(p.x)>span/2 || fabsf(p.z)>span/2) continue;
+        float w=scale*(mark.zombie?.175f:.135f),h=scale*(mark.zombie?.35f:.30f);
+        Rectangle dest={pixels*.5f+p.x*scale,pixels*.5f+p.z*scale,w,h};
+        float angle=atan2f(mark.direction.x,-mark.direction.z)*RAD2DEG+mark.side*(mark.zombie?18:6);
+        Color tint={(unsigned char)(255*mark.remaining),(unsigned char)(255*mark.depth),0,255};
+        DrawTexturePro(sole,{0,0,mark.side*32,64},dest,{w*.5f,h*.5f},angle,tint);
+    }
+    EndTextureMode();
+}
+
+Color skyHorizon(SkyLight sky,const Atmosphere& air) {
+    Color clear=ColorLerp({13,23,49,255},{165,203,209,255},sky.daylight);
+    clear=ColorLerp(clear,{235,144,101,255},sky.twilight);
+    Color grey=ColorLerp({31,40,59,255},{173,183,193,255},sky.daylight);
+    grey=ColorLerp(grey,{74,89,109,255},.48f*std::max(air.rain,air.snow));
+    return ColorLerp(clear,grey,std::max(air.fog,air.clouds));
+}
+
+void Daylight::setWeather(const Atmosphere& air,Camera3D camera,Vector2 displacement,Color horizon,const Snowpack& pack) {
+    snowCover={pack.ground,pack.roofs};
+    bool perspective=camera.projection==CAMERA_PERSPECTIVE;
+    auto eye=perspective?camera.position:camera.target;
+    observer={eye.x,eye.y,eye.z,perspective?0.f:std::min(10.f,camera.fovy*.35f)};
+    // Compress long visibility ranges into the scale of the playable district.
+    float extinction=.046f*air.fog*air.fog+.004f*air.rain+.008f*air.snow;
+    weather={air.clouds,air.rain,air.snow,extinction};
+    drift=displacement;
+    haze={horizon.r/255.f,horizon.g/255.f,horizon.b/255.f};
+}
+
+void Daylight::drawSky(Camera3D camera) {
+    if(camera.projection!=CAMERA_PERSPECTIVE || !skyShader.id || skyShader.id==rlGetShaderIdDefault()) return;
+    Vector2 screen={float(GetRenderWidth()),float(GetRenderHeight())};
+    auto forward=Vector3Normalize(Vector3Subtract(camera.target,camera.position));
+    auto right=Vector3Normalize(Vector3CrossProduct(forward,camera.up));
+    float scale=tanf(camera.fovy*DEG2RAD*.5f);
+    auto up=Vector3Scale(Vector3CrossProduct(right,forward),scale);
+    right=Vector3Scale(right,scale*screen.x/screen.y);
+    Vector2 offset={(origin.x+camera.position.x-drift.x)*.015f,(origin.z+camera.position.z-drift.y)*.015f};
+    Vector4 state={cycle.x,cycle.y,weather.x,std::min(1.f,weather.w*40)};
+    BeginShaderMode(skyShader);
+    auto set=[&](const char* name,const void* value,int type=SHADER_UNIFORM_VEC3) {
+        SetShaderValue(skyShader,GetShaderLocation(skyShader,name),value,type);
+    };
+    set("forwardRay",&forward);
+    set("rightRay",&right);
+    set("upRay",&up);
+    set("sun",&sun);
+    set("horizon",&haze);
+    set("screen",&screen,SHADER_UNIFORM_VEC2);
+    set("offset",&offset,SHADER_UNIFORM_VEC2);
+    set("skyState",&state,SHADER_UNIFORM_VEC4);
+    DrawRectangle(0,0,GetScreenWidth(),GetScreenHeight(),WHITE);
+    EndShaderMode();
+}
+
+void drawPrecipitation(Camera3D camera,const Atmosphere& air,Vector3 origin,Vector2 displacement,float seconds,float daylight) {
+    if(air.snow+air.rain<=0) return;
+    bool perspective=camera.projection==CAMERA_PERSPECTIVE;
+    auto forward=Vector3Normalize(Vector3Subtract(camera.target,camera.position));
+    auto right=Vector3Normalize(Vector3CrossProduct(forward,camera.up));
+    auto up=Vector3CrossProduct(right,forward);
+    Vector3 centre=perspective?Vector3Add(camera.position,Vector3Scale(forward,7)):camera.target;
+    float span=perspective?30:std::max(10.f,camera.fovy*2.2f);
+    float height=perspective?18:std::max(10.f,span*.52f);
+    auto wrap=[](float x,float size) { return x-size*floorf(x/size+.5f); };
+    // Wrap a stable field around the viewer. Keep world depth tests but never
+    // write translucent particles into the depth buffer.
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+    rlBegin(RL_TRIANGLES);
+    auto vertex=[](Vector3 v){ rlVertex3f(v.x,v.y,v.z); };
+    for(bool snow:{false,true}) {
+        float strength=snow?air.snow:air.rain;
+        if(strength<=0) continue;
+        unsigned seed=snow?1777:463;
+        auto random=[&](){ seed=seed*1664525u+1013904223u; return float(seed>>8)/16777216.f; };
+        float wind=snow?.42f:.25f;
+        int count=int((perspective?3400:4600)*strength);
+        for(int i=0;i<count;i++) {
+            float speed=(snow?1.5f:11.f)*(.75f+.5f*random());
+            float phase=seconds*1.7f+random()*6.28f;
+            float x=wrap(random()*span+wind*displacement.x-origin.x-centre.x+(snow?.38f*sinf(phase):0),span);
+            float z=wrap(random()*span+wind*displacement.y-origin.z-centre.z+(snow?.24f*cosf(phase):0),span);
+            float y=wrap(random()*height-seconds*speed-origin.y-centre.y,height);
+            Vector3 p=Vector3Add(centre,{x,y,z});
+            float depth=Vector3DotProduct(Vector3Subtract(p,camera.position),forward);
+            if(perspective && depth<.65f) continue;
+            float pixel=(perspective?depth*1.45f:camera.fovy)/GetScreenHeight();
+            float width=std::max(snow?.014f:.005f,pixel*(snow?1.35f:.8f));
+            float alpha=(snow?.9f:.66f)*(.56f+.44f*daylight);
+            if(perspective) alpha*=std::clamp((20-depth)*.13f,0.f,1.f);
+            Vector3 side=Vector3Scale(right,width);
+            Vector3 tail=snow?Vector3Scale(up,width*1.25f):
+                Vector3Scale({-air.windX*wind,speed,-air.windZ*wind},std::max(.019f,pixel*.72f));
+            auto a=Vector3Subtract(p,side),b=Vector3Add(p,side);
+            auto top=Vector3Add(p,tail),bottom=Vector3Subtract(p,tail);
+            rlColor4ub(snow?248:173,snow?250:213,255,(unsigned char)(alpha*255));
+            vertex(a); vertex(b); vertex(top);
+            vertex(b); vertex(a); vertex(bottom);
+        }
+    }
+    rlEnd();
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    rlEnableDepthMask();
 }
 
 void Daylight::beginShadow(Point player,float zoom,float angle,float ground,float slope) {
@@ -414,7 +660,7 @@ bool Daylight::beginReflection(Camera3D camera,float level) {
     camera.target.y=2*level-camera.target.y;
     camera.up.y=-camera.up.y;
     BeginTextureMode(reflection);
-    ClearBackground({153,202,226,255});
+    ClearBackground(weather.x+weather.w>0?ColorFromNormalized({haze.x,haze.y,haze.z,1}):Color{153,202,226,255});
     BeginMode3D(camera);
     reflectedMatrix=MatrixMultiply(rlGetMatrixModelview(),rlGetMatrixProjection());
     reflecting=true;
@@ -435,6 +681,18 @@ void Daylight::beginScene(float seconds) {
     SetShaderValue(shader,originLoc,&origin,SHADER_UNIFORM_VEC3);
     SetShaderValueMatrix(shader,matrixLoc,lightMatrix);
     SetShaderValue(shader,cycleLoc,&cycle,SHADER_UNIFORM_VEC2);
+    SetShaderValue(shader,weatherLoc,&weather,SHADER_UNIFORM_VEC4);
+    SetShaderValue(shader,snowLoc,&snowCover,SHADER_UNIFORM_VEC2);
+    SetShaderValue(shader,trackAreaLoc,&trackArea,SHADER_UNIFORM_VEC3);
+    if(trackArea.z>0) {
+        SetShaderValue(shader,trackLoc,&trackSlot,SHADER_UNIFORM_INT);
+        rlActiveTextureSlot(trackSlot);
+        rlEnableTexture(trackMask.texture.id);
+        rlActiveTextureSlot(0);
+    }
+    SetShaderValue(shader,observerLoc,&observer,SHADER_UNIFORM_VEC4);
+    SetShaderValue(shader,hazeLoc,&haze,SHADER_UNIFORM_VEC3);
+    SetShaderValue(shader,driftLoc,&drift,SHADER_UNIFORM_VEC2);
     SetShaderValue(shader,sunLoc,&sun,SHADER_UNIFORM_VEC3);
     SetShaderValue(shader,texelLoc,&texel,SHADER_UNIFORM_FLOAT);
     SetShaderValue(shader,timeLoc,&seconds,SHADER_UNIFORM_FLOAT);
@@ -456,6 +714,8 @@ void Daylight::beginScene(float seconds) {
 
 void Daylight::endScene() {
     EndShaderMode();
+    rlActiveTextureSlot(trackSlot);
+    rlDisableTexture();
     rlActiveTextureSlot(waterSlot);
     rlDisableTexture();
     rlActiveTextureSlot(shadowSlot);
@@ -489,7 +749,7 @@ void drawLand(const World& world,bool shadowPass,const ViewBounds& view) {
         for(;batch!=world.landBatches.end() && batch->first<end;++batch) {
             const auto& e=batch->extent;
             if(!view.visible(batch->centre.p,batch->centre.y,e.p.x,e.y,e.p.z)) continue;
-            for(size_t i=batch->first;i<batch->end;i++) triangle(world.land[i],shadowPass);
+            for(size_t i=batch->first;i<batch->end;i++) triangle(world.land[i],shadowPass,true);
         }
         rlEnd();
     };

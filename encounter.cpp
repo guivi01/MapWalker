@@ -60,6 +60,10 @@ ZombieMotion nextAttack(bool crawling,ZombieMotion previous,std::mt19937& rng) {
 }
 
 void Encounter::reset() {
+    playerStride={};
+    allyStrides={};
+    enemyStrides={};
+    footprints={};
     allies={};
     team=guest=false;
     for(auto& pack:packs) pack.position.reset();
@@ -78,6 +82,29 @@ void Encounter::reset() {
     immunity=0;
     deathAge=0;
     drops.clear();
+}
+
+const Footprints& Encounter::trackSnow(Point player,Point origin,float depth,float freshSnow) {
+    if(depth<=0) {
+        if(!footprints.marks.empty()) footprints={};
+        playerStride={};
+        allyStrides={};
+        enemyStrides={};
+        return footprints;
+    }
+    footprints.bury(freshSnow);
+    auto step=[&](Stride& stride,Point p,bool active,bool zombie) {
+        if(active) footprints.walk(stride,p+origin,depth,zombie);
+        else stride={};
+    };
+    step(playerStride,player,!dead(),false);
+    for(size_t i=0;i<allies.size();++i)
+        step(allyStrides[i],allies[i].position,allies[i].present,false);
+    for(size_t i=0;i<enemies.size();++i) {
+        auto& e=enemies[i];
+        step(enemyStrides[i],e.p,e.hp>0 && !e.crawling,true);
+    }
+    return footprints;
 }
 
 // Repeatable offline scenario for the graphics check.
@@ -1296,6 +1323,29 @@ void testEncounter() {
        fabsf(trajectory(from,to,.8f,.4f).y-1.5348f)>.001f)
         throw std::runtime_error("Incorrect grenade trajectory");
     Encounter game(41);
+    {
+        game.setupBattleCheck();
+        game.trackSnow({}, {},1,0);
+        game.enemies[0].p.x+=1;
+        game.enemies[1].p.x+=1; // A crawler must not produce boot prints.
+        auto& marks=game.trackSnow({0,1.4f},{},1,0).marks;
+        if(marks.size()!=4 || marks[0].zombie || marks[0].side==marks[1].side ||
+           !marks[2].zombie || marks[2].side==marks[3].side)
+            throw std::runtime_error("Incorrect tracks in snow");
+        game.rebase({-500,0});
+        game.trackSnow({-500,1.4f},{500,0},1,0);
+        if(marks.size()!=4 || marks.front().remaining!=1)
+            throw std::runtime_error("Rebasing disturbed tracks");
+        game.trackSnow({-500,1.4f},{500,0},1,.125f);
+        if(marks.front().remaining!=.5f) throw std::runtime_error("Partial snow burial");
+        game.trackSnow({-500,1.4f},{500,0},1,.125f);
+        if(!marks.empty()) throw std::runtime_error("Complete snow burial");
+        game.trackSnow({-500,2.4f},{500,0},1,0);
+        if(marks.empty()) throw std::runtime_error("Fresh trail missing");
+        game.trackSnow({-500,2.4f},{500,0},0,0);
+        if(!marks.empty()) throw std::runtime_error("Footprints after thaw");
+        game.reset();
+    }
     Walker w;
     MapStream map(World{});
     MapStream district(demo());

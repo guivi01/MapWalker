@@ -1,6 +1,7 @@
 #pragma once
 #include <raylib.h>
 #include <vector>
+#include "character_file.h"
 #include "world.h"
 
 class MapStream;
@@ -39,6 +40,7 @@ static_assert(std::size(guns)==int(Weapon::Count)-int(Weapon::Pistol));
 class Walker {
     static void testRig(Survivor id);
     Survivor identity=Survivor::Flux;
+    CharacterFile custom;
     float impactAge=2, hitSide=1, hitFront=1;
     bool lowHit=false, fatal=false;
     Weapon equipped=Weapon::None;
@@ -60,7 +62,16 @@ class Walker {
     std::vector<Vector3> pose, normals;
 public:
     Survivor survivor() const { return identity; }
-    void select(Survivor id) { identity=id; }
+    void select(Survivor id) { identity=id; custom.reset(); }
+    void select(CharacterFile file) { identity=Survivor::Flux; custom=file; }
+    CharacterFile characterFile() const { return custom; }
+    const char* name() const { return custom?"Custom":survivorName(identity); }
+    void restart() {
+        Walker fresh;
+        fresh.identity=identity;
+        fresh.custom=custom;
+        *this=std::move(fresh);
+    }
     float stature() const;
     static constexpr float fallDuration=1.35f;
     void takeHit(Point attackerOffset,bool low,bool lethal);

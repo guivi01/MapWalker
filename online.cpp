@@ -159,6 +159,14 @@ void Online::leave(Encounter& game) {
     game.allies={};
     game.team=game.guest=false;
 }
+array<float,4> Online::distances(Point player) const {
+    array<float,4> result{};
+    for(int i=0;i<4;i++) {
+        const auto& p=peers[i];
+        result[i]=p.ready && p.avatar.round==round?gap(p.avatar.position-player):INFINITY;
+    }
+    return result;
+}
 int Online::count() const {
     int n=connected()?1:0;
     for(auto& peer:peers) if(peer.connected) ++n;
@@ -302,7 +310,9 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
         auto delta=(a.position-ally.position)*(1-expf(-25*dt));
         ally.position=ally.position+delta;
         Point pos=ally.position;
-        w.select(a.skin);
+        auto custom=relay->character(i,peer.serial);
+        if(custom && a.skin==Survivor::Flux) w.select(custom);
+        else w.select(a.skin);
         if(game.owns(a.weapon)) w.equip(a.weapon);
         if(game.dead()) w.takeHit({0,1},false,true);
         if(peer.seenCollect!=a.collect) {
@@ -358,7 +368,7 @@ void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point
         packet.number(longitude);
         state(packet,game,clock);
     }
-    relay->publish(move(packet.data));
+    relay->publish(move(packet.data),walker.characterFile());
 }
 
 void Online::labels(const MapStream& map,const Encounter& game,Camera camera,Point player) const {
@@ -372,7 +382,7 @@ void Online::labels(const MapStream& map,const Encounter& game,Camera camera,Poi
            (top.z-camera.position.z)*(camera.target.z-camera.position.z)<=0) continue;
         auto at=GetWorldToScreen(top,camera);
         if(!(at.x>=0 && at.y>=0 && at.x<GetScreenWidth() && at.y<GetScreenHeight())) continue;
-        auto name=TextFormat("P%d  %s",i+1,survivorName(ally.walker.survivor()));
+        auto name=TextFormat("P%d  %s",i+1,ally.walker.name());
         int width=MeasureText(name,16);
         DrawRectangle(int(at.x)-width/2-6,int(at.y)-4,width+12,24,{17,30,37,225});
         DrawText(name,int(at.x)-width/2,int(at.y),16,SKYBLUE);
@@ -380,7 +390,7 @@ void Online::labels(const MapStream& map,const Encounter& game,Camera camera,Poi
 }
 
 // Integration check using the same transport, poses and encounter logic as play.
-void testOnline() {
+void testOnline(const char* sample) {
     constexpr auto endpoint="http://127.0.0.1:8787";
     MapStream map(demo());
     Online host,guest;
@@ -425,6 +435,13 @@ void testOnline() {
         return host.count()==2 && guest.count()==2 && game.allies[1].present &&
             game.allies[1].walker.survivor()==Survivor::Vex && remote.minuteOfDay()==642 &&
             copy.packs[int(Encounter::Supply::Pistol)].position.has_value();
+    });
+    require(host.voiceAvailable() && guest.voiceAvailable());
+    const string pcm(1280,'x');
+    guest.audio(pcm);
+    until("Proximity audio delivery",[&] {
+        tick();
+        return host.audio({})[1]==pcm;
     });
     host.running=true;
     guest.collect(copy,map,b);
@@ -480,10 +497,38 @@ void testOnline() {
             copy.level==1 && copy.packs[int(Encounter::Supply::BBGun)].position &&
             !copy.packs[int(Encounter::Supply::Pistol)].position && !copy.packs[crate].position;
     });
+    if(sample) {
+        auto file=loadCharacter(sample);
+        one.select(file);
+        two.select(file);
+        until("Custom characters in both directions",[&] {
+            tick();
+            auto first=copy.allies[0].walker.characterFile();
+            auto second=game.allies[1].walker.characterFile();
+            return first && second && characterBytes(first)==characterBytes(file) &&
+                   characterBytes(second)==characterBytes(file);
+        });
+        one.select(Survivor::Flux);
+        until("Restore default character",[&] {
+            tick();
+            return !copy.allies[0].walker.characterFile();
+        });
+        one.select(file);
+        host.publish(game,clock,one,a,mouse,false);
+    }
     guest.leave(copy);
     until("Guest departure",[&] { host.poll(game,clock); return host.count()==1; });
     guest.connect(endpoint,host.code);
     until("Rejoin",[&] { guest.poll(copy,remote); return guest.offered; });
+    if(sample) {
+        two=Walker{};
+        guest.begin(map,b,copy);
+        until("Late join receives character",[&] {
+            tick();
+            require(!game.allies[1].walker.characterFile());
+            return copy.allies[0].walker.characterFile()!=nullptr && game.allies[1].present;
+        });
+    }
     host.leave(game);
     until("Room closure",[&] {
         try { guest.poll(copy,remote); }

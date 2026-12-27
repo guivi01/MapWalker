@@ -4,11 +4,23 @@ MapWalker opens at Catedral de La Laguna. Choose Character to pick
 a survivor, then Play La Laguna to start. Press Esc during loading
 to skip to the offline district if you prefer.
 
+Drop one .mwc file onto the Character screen to preview a custom survivor.
+In co-op the selected .mwc is shared automatically with the entire room.
+See CharacterKit/CharacterKit.txt beside the game for Blender instructions.
+
+On startup, MapWalker checks mapwalker.guivi.one for updates. Choose
+Download & install to open Windows Setup after verification, or Later
+to keep playing. Reopen the game from Start after installation.
+
 Move with W A S D. Hold Shift to run. Aim with the mouse and left-click
 to attack. Press F to collect supplies and use the number keys to equip
 weapons. Press V to switch between overhead and first-person views.
 In overhead view use Q and E to rotate and the wheel to zoom.
 Press M or Esc for the menu. Close the window to quit.
+
+In co-op hold T to speak to nearby players. Voices fade to silence at
+25 metres. Press F8 to select devices, test your microphone and speakers
+or switch to muted or open mic. Use headphones to avoid echo.
 
 Start with fists and look for the BB gun and bat. Gold rings mark new
 weapons on the radar. Missed weapons return in later levels. The pistol
@@ -30,7 +42,7 @@ Click Create private room, then Copy invite.
 The host shares the map location with the relay and the other players.
 Use a trusted relay and share the invite privately. A match supports
 four players within one 500 m district, with shared health, weapons
-and spare ammo. Each player loads their own guns. All players need matching 1.5.0 clients.
+and spare ammo. Each player loads their own guns. All players need matching 1.7.0 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map

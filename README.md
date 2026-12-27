@@ -1,4 +1,4 @@
-# MapWalker 1.5.0
+# MapWalker 1.7.0
 
 [Play online](#online-co-op) · [Architecture](#how-multiplayer-works) · [Deploy the relay](#deploy-the-linux-relay) · [Publish the MSI](#build-and-publish-the-windows-client)
 
@@ -8,13 +8,17 @@ In the default overhead view, your character faces the mouse cursor while you mo
 
 Press **V** during play to switch to first person. Move the mouse to turn and look up or down. **W/S** move forward and back, **A/D** strafe, and **Shift** runs. Aim with the centre crosshair and left-click to attack. You can move while firing. **F** collects supplies and **1–9** select weapons. **Esc** or **M** opens the menu and releases the mouse. Press **V** again to restore the previous overhead angle and zoom.
 
-In overhead view, rotate with Q/E and zoom with the wheel. Press C to toggle a close-up of Flux. Use Q/E to see the outfit from different angles. The 24-hour clock above the radar starts at 09:00. One real second advances one game minute during active play. Tap `[` to rewind 15 minutes or `]` to advance 15 minutes. Hold either key to move three game hours per second after a short delay. The clock pauses in the menu, while the game is unfocused and after victory or defeat. Changing the time affects lighting and leaves combat speed unchanged. Press M to open the menu and Escape to toggle it. Close the window to quit. Closing the game waits for pending requests. A map request can take 40 seconds, plus one lighter retry after HTTP 502 or 504.
+In overhead view, rotate with Q/E and zoom with the wheel. Press C to toggle a close-up of Flux. Use Q/E to see the outfit from different angles. The clock above the radar follows local time when live daylight data is available. Press either bracket key to switch to manual time and F9 to return to local time. The offline clock starts at 09:00. In manual or offline mode one real second advances one game minute during active play. Tap `[` to rewind 15 minutes or `]` to advance 15 minutes. Hold either key to move three game hours per second after a short delay. The accelerated clock pauses in the menu, while the game is unfocused and after victory or defeat. Changing the time affects lighting and leaves combat speed unchanged. Press M to open the menu and Escape to toggle it. Close the window to quit. Closing the game waits for pending requests. A map request can take 40 seconds, plus one lighter retry after HTTP 502 or 504.
 
 In third person, foreground buildings automatically disappear when they block the area around your character. Zooming out widens the clear area to a maximum of six metres on each side. Slate-grey footprints mark the ground where hidden buildings still block movement. Walkable passages stay clear. Hidden buildings still block shots and cast shadows. Run `MapWalker --smoke alley` to preview the effect in a narrow gap.
 
+## Windows updates
+
+Install 1.7.0 manually if you have a version older than 1.6.0. Each launch checks `https://mapwalker.guivi.one/downloads/latest.txt` in the background, even with a custom multiplayer relay. If a newer release is available, the location menu offers **Download & install** or **Later**. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
+
 ## Online co-op
 
-Use matching MapWalker 1.5.0 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
+Use matching MapWalker 1.7.0 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
 
 1. Choose a character. The host chooses a location, then presses **M** and selects **Online**. The default host location is Catedral de La Laguna. Choose Offline district for a match without geographic data.
 2. The host clicks **Create private room**, then **Copy invite**. This starts a fresh team game on the current district and shares its location with the relay and guests. The default relay is `mapwalker.guivi.one`. Change **Relay server** or set `MAPWALKER_SERVER` to use another relay.
@@ -22,6 +26,26 @@ Use matching MapWalker 1.5.0 clients and a running [Linux relay](server/README.m
 4. Once the lobby shows everyone ready, the host selects **Start match**. Up to four survivors share team HP, weapon unlocks, ammunition, supplies and zombie waves. The host controls time and can press **R** to restart after defeat or victory.
 
 The match stays within one 500 m district. Press **M** to return to the room, copy the invite or leave. The match continues while the menu is open. The host must stay connected. Leaving ends your participation and returns you to solo play. There is no public matchmaking.
+
+## Proximity voice on Windows
+
+Hold **T** during a co-op match to speak. Nearby players hear full volume within
+two metres. Voices get quieter as you move apart and fall silent at 25 metres.
+The HUD shows your mic status. Menus and loss of game focus pause transmission.
+
+Open **Sound** from the map or room menu, or press **F8**. Use the arrows to
+choose a microphone and speakers. Speak while adjusting input gain and watch
+the level meter. Lower the gain if it peaks. **Test mic** records three seconds
+in memory and plays them back locally. **Test speakers** plays a short tone.
+Voice volume adjusts both tests and incoming voices. Use **Refresh** after
+connecting a headset. Choose muted, push-to-talk or open mic, then close with
+**Done** or **Esc** to save to `%LOCALAPPDATA%/MapWalker-voice.txt`.
+Use headphones with open mic to avoid echo.
+
+Both players need voice-capable clients and a [voice relay](server/README.md).
+The relay can read audio and forwards it only to nearby players in the same
+round based on reported positions. Use a trusted relay. Older relays support
+gameplay with voice unavailable.
 
 ## How multiplayer works
 
@@ -57,9 +81,9 @@ sequenceDiagram
     G->>R: POST /v1/join with code
     R-->>G: Guest ticket
     loop While connected
-        H->>R: POST /v1/sync with ticket and match state
+        H->>R: POST /v1/sync or /v1/talk with ticket and match state
         R-->>H: Latest guest updates
-        G->>R: POST /v1/sync with ticket and player actions
+        G->>R: POST /v1/sync or /v1/talk with ticket and player actions
         R-->>G: Latest host and other player updates
     end
     H->>R: POST /v1/leave closes room
@@ -106,11 +130,16 @@ From Windows, verify the public relay with an intentionally invalid room code.
 curl.exe -i --data-binary '0000000000' https://mapwalker.guivi.one/v1/join
 ```
 
-Expect HTTP 404 with an empty body and the `X-MapWalker-Relay: 1.5.0` response header. For an end-to-end check, create a private room, join from a second client and start a match. See [relay checks](server/README.md#checks) for local automated tests.
+Expect HTTP 404 with an empty body and the `X-MapWalker-Relay: 1.7.0` response header. For an end-to-end check, create a private room, join from a second client and start a match. See [relay checks](server/README.md#checks) for local automated tests.
 
 ### Updating the relay
 
-Schedule relay restarts between matches. For a Python or Dockerfile update, use the same PowerShell variables and run from the repository root.
+Schedule relay restarts between matches. For character sharing, merge the separate
+`/v1/character` proxy route (65588 bytes) and the relay memory and process limits
+from [compose.yaml](server/compose.yaml) before rebuilding. See the
+[relay upgrade notes](server/README.md) for capacity and verification. For the voice upgrade, first merge
+`/v1/talk` and the 13037-byte request limit from [Caddyfile](server/Caddyfile)
+into the live proxy and restart the HTTPS service. For a Python or Dockerfile update, use the same PowerShell variables and run from the repository root.
 
 ```powershell
 scp -i $Key server/relay.py server/Dockerfile server/test_relay.py "$($Target):mapwalker/"
@@ -124,24 +153,45 @@ Preserve `.env`, `downloads/` and `compose.override.yaml`. Merge any proxy chang
 Follow the [Windows build prerequisites](installer/README.md#rebuild). From the repository root in PowerShell 7, use the same `$Key` and `$Target` as above. The publisher requires a trusted SSH host entry and a remote user with noninteractive sudo access to Docker.
 
 ```powershell
-$Version = '1.5.0'
+$Version = '1.7.0'
 ./installer/Build.ps1 -Version $Version
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target -CheckOnly
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
 ```
 
-1. **Build** creates `build/dist/MapWalker-1.5.0-x64.msi`. The MSI is unsigned. Use a new three-part version for each release and keep the WiX upgrade code unchanged.
-2. **CheckOnly** confirms the local file and remote configuration without uploading. The publisher targets the MapWalker deployment and verifies downloads on `mapwalker.guivi.one` even when SSH uses an IP address.
+1. **Build** creates `build/dist/MapWalker-1.7.0-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
+2. **CheckOnly** signs the version, byte count and SHA-256 with the Windows user key `MapWalker.UpdateSigning.v1`, verifies them with the built client and confirms the local file and remote configuration without uploading. The publisher targets the MapWalker deployment and verifies downloads on `mapwalker.guivi.one` even when SSH uses an IP address.
 3. **Publish** uploads the MSI to a temporary file over SCP and checks its SHA-256 on the VM. The first run backs up the Caddyfile, adds a download route and mounts `$HOME/mapwalker/downloads` read-only in Caddy. Run the first publish between games because Caddy may briefly restart. The script stops for manual review if a Compose override already exists before setup.
 4. **Verify and share** only after the script prints `Verified download`. It downloads the public MSI over HTTPS and compares its SHA-256 with the local build. Anyone with the URL can download it. Older versions remain available under their own filenames.
 
-The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.5.0-x64.msi`. A Git tag alone does not upload an installer.
+The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.7.0-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Test with `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
 
 ## Loading a map
 
 The animated route appears while MapWalker loads Catedral de La Laguna from the cache or downloads the map. Press **Esc** during startup to skip to the offline district. MapWalker also falls back to that district if the map fails to load. After you choose a location, the menu shows its name, elapsed time and current loading stage. The moving dot indicates activity. It can repeat while a download is pending. Press **Esc** or choose **Resume** to keep playing on the current map while the new one loads. A smaller indicator stays visible until the game switches maps or reports an error.
 
 Run `MapWalker --smoke default` to preview the default starting view. Run `MapWalker --smoke loading` in an empty directory to capture startup, loading and entry into the offline district as `startup.png`, `loading.png` and `loaded.png`.
+
+## Live weather
+
+Set `OPENWEATHERMAP_API_KEY` before starting MapWalker or put the key alone on the first line of `openweathermap.key` in the working directory. The environment variable takes priority. Git ignores the project root copy. Keep the key out of distributed builds. Restart after changing the key.
+
+On geographic maps the upper-left panel shows current conditions and Celsius temperature from [OpenWeather](https://openweathermap.org/api/current). The game sends the player's map coordinates over HTTPS when play starts, then every ten real minutes or after moving two kilometres from the last lookup. Cloud cover changes the sky, direct light and shadows. Wind carries clouds, rain and snow. Reduced visibility adds distance fog. Rain darkens surfaces. Snow builds up in patches on ground and roofs, with less settling on steep slopes. Moderate snowfall at or below freezing covers level ground in about two minutes of play. Snow remains after the flakes stop and melts above 0 C, faster on roofs and in warm rain. Full ground cover melts in about three minutes at 4 C. This visual layer follows the player across streamed map sections and resets when loading a district or restarting the application. Run `MapWalker --smoke snow` in a scratch folder to capture six stages from fresh snowfall through thaw. Changing the game clock does not fetch historical weather. Without a key the game omits the weather display and makes no weather requests.
+
+Players and upright zombies leave alternating footprints in snow. Zombies take shorter, wider steps. Tracks remain while the snow is undisturbed. Moderate snowfall fills a fresh print in about 30 seconds, even at full ground cover. Melting snow reveals the underlying ground. The game retains up to 2,048 prints per encounter and draws nearby tracks. Run `MapWalker --smoke footprints` in a scratch folder to capture fresh, partly covered and buried tracks.
+
+From the project root, run `./build/Release/MapWalker.exe --weather 28.488871 -16.316197` to test La Laguna without opening the game. If the HUD says "Check API key", verify that the key is active and has access to Current Weather Data. Temporary connection errors show "Unavailable" and retry after two minutes.
+
+## Custom Blender characters
+
+Open **Character** and drag a single .mwc file onto the window. **Space** toggles walking, **left Shift** previews running while walking, and **Tab** switches between the import and the roster. Confirm with **Enter** or cancel with **Esc**. One import is held in memory per session. In co-op the selected .mwc is shared automatically with all room members, including late joiners. The original Blender project and filename stay local. Other players see Flux until their game has validated the character, or if their game or relay lacks character sharing. Only use models you are comfortable sharing.
+
+Use the **CharacterKit** folder beside the executable or [follow the creator guide](assets/CharacterKit.txt). Save a copy of [Flux.blend](assets/Flux.blend), edit the meshes and animate the joints. Run [export_character.py](assets/export_character.py) in Blender to create the shareable file. Both the exporter and the game check the standing model and every animation frame. The standing height range is 1.60-2.20 m. The game uses custom cycles for forward unarmed movement in third person and its own rig for combat and other poses.
+
+For a regression check, run these commands from the repository root with Blender on PATH.
+
+    blender --background --disable-autoexec assets/Flux.blend --python-exit-code 1 --python assets/export_character.py -- build/Flux.mwc
+    python assets/test_character.py build/Release/MapWalker.exe build/Flux.mwc
 
 ## Choose a character
 
@@ -332,7 +382,7 @@ Run `MapWalker --fetch 48.853 2.3499` to see counts of rendered sections, tagged
 
 The desktop GLSL 3.30 shaders in lighting.cpp generate stone, brick, plaster, timber, concrete, slate, terracotta, standing-seam metal and glass finishes in metres. Material selection uses mapped tags when available and architectural defaults elsewhere. These are generated textures, so the game needs no imagery downloads.
 
-The game clock drives the light direction, elevation and colour. Dawn and dusk fall around 06:00 and 18:00 in every location. Moonlight, cool shadows and scattered warm windows keep night scenes visible. Run `MapWalker --smoke night` to preview the radar and lighting at 22:00. A 3072 by 3072 filtered depth map captures building shells, trees and the player. Hidden building sections continue casting shadows when the camera cuts them away. Window and trim panels receive light but do not cast individual shadows. Shadow detail decreases as the camera zooms out. If shader or depth target initialisation fails, the game logs a warning and uses a screen tint for nightfall.
+The game clock drives light direction, elevation and colour. With live data, the clock uses the location's UTC offset and the sun follows its sunrise and sunset times. Without those fields, dawn and dusk fall around 06:00 and 18:00. In co-op the host controls the clock and each client fetches weather locally. Moonlight, cool shadows and scattered warm windows keep night scenes visible. Run `MapWalker --smoke weather` in a scratch folder to capture first-person and overhead pairs for clear skies, clouds, rain, snow, fog, dusk and a rainy night (weather-0.png through weather-13.png). Run `MapWalker --smoke night` to preview the radar and lighting at 22:00. A 3072 by 3072 filtered depth map captures building shells, trees and the player. Hidden building sections continue casting shadows when the camera cuts them away. Window and trim panels receive light but do not cast individual shadows. Shadow detail decreases as the camera zooms out. If shader or depth target initialisation fails, the game logs a warning and uses a screen tint for nightfall.
 
 ## Landscape
 

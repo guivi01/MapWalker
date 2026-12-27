@@ -31,7 +31,7 @@ class Online {
     float pickupTime=0;
     void state(Packet&,Encounter&,GameClock&);
     void decode(const std::string&,Encounter&,GameClock&);
-    friend void testOnline();
+    friend void testOnline(const char*);
 public:
     std::string code;
     bool geographic=false,offered=false,ready=false,running=false;
@@ -40,6 +40,9 @@ public:
     bool connected() const { return seat>=0; }
     bool host() const { return seat==0; }
     bool busy() const { return bool(relay); }
+    bool voiceAvailable() const { return relay && relay->voiceAvailable; }
+    std::array<std::string,4> audio(const std::string& samples) { return relay->audio(samples); }
+    std::array<float,4> distances(Point player) const;
     int count() const;
     int readyCount() const;
     void connect(const std::string& address,const std::string& invite);
@@ -53,4 +56,4 @@ public:
     void publish(Encounter&,GameClock&,const Walker&,Point,const MouseLook&,bool eyes);
     void labels(const MapStream&,const Encounter&,Camera,Point) const;
 };
-void testOnline();
+void testOnline(const char* sample=nullptr);

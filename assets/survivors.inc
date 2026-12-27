@@ -1109,6 +1109,7 @@ struct Outfit {
         loft(1,0x393034,{{1864,0,-11,116,130},{1890,0,-4,110,128},
             {1918,0,-5,88,103},{1936,0,-5,58,68},{1943,0,-5,24,31}},32);
     }
+    Outfit()=default;
     explicit Outfit(Survivor id) {
         using S=Survivor;
         if(id==S::Flux) {

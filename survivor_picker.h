@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string>
 
 // A separate walker keeps selection previews independent of the paused run.
 class SurvivorPicker {
@@ -10,6 +11,9 @@ class SurvivorPicker {
     std::array<RenderTexture2D,count> portraits{};
     RenderTexture2D stage{};
     Walker model;
+    CharacterFile imported;
+    std::string error;
+    bool custom=false;
     int choice=0;
     float angle=.32f;
     bool walking=false;
@@ -35,8 +39,11 @@ class SurvivorPicker {
     }
 public:
     bool active=false;
-    void open(Survivor current) {
+    void open(Survivor current,CharacterFile selected={}) {
         active=true;
+        error.clear();
+        custom=bool(selected);
+        if(selected) imported=selected;
         choice=int(current);
         model=Walker{};
         angle=.32f;
@@ -91,42 +98,61 @@ public:
         int hover=-1;
         for(int i=0;i<count;i++) if(CheckCollisionPointRec(GetMousePosition(),rect(i))) hover=i;
         bool click=IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-        if(click && hover>=0) choice=hover;
+        if(click && hover>=0) { choice=hover; custom=false; }
         int step=IsKeyPressed(KEY_RIGHT)-IsKeyPressed(KEY_LEFT)+4*(IsKeyPressed(KEY_DOWN)-IsKeyPressed(KEY_UP));
+        if(step) custom=false;
         choice=(choice+step+count)%count;
+        Rectangle slot{float(x+cell*2),float(y-52),float(cell*2-8),36};
+        bool overSlot=CheckCollisionPointRec(GetMousePosition(),slot);
+        if(imported && (IsKeyPressed(KEY_TAB) || (click && overSlot))) custom=!custom;
+        if(IsFileDropped()) {
+            auto files=LoadDroppedFiles();
+            try {
+                if(files.count!=1) throw std::runtime_error("Drop one .mwc file at a time");
+                imported=loadCharacter(files.paths[0]);
+                custom=true;
+                error.clear();
+            } catch(const std::exception& e) { error=e.what(); }
+            UnloadDroppedFiles(files);
+        }
         if(IsKeyPressed(KEY_SPACE)) walking=!walking;
         float dt=std::min(.05f,GetFrameTime());
         angle+=dt*2.3f*(IsKeyDown(KEY_E)-IsKeyDown(KEY_Q));
         Point face{sinf(angle),cosf(angle)};
-        float stride=walking?Walker::walkSpeed*dt:0;
-        model.select(Survivor(choice));
+        float stride=walking?(IsKeyDown(KEY_LEFT_SHIFT)?Walker::runSpeed:Walker::walkSpeed)*dt:0;
+        if(custom) model.select(imported);
+        else model.select(Survivor(choice));
         model.update({},face.x*stride,face.z*stride,dt,0,0,face);
         capture(stage,false);
         BeginDrawing();
         ClearBackground(backdrop);
-        DrawText("Choose your character",x,y-55,30,text);
+        DrawText("Character",x,y-49,26,text);
+        DrawRectangleRounded(slot,.25f,6,custom?accent:overSlot?muted:tile);
+        centered(imported?"Custom  [Tab]":"Drop .mwc here",x+cell*3-4,y-43,16,custom?backdrop:text);
         int size=cell<135?16:19;
         for(int i=0;i<count;i++) {
             auto r=rect(i);
-            bool selected=i==choice;
+            bool selected=!custom && i==choice;
             DrawRectangleRounded(r,.11f,6,selected?accent:i==hover?Color{65,93,104,255}:tile);
             int middle=int(r.x+r.width/2);
             float ph=r.height-size-13,pw=ph*1.125f;
             show(portraits[i],{middle-pw/2,r.y+4,pw,ph});
             centered(survivorName(Survivor(i)),middle,int(r.y+r.height-size-5),size,selected?backdrop:text);
         }
-        centered(survivorName(model.survivor()),cx,y-53,27,accent);
+        centered(model.name(),cx,y-53,27,accent);
         float sh=cell*3.3f;
         DrawEllipse(cx,int(y+sh*.94f),cell*.63f,cell*.098f,{10,23,32,255});
         show(stage,{cx-sh/3,y+0.f,sh*2/3,sh});
-        centered(walking?"Space   Stop":"Space   Walk",cx,int(y+cell*3.31f),16,muted);
+        centered(walking?"Space stop / Shift run":"Space   Walk",cx,int(y+cell*3.31f),16,muted);
         Rectangle apply{float(cx-cell+10),float(y+cell*4-49),float(2*cell-20),41};
         bool over=CheckCollisionPointRec(GetMousePosition(),apply);
         DrawRectangleRounded(apply,.24f,6,over?text:accent);
         centered("Select   [Enter]",cx,int(apply.y+11),18,backdrop);
-        DrawText("Arrows   Browse       Q / E   Rotate       Esc   Back",x,y+cell*4+12,16,muted);
+        if(error.empty()) DrawText("Arrows   Browse       Q / E   Rotate       Esc   Back       Drop .mwc to import",x,y+cell*4+12,16,muted);
+        else DrawText(error.c_str(),x,y+cell*4+12,16,{255,155,128,255});
         if((over && click) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
-            player.select(model.survivor());
+            if(custom) player.select(imported);
+            else player.select(model.survivor());
             active=false;
         } else if(IsKeyPressed(KEY_ESCAPE)) active=false;
         EndDrawing();

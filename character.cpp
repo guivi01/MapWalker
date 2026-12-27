@@ -6,6 +6,9 @@
 #include <cmath>
 #include <stdexcept>
 #include <string>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 
 namespace {
 struct FluxVertex { short x,y,z; unsigned short joint; signed char nx,ny,nz; };
@@ -181,6 +184,104 @@ Strike selectStrike(bool low,int roll) {
     if(low) return roll%2?Strike::RightStomp:Strike::LeftStomp;
     return standing[roll];
 }
+}
+
+// MWC1 is a fixed-layout little-endian mesh and sampled in-place gait.
+// No native structure padding, external references or executable content.
+struct CustomCharacter {
+    std::string source;
+    Outfit mesh;
+    std::vector<Vector3> samples;
+    Vector3 sample(size_t vertex,float phase,float run) const {
+        size_t n=mesh.verts.size();
+        float frame=phase*24;
+        int a=int(frame)%24,b=(a+1)%24;
+        auto loop=[&](size_t start) {
+            return Vector3Lerp(samples[(start+a)*n+vertex],samples[(start+b)*n+vertex],frame-int(frame));
+        };
+        return samples.size()==24*n?loop(0):Vector3Lerp(loop(0),loop(24),run);
+    }
+};
+
+CharacterFile loadCharacter(const char* path) {
+    namespace fs=std::filesystem;
+    auto file=fs::u8path(path);
+    if(!IsFileExtension(path,".mwc")) throw std::runtime_error("Drop a .mwc character file");
+    std::error_code ec;
+    if(!fs::is_regular_file(file,ec)) throw std::runtime_error("Cannot open character");
+    std::ifstream input(file,std::ios::binary|std::ios::ate);
+    auto length=input.tellg();
+    if(length<16 || length>5000000) throw std::runtime_error("Invalid character file size");
+    std::string bytes(static_cast<size_t>(length),'\0');
+    if(!input.seekg(0).read(bytes.data(),bytes.size())) throw std::runtime_error("Invalid character file");
+    return decodeCharacter(std::move(bytes));
+}
+
+const std::string& characterBytes(const CharacterFile& file) { return file->source; }
+
+CharacterFile decodeCharacter(std::string bytes) {
+    if(bytes.size()<16 || bytes.size()>5000000 || std::memcmp(bytes.data(),"MWC1",4))
+        throw std::runtime_error("Invalid character file");
+    size_t cursor=4;
+    auto byte=[&]() -> unsigned { return static_cast<unsigned char>(bytes[cursor++]); };
+    auto word=[&]() { unsigned lo=byte(); return lo+(byte()<<8); };
+    auto number=[&]() { unsigned lo=word(); return lo+(word()<<16); };
+    unsigned n=number(),facesCount=number(),frames=number();
+    if(!n || n>16000 || !facesCount || facesCount>30000 || (frames!=24 && frames!=48) ||
+       bytes.size()!=16+n*(7+frames*6)+facesCount*9)
+        throw std::runtime_error("Invalid mesh or animation length");
+
+    struct Bounds {
+        int left=32767,right=-32768,bottom=32767,top=-32768,back=32767,front=-32768;
+        void add(int x,int y,int z) {
+            left=std::min(left,x); right=std::max(right,x);
+            bottom=std::min(bottom,y); top=std::max(top,y);
+            back=std::min(back,z); front=std::max(front,z);
+        }
+        void check(bool moving) const {
+            int w=right-left,h=top-bottom,d=front-back,limit=moving?1050:500;
+            if(w<300 || w>1200 || h<(moving?1400:1600) || h>2200 ||
+               d<150 || d>(moving?1900:900) || left< -650 || right>650 ||
+               bottom< -30 || bottom>(moving?300:30) || top>2300 || back< -limit || front>limit)
+                throw std::runtime_error(moving?"Movement outside size limits":"Check size and centre of standing model");
+        }
+    };
+    auto result=std::make_shared<CustomCharacter>();
+    auto& mesh=result->mesh;
+    Bounds rest;
+    auto coord=[&]() { return short(int(word()^32768u)-32768); };
+    for(unsigned i=0;i<n;i++) {
+        FluxVertex v{coord(),coord(),coord(),static_cast<unsigned short>(byte()),0,0,0};
+        if(v.joint>=14) throw std::runtime_error("Unknown body joint");
+        rest.add(v.x,v.y,v.z);
+        mesh.verts.push_back(v);
+    }
+    rest.check(false);
+    unsigned joints=0;
+    std::vector<bool> used(n);
+    for(unsigned i=0;i<facesCount;i++) {
+        unsigned a=word(),b=word(),c=word(),r=byte(),g=byte(),blue=byte();
+        if(a>=n || b>=n || c>=n || a==b || b==c || a==c ||
+           mesh.verts[a].joint!=mesh.verts[b].joint || mesh.verts[a].joint!=mesh.verts[c].joint)
+            throw std::runtime_error("Invalid body triangle");
+        joints|=1u<<mesh.verts[a].joint;
+        used[a]=used[b]=used[c]=true;
+        mesh.tris.push_back({(unsigned short)a,(unsigned short)b,(unsigned short)c,(r<<16)|(g<<8)|blue});
+    }
+    if((joints&4095)!=4095 || std::find(used.begin(),used.end(),false)!=used.end())
+        throw std::runtime_error("Missing body parts or unused vertices");
+    result->samples.reserve(n*frames);
+    for(unsigned f=0;f<frames;f++) {
+        Bounds bounds;
+        for(unsigned i=0;i<n;i++) {
+            int x=coord(),y=coord(),z=coord();
+            bounds.add(x,y,z);
+            result->samples.push_back({x*.001f,y*.001f,z*.001f});
+        }
+        bounds.check(true);
+    }
+    result->source=std::move(bytes);
+    return result;
 }
 
 const char* survivorName(Survivor id) { return looks[int(id)].name; }
@@ -605,7 +706,11 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
     }
     pose.clear();
     normals.clear();
-    for(auto v:outfit(identity).verts) {
+    const auto& body=custom?custom->mesh:outfit(identity);
+    // Keep the procedural rig for weapon grips, reactions and strafing.
+    float gait=custom && !firstPerson && !armed && !attacking() && !reacting()
+        ? motion*ramp(along,.55f,.95f)*(1-guardBlend) : 0;
+    for(auto v:body.verts) {
         int id=v.joint;
         auto j=joints[id];
         float x=.001f*v.x, restY=.001f*v.y;
@@ -667,6 +772,12 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
         float wx=base.x+c*shift+ca*x+sa*z, wz=base.z-s*shift+ca*z-sa*x;
         y=heightAt(y);
         if(fatal) y=std::max(.008f,y)+floorY(wx,wz);
+        if(gait>0) {
+            auto p=custom->sample(pose.size(),phase,run);
+            wx=Lerp(wx,base.x+c*p.x+s*p.z,gait);
+            wz=Lerp(wz,base.z+c*p.z-s*p.x,gait);
+            y=Lerp(y,p.y,gait);
+        }
         pose.push_back({wx,base.y+y,wz});
     }
 }
@@ -676,7 +787,7 @@ void Walker::draw(bool shadowPass,bool studio,const Matrix* hands) const {
         rlPushMatrix();
         rlMultMatrixf(MatrixToFloat(*hands));
     }
-    const auto& model=outfit(identity);
+    const auto& model=custom?custom->mesh:outfit(identity);
     rlBegin(RL_TRIANGLES);
     rlTexCoord2f(2,0); // Plain material
     for(auto f:model.tris) {

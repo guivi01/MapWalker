@@ -1,10 +1,13 @@
 # Run against a configured Visual Studio x64 build.
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.5.0',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '',
     [string]$Build = (Join-Path $PSScriptRoot '../build'),
     [string]$Packages = (Join-Path $HOME '.nuget/packages')
 )
 $ErrorActionPreference = 'Stop'
+$clientVersion = (Select-String -Path "$PSScriptRoot/../version.h" -Pattern '^#define MAPWALKER_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"').Matches[0].Groups[1].Value
+if (!$Version) { $Version = $clientVersion }
+if ($Version -ne $clientVersion) { throw 'Update version.h before building a new MSI version.' }
 $Build = (Resolve-Path -LiteralPath $Build).Path
 $release = Join-Path $Build 'Release'
 $wix = Join-Path $Packages 'wixtoolset.sdk/6.0.1/tools/net472/x64/wix.exe'
@@ -48,6 +51,10 @@ $raylib = Split-Path (Split-Path $cache.RAYLIB_LIB)
 Copy-Item -LiteralPath "$raylib/LICENSE" -Destination "$payload/licenses/raylib.txt"
 Copy-Item -LiteralPath "$release/LICENSE" -Destination "$payload/licenses/ONNX-Runtime.txt"
 Copy-Item -LiteralPath "$release/ThirdPartyNotices.txt","$release/CLIP-LICENSE" -Destination "$payload/licenses"
+New-Item -ItemType Directory -Path "$payload/CharacterKit" | Out-Null
+foreach ($file in 'Flux.blend','export_character.py','CharacterKit.txt') {
+    Copy-Item -LiteralPath "$release/CharacterKit/$file" -Destination "$payload/CharacterKit"
+}
 Copy-Item -LiteralPath "$PSScriptRoot/QuickStart.txt","$PSScriptRoot/../README.md" -Destination $payload
 New-Item -ItemType Directory -Path "$payload/server" | Out-Null
 Copy-Item -LiteralPath "$PSScriptRoot/../server/README.md" -Destination "$payload/server"

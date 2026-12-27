@@ -1,8 +1,14 @@
 #include "navigation.h"
+#include "weather.h"
+#include "version.h"
+#ifdef _WIN32
+#include "update.h"
+#endif
 #include "facades.h"
 #include "architecture.h"
 #include "encounter.h"
 #include "online.h"
+#include "voice.h"
 #include "zombies.h"
 #include "character.h"
 #include "survivor_picker.h"
@@ -416,6 +422,58 @@ static bool button(int x,int y,int width,const char* label) {
     DrawText(label,x+10,y+20-font/2,font,ink);
     return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
+#ifdef _WIN32
+// Only show offers on the location menu. Keep the world paused during setup.
+static bool updatePrompt(const updates::Release& release,bool preview=false) {
+    atomic<bool> cancel{false};
+    atomic<size_t> received{0};
+    future<void> download;
+    string error;
+    bool ready=false;
+    while(!WindowShouldClose()) {
+        if(download.valid() && download.wait_for(chrono::seconds(0))==future_status::ready) {
+            try { download.get(); return true; }
+            catch(const exception& e) {
+                if(cancel) return false;
+                error=e.what();
+            }
+        }
+        int x=GetScreenWidth()/2-270,y=GetScreenHeight()/2-138;
+        BeginDrawing();
+        ClearBackground({15,30,40,255});
+        DrawRectangleRounded({float(x),float(y),540,276},.09f,8,ink);
+        x+=26;
+        DrawText("MAPWALKER    /    UPDATE",x,y+24,16,mint);
+        DrawText(TextFormat("Version %s available",release.version.c_str()),x,y+58,30,paper);
+        DrawText(TextFormat("Installed   " MAPWALKER_VERSION "      |      Download   %.1f MB",release.bytes/1e6),x,y+104,18,paper);
+        bool escape=IsKeyPressed(KEY_ESCAPE);
+        bool dismissed=false;
+        if(download.valid()) {
+            float fraction=float(received.load())/release.bytes;
+            DrawText(cancel?"Cancelling...":fraction>=1?"Verifying installer...":TextFormat("Downloading   %.0f%%",100*fraction),x,y+144,18,mint);
+            DrawRectangle(x,y+174,488,6,GRAY);
+            DrawRectangle(x,y+174,int(488*fraction),6,mint);
+            if(button(x+322,y+208,166,"Cancel") || escape) cancel=true;
+        } else {
+            if(error.empty()) {
+                DrawText("MapWalker will close when Windows Setup opens.",x,y+146,18,paper);
+                DrawText("You can finish the upgrade in the installer.",x,y+170,16,paper);
+            } else DrawText(error.c_str(),x,y+150,16,ORANGE);
+            if(button(x,y+208,290,error.empty()?"Download & install":"Try again") && ready && !preview) {
+                received=0;
+                download=async(launch::async,[&] { updates::install(release,cancel,received); });
+            }
+            dismissed=button(x+322,y+208,166,"Later   [Esc]") || escape;
+        }
+        EndDrawing();
+        if(preview) { TakeScreenshot("update.png"); return true; }
+        if(dismissed) return false;
+        ready=true;
+    }
+    cancel=true;
+    return true;
+}
+#endif
 static void eraseLast(string& text) {
     if(text.empty()) return;
     size_t i=text.size()-1;
@@ -504,6 +562,61 @@ static void editQuery(string& field) {
     }
     for(int k=GetCharPressed();k;k=GetCharPressed()) if(!paste) append(k);
     if(IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) eraseLast(field);
+}
+
+static bool soundPanel(Voice& voice,int width,int height) {
+    int x=(width-620)/2,y=(height-554)/2;
+    DrawRectangle(0,0,width,height,{18,33,48,100});
+    DrawRectangleRounded({float(x),float(y),620,554},.06f,6,ink);
+    x+=24;
+    DrawText("Sound settings",x,y+20,28,paper);
+    if(button(x+414,y+14,158,"Done   [Esc]")) return true;
+    auto device=[&](int top,const char* label,const vector<string>& names,int& index) {
+        DrawText(label,x,top,17,mint);
+        DrawText(fit(names[index],19,436).c_str(),x,top+25,19,paper);
+        int delta=button(x+450,top+4,54,"  <")?-1:button(x+518,top+4,54,"  >")?1:0;
+        if(delta) {
+            index=(index+delta+int(names.size()))%int(names.size());
+            voice.stop();
+        }
+    };
+    auto slider=[&](int top,const char* name,int& value,int maximum) {
+        Rectangle r{float(x+170),float(top),324,26};
+        Vector2 mouse=GetMousePosition();
+        if(CheckCollisionPointRec(mouse,r) && IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+            value=int(round((mouse.x-r.x)*maximum/r.width));
+        DrawText(name,x,top+4,17,paper);
+        DrawRectangle(x+170,top+10,324,6,Fade(paper,.28f));
+        int w=324*value/maximum;
+        DrawRectangle(x+170,top+10,w,6,mint);
+        DrawCircle(x+170+w,top+13,8,mint);
+        DrawText(TextFormat("%d%%",value),x+518,top+4,17,paper);
+    };
+    device(y+74,"MICROPHONE",voice.inputs,voice.input);
+    slider(y+128,"Input gain",voice.gain,200);
+    DrawText("Input level",x,y+169,17,paper);
+    float level=sqrtf(voice.peak);
+    for(int i=0;i<36;i++) {
+        Color c=i>=33?ORANGE:mint;
+        DrawRectangle(x+170+i*9,y+170,7,15,i<level*36?c:Fade(paper,.20f));
+    }
+    DrawText(voice.peak>.99f?"Peak":TextFormat("%d%%",int(voice.peak*100)),x+518,y+169,17,paper);
+    device(y+211,"SPEAKERS",voice.outputs,voice.output);
+    slider(y+266,"Voice volume",voice.volume,100);
+    if(button(x,y+310,278,voice.testLabel())) voice.testMic();
+    if(button(x+294,y+310,278,"Test speakers")) voice.testSpeaker();
+    DrawText("Tests play locally. Your mic is private in this menu.",x,y+363,17,mint);
+    DrawText("IN-GAME MICROPHONE",x,y+401,17,paper);
+    const char* modes[]={"Muted","Hold T to talk","Open mic"};
+    for(int i=0;i<3;i++) {
+        int left=x+i*196;
+        if(button(left,y+430,180,modes[i])) voice.mode=Voice::Mode(i);
+        if(i==voice.mode) DrawRectangle(left,y+475,180,4,paper);
+    }
+    if(button(x+450,y+496,122,"Refresh")) voice.refresh();
+    DrawText(voice.error.empty()?"Voices fade with distance up to 25 m.":fit(voice.error,15,442).c_str(),
+             x,y+507,15,voice.error.empty()?mint:ORANGE);
+    return false;
 }
 
 struct RoomMenu {
@@ -667,14 +780,30 @@ static void testClock() {
 }
 
 static int run(int argc,char** argv) {
-    if(argc==2 && string(argv[1])=="--test-online") { testOnline(); return 0; }
+#ifdef _WIN32
+    if(argc==4 && string(argv[1])=="--verify-update") { updates::verify(argv[2],argv[3]); return 0; }
+    if(argc==2 && string(argv[1])=="--test-update-feed") { updates::testFeed(); return 0; }
+    if(argc==2 && string(argv[1])=="--test") updates::test();
+#endif
+    if((argc==2 || argc==3) && string(argv[1])=="--test-online") {
+        testOnline(argc==3?argv[2]:nullptr);
+        return 0;
+    }
     if(argc==2 && string(argv[1])=="--check-district") { checkDistrict(); return 0; }
     if(argc==2 && string(argv[1])=="--test-survivors") { testWalker(); return 0; }
+    if(argc==3 && string(argv[1])=="--check-character") {
+        Walker sample;
+        sample.select(loadCharacter(argv[2]));
+        for(int i=0;i<120;i++) sample.update({},0,i<60?.03f:.093f,1.f/60,0,0);
+        cout<<"Character accepted"<<endl;
+        return 0;
+    }
     if(argc==2 && string(argv[1])=="--check-laguna") {
         checkLagunaView(loadWorld(lagunaLat,lagunaLon));
         return 0;
     }
-    if(argc==2 && string(argv[1])=="--test") { testCutaway(); testClock(); testFacades(); testWorld(); testStream(); testWalker(); testEncounter(); testNavigation(); return 0; }
+    if(argc==2 && string(argv[1])=="--test") { testWeather(); testCutaway(); testClock(); testFacades(); testWorld(); testStream(); testWalker(); testEncounter(); testNavigation(); return 0; }
+    if(argc==4 && string(argv[1])=="--weather") return checkWeather(stod(argv[2]),stod(argv[3]));
     if(argc==4 && string(argv[1])=="--check-stream") { checkStream(stod(argv[2]),stod(argv[3])); return 0; }
     if(argc==4 && string(argv[1])=="--fetch") {
         auto w=loadWorld(stod(argv[2]),stod(argv[3]));
@@ -730,7 +859,7 @@ static int run(int argc,char** argv) {
     bool checkPhotos=argc==2 && string(argv[1])=="--check-facades";
     bool check=checkPhotos || waterCheck || checkLight || (argc==2 && string(argv[1])=="--check-layers");
     SetConfigFlags(FLAG_MSAA_4X_HINT|FLAG_WINDOW_RESIZABLE|((smoke || check)?FLAG_WINDOW_HIDDEN:0));
-    InitWindow(1280,800,"MapWalker 1.5.0");
+    InitWindow(1280,800,"MapWalker " MAPWALKER_VERSION);
     if(!IsWindowReady()) return 1;
     if(check) {
         int result=checkPhotos?checkFacades():waterCheck?checkWater():checkLight?checkLighting():checkLayers();
@@ -740,6 +869,16 @@ static int run(int argc,char** argv) {
     SetWindowMinSize(800,600);
     if(!benchmark) SetTargetFPS(60);
     SetExitKey(KEY_NULL);
+#ifdef _WIN32
+    if(smoke && argc==3 && string(argv[2])=="update") {
+        updatePrompt({"1.7.0","",80000000},true);
+        CloseWindow();
+        return 0;
+    }
+    atomic<bool> cancelCheck{false};
+    future<updates::Release> offer;
+    if(!smoke) offer=async(launch::async,updates::check,ref(cancelCheck));
+#endif
     bool loadingPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="loading";
     bool defaultPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="default";
     string message;
@@ -791,6 +930,9 @@ static int run(int argc,char** argv) {
     bool coopPreview=preview=="coop" || preview=="coop-default";
     bool minimiPreview=preview=="minimi";
     bool eyePreview=preview=="firstperson";
+    bool snowPreview=preview=="snow";
+    bool tracksPreview=preview=="footprints";
+    bool weatherPreview=preview=="weather" || snowPreview || tracksPreview;
     bool harbourPreview=preview=="harbour";
     bool firstPerson=eyePreview || reloadEyes,captured=false;
     MouseLook mouse;
@@ -811,7 +953,12 @@ static int run(int argc,char** argv) {
     vector<Place> matches;
     future<vector<Place>> lookup;
     int selected=0;
-    if(harbourPreview) {
+    if(weatherPreview) {
+        menu=false;
+        player={0,-4};
+        mouse.face({0,1});
+        mouse.pitch=.13f;
+    } else if(harbourPreview) {
         world=loadWorld(28.467531,-16.246993);
         player={185,110};
         menu=false;
@@ -927,6 +1074,16 @@ static int run(int argc,char** argv) {
     auto& encounter=*battle;
     bool live=!smoke || checkBattle || bloodPreview || levelPreview || projectiles || minimiPreview || eyePreview || coopPreview;
     if(projectiles || minimiPreview || eyePreview) encounter.setupProjectilePreview();
+    if(tracksPreview) {
+        encounter.setupProjectilePreview();
+        encounter.rebase({1,-1});
+        for(int i=0;i<=60;++i) {
+            player={-1,3-.1f*i};
+            if(i) encounter.rebase({0,-.1f});
+            encounter.trackSnow(player,{},1,0);
+        }
+        encounter.prepare(player,20);
+    }
     if(!smoke || levelPreview) encounter.beginLevel(stream,player);
     if(patrolPreview)
         for(int i=0;i<200;i++) encounter.update(stream,player,walker,.05f);
@@ -946,9 +1103,7 @@ static int run(int argc,char** argv) {
         }
     }
     auto restart=[&]() {
-        auto current=walker.survivor();
-        walker=Walker{};
-        walker.select(current);
+        walker.restart();
         encounter.reset();
         lastMove=-1;
         if(stream.canEnter(stream.active().spawn)) player=stream.active().spawn;
@@ -969,6 +1124,15 @@ static int run(int argc,char** argv) {
     atomic<MapStage> stage{MapStage::Cache};
     future<World> job;
     Online online;
+    Voice voice;
+    bool sound=smoke && preview=="sound",previousMenu=false;
+    auto toggleSound=[&] {
+        if(sound) voice.save();
+        voice.stop();
+        if(!sound) previousMenu=menu;
+        sound=!sound;
+        menu=sound || previousMenu;
+    };
     RoomMenu room;
     if(coopPreview) {
         room.open=true;
@@ -1004,6 +1168,11 @@ static int run(int argc,char** argv) {
     bool lit=lighting.init();
     if(!lit) TraceLog(LOG_WARNING,"Daylight unavailable, using unlit geometry");
     GameClock gameClock(nightPreview?22*60:9*60);
+    Weather weather;
+    Atmosphere air;
+    Snowpack snowpack;
+    Vector2 windTravel{};
+    bool localTime=true;
     float previewAngle=smoke && argc>=7?stof(argv[6]):-0.85f;
     int frames=0;
     constexpr int warmup=6,samples=36,period=warmup+samples;
@@ -1024,9 +1193,23 @@ static int run(int argc,char** argv) {
             }
             continue;
         }
+#ifdef _WIN32
+        if(menu && !sound && !room.open && !online.busy() && !job.valid() && !lookup.valid() &&
+           offer.valid() && offer.wait_for(chrono::seconds(0))==future_status::ready) {
+            try {
+                auto release=offer.get();
+                if(!release.version.empty()) {
+                    if(updatePrompt(release)) break;
+                    continue;
+                }
+            } catch(const exception& e) { TraceLog(LOG_WARNING,"Update check skipped: %s",e.what()); }
+        }
+#endif
         if(job.valid() && job.wait_for(chrono::seconds(0))==future_status::ready) {
             try {
                 stream.reset(job.get());
+                snowpack={};
+                air={};
                 restart();
                 if(!stream.active().geographic) { yaw=.58f; zoom=22; }
                 if(stream.active().santaCruzView) { yaw=2.94f; zoom=113; }
@@ -1076,7 +1259,10 @@ static int run(int argc,char** argv) {
                 menu=false;
             }
         }
-        if(IsKeyPressed(KEY_ESCAPE)) {
+        if(sound) menu=true;
+        if((IsKeyPressed(KEY_F8) && !job.valid() && !lookup.valid()) ||
+           (sound && IsKeyPressed(KEY_ESCAPE))) toggleSound();
+        else if(IsKeyPressed(KEY_ESCAPE)) {
             if(room.open && !online.busy()) room.open=false;
             else if(!online.busy() || online.running) menu=!menu;
         }
@@ -1125,7 +1311,11 @@ static int run(int argc,char** argv) {
         if(playing) {
             int forward=IsKeyPressed(KEY_RIGHT_BRACKET) || IsKeyDown(KEY_RIGHT_BRACKET);
             int backward=IsKeyPressed(KEY_LEFT_BRACKET) || IsKeyDown(KEY_LEFT_BRACKET);
-            if(!online.busy() || online.host()) gameClock.update(frameTime,forward-backward);
+            if(!online.busy() || online.host()) {
+                if(forward || backward) localTime=false;
+                if(IsKeyPressed(KEY_F9)) localTime=true;
+                gameClock.update(frameTime,forward-backward);
+            }
             if(IsKeyPressed(KEY_F)) {
                 if(online.ready && !online.host()) online.collect(encounter,stream,player);
                 else encounter.collect(stream,player,walker);
@@ -1241,6 +1431,41 @@ static int run(int argc,char** argv) {
         stream.update(player,GetTime(),menu || job.valid() || online.busy() || harbourPreview);
         photos.update(stream);
         const World& scene=stream.active();
+        double lat=scene.latitude-player.z/111320.;
+        double lon=scene.geographic?scene.longitude+player.x/(111320.*scene.scale):0;
+        WeatherReport report;
+        float freshSnow=0;
+        if(!smoke && scene.geographic && (!menu || online.running)) {
+            report=weather.update(lat,lon,GetTime());
+            if(localTime && report.sunrise>=0 && (!online.busy() || online.host()))
+                gameClock=GameClock(report.localMinute(std::time(nullptr)));
+            air.approach(report.air,frameTime);
+            freshSnow=snowpack.update(report,frameTime);
+        } else if(!scene.geographic) air={};
+        windTravel.x+=air.windX*frameTime;
+        windTravel.y+=air.windZ*frameTime;
+        if(tracksPreview) {
+            snowpack={1,1};
+            report.celsius=-4;
+            report.air.snow=frames?.5f:0;
+            air=report.air;
+            freshSnow=snowpack.update(report,15);
+        } else if(snowPreview) {
+            // Skip ahead between captures, keeping the same overhead view.
+            static constexpr float elapsed[]={0,55,105,120,75,110};
+            report.air.clouds=.7f;
+            report.air.snow=frames<3?.5f:0;
+            report.celsius=frames<4?-3.f:4.f;
+            air=report.air;
+            snowpack.update(report,elapsed[frames]);
+        } else if(weatherPreview) {
+            static constexpr Atmosphere samples[]={{},{.68f},{1,.9f,0,.3f,5,2},{.95f,0,.8f,.4f,2,1},{.9f,0,0,.94f}};
+            air=samples[frames<10?frames/2:frames<12?1:2];
+            snowpack=air.snow>0?Snowpack{.85f,.72f}:Snowpack{};
+            firstPerson=frames%2==0;
+            eyesActive=firstPerson;
+            windTravel={air.windX*3,air.windZ*3};
+        }
         Point offset=stream.origin();
         lighting.origin={offset.x,scene.terrain.seaLevelOffset,offset.z};
         float elevation=stream.height(player);
@@ -1268,10 +1493,18 @@ static int run(int argc,char** argv) {
             // Host-side first-person shots can target zombies near a distant teammate.
             encounter.prepare(player,online.host()?3*limit:drawRadius(sceneZoom));
         }
+        const auto& tracks=encounter.trackSnow(player,offset,snowpack.ground,freshSnow);
         if(online.ready) {
             try { online.publish(encounter,gameClock,walker,player,mouse,eyesActive); }
             catch(const exception& e) { leaveRoom(e.what()); continue; }
         }
+        bool listen=online.running && online.voiceAvailable() && !sound;
+        bool talk=listen && playing && voice.gain>0 &&
+                  (voice.mode==Voice::Open || (voice.mode==Voice::Push && IsKeyDown(KEY_T)));
+        auto microphone=voice.capture(sound && !smoke,talk);
+        array<string,4> streams;
+        if(online.voiceAvailable()) streams=online.audio(microphone);
+        if(!smoke) voice.play(sound,listen,streams,online.distances(player));
         Camera3D cam=eyes?eyes->camera:streetCamera(scene,player,back,zoom,elevation);
         if(reloadPreview && !reloadEyes) {
             cam={{player.x+1.8f,elevation+2.15f,player.z+1.45f},
@@ -1283,17 +1516,22 @@ static int run(int argc,char** argv) {
             cam={{p.x+.85f,y+1.1f,p.z+1.7f},{p.x,y+.26f,p.z},{0,1,0},1.05f,CAMERA_ORTHOGRAPHIC};
         }
         if(projectiles) cam={{-10,5,-2},{0,1,0},{0,1,0},6.8f,CAMERA_ORTHOGRAPHIC};
+        if(tracksPreview) cam={{0,18,7},{0,0,0},{0,1,0},7.6f,CAMERA_ORTHOGRAPHIC};
         if(minimiPreview) {
             float angle=1.21f*cosf(PI*frames/149.f);
             cam={{5*sinf(angle),2.6f,-3.65f+5*cosf(angle)},{0,1.28f,-3.65f},{0,1,0},1.92f,CAMERA_ORTHOGRAPHIC};
         }
         int width=GetScreenWidth(),height=GetScreenHeight();
         BeginDrawing();
-        SkyLight sky=gameClock.sky();
+        SkyLight sky=report.sunrise>=0?report.sky(gameClock.minuteOfDay()):gameClock.sky();
         if(smoke && !levelPreview) sky={previewAngle,1.24f,1,0};
+        if(weatherPreview && frames>=10) sky=GameClock(frames<12?1080:1320).sky();
+        Color horizon=skyHorizon(sky,air);
         double renderStart=benchmark?GetTime():0;
         if(lit) {
             lighting.setSky(sky);
+            lighting.updateTracks(tracks,player+offset);
+            lighting.setWeather(air,cam,windTravel,horizon,snowpack);
             lighting.beginShadow(player,sceneZoom,sky.angle,elevation,sky.slope);
             render(stream,player,back,walker,encounter,photos,sceneZoom,true,false,eyes);
             lighting.endShadow();
@@ -1315,14 +1553,21 @@ static int run(int argc,char** argv) {
                 lighting.endReflection();
             }
         }
-        Color horizon=ColorLerp({13,23,49,255},{165,203,209,255},sky.daylight);
-        ClearBackground(ColorLerp(horizon,{235,144,101,255},sky.twilight));
+        ClearBackground(horizon);
+        if(lit && (weatherPreview || !report.label.empty())) lighting.drawSky(cam);
         BeginMode3D(cam);
         if(lit) lighting.beginScene(benchmark?3.f:float(GetTime()));
         render(stream,player,back,walker,encounter,photos,sceneZoom,false,false,eyes);
         if(lit) lighting.endScene();
         encounter.drawShots(stream,cam);
+        drawPrecipitation(cam,air,lighting.origin,windTravel,weatherPreview?3.f:float(GetTime()),sky.daylight);
         EndMode3D();
+        if(weatherPreview) {
+            EndDrawing();
+            TakeScreenshot(TextFormat(tracksPreview?"footprints-%i.png":snowPreview?"snow-%i.png":"weather-%i.png",frames));
+            if(++frames==(tracksPreview?3:snowPreview?6:14)) break;
+            continue;
+        }
         if(reloadPreview) {
             DrawText(weaponNames[int(walker.weapon())],28,28,30,paper);
             EndDrawing();
@@ -1346,18 +1591,23 @@ static int run(int argc,char** argv) {
         }
         DrawRectangle(18,18,385,69,ink);
         DrawText("MAPWALKER",34,29,22,mint);
-        const char* position=scene.geographic?
-            TextFormat("%.6f, %.6f",scene.latitude-player.z/111320.,
-                       scene.longitude+player.x/(111320.*scene.scale)):scene.source.c_str();
-        DrawText(position,34,58,16,paper);
         if(scene.geographic) {
+            DrawText(TextFormat("%.6f, %.6f",lat,lon),34,58,16,paper);
+            if(!smoke && !menu) {
+                const auto& label=report.label;
+                if(!label.empty()) {
+                    int size=MeasureText(label.c_str(),17)>190?14:17;
+                    DrawText(label.c_str(),387-MeasureText(label.c_str(),size),31,size,paper);
+                    DrawText("OpenWeather",387-MeasureText("OpenWeather",13),59,13,mint);
+                }
+            }
             DrawRectangle(18,87,385,28,ink);
             const char* info=scene.terrain.available?
                 TextFormat("%.1f m   /   Mapzen terrain",scene.terrain.seaLevelOffset+elevation):
                 "Elevation unavailable   /   Flat map";
             DrawText(info,34,89,16,mint);
             photos.hud(scene);
-        }
+        } else DrawText(scene.source.c_str(),34,58,16,paper);
         if(!stream.status.empty()) {
             DrawRectangle(18,121,385,32,ink);
             DrawText(stream.status.c_str(),34,129,16,mint);
@@ -1411,17 +1661,25 @@ static int run(int argc,char** argv) {
             DrawText("Buildings: D.G. del Catastro",width-294,height-13,11,mint);
         if(online.running && !menu) {
             online.labels(stream,encounter,cam,player);
-            DrawRectangle(18,height-218,256,30,ink);
+            const char* status=!online.voiceAvailable()?"Voice unavailable":
+                !voice.error.empty()?"Audio error":voice.transmitting?"Talking":
+                voice.mode==Voice::Muted || !voice.gain?"Mic muted":voice.mode==Voice::Open?"Mic idle":"Hold T to talk";
+            DrawRectangle(18,height-218,544,30,ink);
+            DrawText(status,278,height-211,16,voice.transmitting?ORANGE:paper);
+            DrawText("F8  Sound",460,height-211,16,mint);
             DrawText(TextFormat("Co-op  %d / 4   |   M  Room",online.count()),32,height-211,16,mint);
         }
         if((live || packPreview) && !menu) encounter.hud(stream,cam,player,walker.fallen(),gameClock.minuteOfDay());
-        if(menu && room.open) {
+        if(sound) {
+            if(soundPanel(voice,width,height)) toggleSound();
+        } else if(menu && room.open) {
             int x=(width-620)/2,y=(height-554)/2;
             DrawRectangle(0,0,width,height,{18,33,48,85});
             DrawRectangleRounded({float(x),float(y),620,554},.06f,6,ink);
             if(job.valid()) loadingPanel(width/2,y+258,destination,stage.load(),GetTime()-loadStart);
             else {
                 room.draw(x+24,y,online,menu,scene);
+                if(button(x+284,y+14,140,"Sound   F8")) toggleSound();
                 if(online.busy() && button(x+24,y+490,278,online.host()?"Close room":"Leave room"))
                     leaveRoom("Disconnected.");
             }
@@ -1430,10 +1688,10 @@ static int run(int argc,char** argv) {
             DrawRectangle(0,0,width,height,{18,33,48,85});
             DrawRectangleRounded({float(x),float(y),620,554},.06f,6,ink);
             x+=24;
-            DrawText("Where to walk?",x,y+24,22,paper);
+            if(button(x,y+14,176,"Sound   [F8]")) toggleSound();
             if(!job.valid() && !lookup.valid() && button(x+190,y+14,112,"Online")) room.open=true;
-            if(button(x+314,y+14,258,TextFormat("Character   /   %s",survivorName(walker.survivor()))))
-                picker.open(walker.survivor());
+            if(button(x+314,y+14,258,TextFormat("Character   /   %s",walker.name())))
+                picker.open(walker.survivor(),walker.characterFile());
             if(!job.valid() && !lookup.valid()) {
                 string before=field;
                 editQuery(field);
@@ -1537,6 +1795,7 @@ static int run(int argc,char** argv) {
             }
         } else if(!smoke && !captured && IsCursorHidden()) ShowCursor();
         EndDrawing();
+        if(smoke && sound) { TakeScreenshot("sound.png"); break; }
         if(coopPreview) {
             if(!online.busy()) {
                 if(room.invite.empty()) TakeScreenshot("online.png");
@@ -1621,6 +1880,9 @@ static int run(int argc,char** argv) {
             if(++frames==57) break;
         } else if(smoke && ++frames==3) { TakeScreenshot("smoke.png"); break; }
     }
+#ifdef _WIN32
+    cancelCheck=true;
+#endif
     if(captured) EnableCursor();
     stream.stop();
     battle.reset();

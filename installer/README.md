@@ -15,13 +15,22 @@ in the local package cache. Pass `-Packages` for a non-default cache.
 From the repository root, run the following for the next release.
 
 ```powershell
-./installer/Build.ps1 -Version 1.5.0
+./installer/Build.ps1 -Version 1.7.0
 ```
 
-Increase the three-part version for each release. Keep the UpgradeCode
+Increase the three-part version in `version.h` for each release. Keep the UpgradeCode
 unchanged so Windows Installer can replace older releases. Each build uses
 a fresh staging directory under `build/installer`. Only distribute the MSI
 in `build/dist`. The script does not sign it.
+
+## Update publishing
+
+Run Publish.ps1 under the Windows account that holds the CNG key
+`MapWalker.UpdateSigning.v1`. The matching public key is embedded in
+update.cpp. Keep access to that account and machine. Losing the key
+requires a manual client upgrade to trust a replacement. The signature
+covers the release manifest. Windows may still show an unknown publisher
+for the MSI. Publish each version once and keep prior downloads available.
 
 ## Test a package
 

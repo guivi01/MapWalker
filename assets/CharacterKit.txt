@@ -1,0 +1,53 @@
+MAPWALKER CHARACTER KIT
+
+To play a shared character, open Character in MapWalker and drag one .mwc
+file onto the window. Press Space to walk, hold left Shift while walking
+to run and use Q/E to turn. Enter selects the preview. Esc cancels.
+Tab switches between the imported character and the roster. You can
+replace the import by dropping another file. Load it again next session.
+
+To create a character in Blender (tested with 5.3)
+
+1. Open Flux.blend and Save As in a writable folder under your own name.
+   The export replaces the .mwc file with that name in the same folder.
+2. Keep the joint objects and their original rest positions. Turn on
+   overlays with Shift+Alt+Z if hidden. Edit the body meshes in Edit Mode
+   or parent replacement pieces to the corresponding joint. Keep at least
+   one visible mesh with faces on each head, pelvis and limb joint.
+   Tail joints are optional. Apply modifiers and use material viewport
+   colours. Textures and smooth normals are not exported.
+3. Work in metres with Z up, facing -Y and feet at the origin. Animate
+   joint transforms in place. Frames 1-24 are one walk cycle. To add
+   a run, set End to 48 and key a second cycle on frames 25-48.
+   Match the foot phases of the loops. Without the second cycle the
+   game reuses the walk at running speed. The game controls stride timing.
+4. Save. In the Scripting workspace open export_character.py in the Text
+   Editor and click Run Script (Alt+P). Check the system console for
+   measurements or errors. Drop the resulting .mwc into Character.
+   Share the .mwc alone. Players need no Blender installation.
+
+Size checks (metres)
+                          Standing        Each movement frame
+Height                    1.60-2.20       1.40-2.20
+Width                     0.30-1.20       0.30-1.20
+Depth                     0.15-0.90       0.15-1.90
+Distance from X centre    <= 0.65         <= 0.65
+Distance from Y centre    <= 0.50         <= 1.05
+Lowest point              -0.03 to 0.03   -0.03 to 0.30
+Highest point             <= 2.30         <= 2.30
+
+Include hair and accessories in these dimensions. Use the N panel or
+Measure tool to check your work. Resize mesh geometry in Edit Mode to
+fit the template. Keep within 16,000 vertices and 30,000 triangles.
+
+Custom cycles play during forward movement in third person with fists
+selected. The game poses your mesh for idle, combat, equipped weapons,
+strafing, reverse movement, first person, damage and falls. Speed, reach
+and collision stay unchanged.
+
+In co-op your selected .mwc is automatically shared through the relay
+with everyone in your room, including late joiners. Only share characters
+you are comfortable giving to other players. They do not need Blender or
+a local copy. Your .blend project and filename stay on your machine.
+Flux appears during loading, on older clients or relays, and if the file
+fails validation. Choose a built-in survivor to stop sharing your model.

@@ -1,9 +1,11 @@
 import http.client
+import struct
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
-from relay import Relay, TIMEOUT, VERSION
+from relay import Relay, TIMEOUT, VERSION, CHUNK, MAX_CHARACTER
 
 
 class TestRooms(unittest.TestCase):
@@ -21,6 +23,46 @@ class TestRooms(unittest.TestCase):
         self.assertEqual(response.status, expected)
         self.assertEqual(response.getheader("X-MapWalker-Relay"), VERSION)
         return response.read()
+
+    @patch("relay.MODEL_BUDGET", CHUNK+1)
+    def test_model_budget(self):
+        first = self.post("create")
+        second = self.post("create")
+        start = b"P" + struct.pack("<II", CHUNK+1, 0) + b"MWC1" + bytes(CHUNK-4)
+        self.post("character", first + start)
+        self.post("character", second + start, 503)
+        self.post("leave", first)
+        self.post("character", second + start)
+
+    def test_character_sharing(self):
+        owner = self.post("create")
+        outsider = self.post("create")
+        guests = [self.post("join", owner[:10]) for _ in range(3)]
+
+        def asset(ticket, data, status=200):
+            time.sleep(.015)
+            return self.post("character", ticket + data, status)
+
+        def upload(total, offset, chunk):
+            return b"P" + struct.pack("<II", total, offset) + chunk
+
+        start = b"MWC1" + bytes(CHUNK-4)
+        asset(owner, upload(MAX_CHARACTER+1, 0, start), 400)
+        asset(owner, upload(CHUNK+2, 0, start))
+        self.assertEqual(asset(guests[0], b"L")[:12], bytes(12))
+        asset(owner, upload(CHUNK+2, CHUNK, b"ok"))
+        entry = asset(guests[0], b"L")[:12]
+        self.assertEqual(struct.unpack_from("<I", entry, 8)[0], CHUNK+2)
+        read = b"G\0" + entry[:8]
+        for guest in guests:
+            self.assertEqual(asset(guest, read + bytes(4)), start)
+            self.assertEqual(asset(guest, read + struct.pack("<I", CHUNK)), b"ok")
+        asset(outsider, read + bytes(4), 404)
+        asset(owner[:11] + outsider[11:], b"L", 410)
+        asset(owner, upload(4, 0, b"MWC1"))
+        asset(guests[0], read + bytes(4), 404)
+        asset(owner, upload(0, 0, b""))
+        self.assertEqual(asset(guests[0], b"L")[8:12], bytes(4))
 
     def test_room_isolation(self):
         first = self.post("create")
@@ -41,6 +83,38 @@ class TestRooms(unittest.TestCase):
         self.post("leave", first)
         self.post("sync", replacement, 410)
         self.post("join", first[:10], 404)
+
+    def test_proximity_voice(self):
+        host = self.post("create")
+        guest = self.post("join", host[:10])
+        far = self.post("join", host[:10])
+        legacy = self.post("join", host[:10])
+        self.post("sync", legacy + b"legacy")
+        pcm = b"\x00\xff"*320
+
+        def talk(ticket, x=0, z=0, samples=b"", match=1):
+            time.sleep(.017)
+            frame = struct.pack("<HIIff", 16, 0x4d570003, match, x, z)
+            response = self.post("talk", ticket + frame + samples)
+            size, = struct.unpack_from("<H", response)
+            self.assertIn(b"legacy", response[2:2+size])
+            return response[2+size:]
+
+        talk(guest, 3, 4)
+        talk(far, 15, 20)
+        self.assertEqual(talk(host, samples=pcm), b"")
+        self.assertEqual(talk(guest, 3, 4), struct.pack("<BH", 0, len(pcm)) + pcm)
+        self.assertEqual(talk(guest, 3, 4), b"")
+        self.assertEqual(talk(far, 15, 20), b"")
+        talk(host, samples=pcm)
+        self.assertEqual(talk(guest, 26), b"")
+        talk(guest)
+        talk(host, samples=pcm)
+        self.assertEqual(talk(guest, match=2), b"")
+        self.assertNotIn(pcm, self.post("sync", legacy + b"legacy"))
+        self.post("talk", guest + bytes(3), 400)
+        self.post("talk", guest + bytes(4804), 400)
+        self.post("talk", guest + struct.pack("<H", 129) + bytes(129), 413)
 
     def test_limits_and_expiry(self):
         host = self.post("create")

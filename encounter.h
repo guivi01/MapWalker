@@ -2,6 +2,7 @@
 #include "character.h"
 #include "streaming.h"
 #include "zombies.h"
+#include "footprints.h"
 #include <memory>
 #include <random>
 #include <vector>
@@ -10,7 +11,7 @@ struct FirstPersonView;
 
 class Encounter {
     friend class Online;
-    friend void testOnline();
+    friend void testOnline(const char*);
     struct Ally {
         Walker walker;
         Point position{};
@@ -99,6 +100,10 @@ class Encounter {
     int damage(bool low) const { return (low?10:15)+(level-1)*(low?1:2); }
     float pace() const { return 1+.05f*(level-1); }
     std::array<Enemy,capacity> enemies{};
+    Stride playerStride;
+    std::array<Stride,4> allyStrides{};
+    std::array<Stride,capacity> enemyStrides{};
+    Footprints footprints;
     std::array<ZombieKind,zombieKindCount> roster{ZombieKind::Shiver,ZombieKind::Haze,ZombieKind::Chime,
         ZombieKind::Shroud,ZombieKind::Murk,ZombieKind::MunicipalPatrol,ZombieKind::MetropolitanResponse,ZombieKind::RuralGuard};
     ZombieKind kindAt(int slot) const { return roster[slot%zombieKindCount]; }
@@ -136,6 +141,7 @@ public:
     void reload(const Walker& walker) { requestReload(walker,localSeat); }
     void updateReload(Walker& walker,float dt) { advanceReload(walker,localSeat,dt); }
     void setupProjectilePreview();
+    const Footprints& trackSnow(Point player,Point origin,float depth,float freshSnow);
     Point setupAmmoPreview(Point player,Walker& walker);
     explicit Encounter(unsigned seed=std::random_device{}()):rng(seed) {}
     void reset();

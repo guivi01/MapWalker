@@ -1,11 +1,17 @@
 {$MAPWALKER_DOMAIN} {
     @game {
         method POST
-        path /v1/create /v1/join /v1/sync /v1/leave
+        path /v1/create /v1/join /v1/sync /v1/talk /v1/leave
     }
     handle @game {
         request_body {
-            max_size 8235
+            max_size 13037
+        }
+        reverse_proxy relay:8787
+    }
+    handle /v1/character {
+        request_body {
+            max_size 65588
         }
         reverse_proxy relay:8787
     }

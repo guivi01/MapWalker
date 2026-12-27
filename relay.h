@@ -1,21 +1,35 @@
 #pragma once
+#include "character_file.h"
 #include <atomic>
+#include <array>
 #include <mutex>
 #include <string>
 #include <thread>
 
-// One persistent outbound connection. Only the worker touches libcurl.
+// Separate persistent connections keep asset transfers off the game/voice worker.
 class Relay {
     std::mutex lock;
     std::string outgoing,incoming,code,error;
     int seat=-1;
     bool fresh=false;
     std::atomic<bool> stop{false};
-    std::thread worker;
+    std::string microphone;
+    std::array<std::string,4> voices;
+    CharacterFile selected;
+    struct Remote { unsigned serial=0; CharacterFile file; };
+    std::array<Remote,4> models{};
+    std::thread assets;
+    void transferCharacters(std::string address,std::string ticket);
     void run(std::string address,std::string invite);
 public:
+    std::atomic<bool> voiceAvailable{false};
+private:
+    std::thread worker;
+public:
+    std::array<std::string,4> audio(const std::string& samples);
     Relay(std::string address,std::string invite);
     ~Relay();
-    void publish(std::string frame);
+    void publish(std::string frame,CharacterFile file);
+    CharacterFile character(int id,unsigned serial);
     bool poll(int& slot,std::string& room,std::string& frame,std::string& failure);
 };
