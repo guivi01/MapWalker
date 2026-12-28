@@ -1,6 +1,6 @@
-# MapWalker Linux relay 1.7.0
+# MapWalker Linux relay 1.8.0
 
-One public Linux machine can serve multiple private four-player rooms. The
+One Linux machine can serve public plazas and private four-player rooms. The
 Windows games initiate outbound HTTPS connections. Players do not need port
 forwarding, a VPN, a static IP or a separate server download.
 
@@ -27,16 +27,40 @@ docker compose logs --tail=50 https relay
 ```
 
 4. From another computer, verify the relay answers over HTTPS. The following
-   request uses an invalid room code. Expect HTTP 404 with an empty body and the `X-MapWalker-Relay: 1.7.0` response header.
+   request uses an invalid room code. Expect HTTP 404 with an empty body and the `X-MapWalker-Relay: 1.8.0` response header.
 
 ```sh
 curl -i --data-binary '0000000000' https://play.example.org/v1/join
 ```
 
-5. In MapWalker choose **Online**, enter your hostname and choose **Create
-   private room**. Send **Copy invite** to your friends privately. They paste
+5. In MapWalker choose **Online**, enter your hostname and choose **Join public
+   plaza**. For a private match choose **Create co-op**. Send **Copy invite** to your friends privately. They paste
    the entire invite into the relay field and choose **Join room**. Once
    everyone is ready, the host clicks **Start match**.
+
+## Upgrading an existing relay for the public plaza
+
+Add `/v1/plaza` to the existing POST path list in the live Caddyfile alongside
+`/v1/create` and `/v1/join`. Preserve all existing download handlers, mounts,
+environment settings and overrides. The supplied Caddyfile is for a fresh server.
+Replace `relay.py` and `test_relay.py` in the relay build directory. A relay
+restart disconnects active players, so schedule it between sessions.
+
+```sh
+python3 -B test_relay.py
+sudo docker compose exec https caddy validate --config /etc/caddy/Caddyfile
+sudo docker compose up -d --build --no-deps relay
+sudo docker compose restart https
+sudo docker compose ps
+```
+
+Upgrade the relay before distributing the library-enabled client. Existing
+private invite rooms still work. Check that two updated clients can join
+Catedral de La Laguna without codes.
+Leaving from the first client should keep the second connected. On a relay
+without the new route, invite-based co-op remains available.
+
+## Other upgrade notes
 
 For character sharing, merge the separate /v1/character handler from Caddyfile
 (65588 bytes) and the relay limits from compose.yaml (384 MiB, 640 processes).
@@ -60,7 +84,7 @@ the relay ends all rooms. Keep the named volumes for Caddy's certificates.
 
 If you already operate an HTTPS proxy, you can instead run
 `python3 -B relay.py` on the VPS under a non-root service account and proxy
-the five POST routes listed in `Caddyfile` to `127.0.0.1:8787`. Preserve the
+the POST routes listed in `Caddyfile` to `127.0.0.1:8787`. Preserve the
 binary body and its Content-Length. Use Python 3.11 or newer. No game assets,
 database or Python packages are needed.
 
@@ -69,9 +93,21 @@ database or Python packages are needed.
 The relay keeps the newest frame for each connected seat in RAM. Each session
 gets a separate random credential. Room codes allow joining, so share them
 only with people you trust. Seats expire after 15 seconds without contact.
-Leaving as host closes the room. Up to 64 simultaneous rooms are allowed.
+Leaving as host closes a private room. Up to 64 simultaneous rooms are allowed.
 The server has no account system. Anyone who knows the endpoint can create
 a room. Monitor usage and limit requests at your proxy if necessary.
+
+The client posts the selected public lobby location to `/v1/plaza` as two
+little-endian signed 32-bit integers in microdegrees, latitude then longitude.
+An empty request selects Catedral de La Laguna. The relay assigns a seat in
+the busiest non-full plaza at that location or opens another four-seat
+instance. A plaza has no host. It disappears when its
+last visitor leaves or expires. Its internal code cannot be used with
+`/v1/join`. All seats have the 128-byte avatar limit. The character endpoint
+works within each plaza, library party or private room. Game offers advertise a separate
+party to other visitors in that instance. A pending offer consumes one room
+slot. A party uses `party` as the create body and `party:` followed by the
+ten-character code as the join body. Ordinary invite codes cannot join a party.
 
 The authenticated /v1/character endpoint stores one selected MWC1 file per
 seat in RAM. Room members list completed revisions and download chunks of
@@ -86,7 +122,9 @@ the game frame and up to 150 ms of signed 16-bit little-endian 16 kHz mono
 audio per request. Responses prefix the ordinary sync result with its 16-bit
 length, then append speaker seat (one byte), byte length (two bytes) and
 audio for each nearby speaker. Each recipient drains its own bounded queue.
-The relay can read audio and checks the reported avatar positions and round.
+The relay can read audio. In a plaza or private invite room it checks reported
+avatar positions and round. Library party members can speak throughout the
+waiting room and game, regardless of distance or whether the map has loaded.
 It does not record conversations to disk. Legacy sync requests carry no audio.
 
 The host's game runs the simulation. The relay sees client IPs, the selected
@@ -94,7 +132,7 @@ map coordinates and gameplay state. It does not distribute map files or
 images. Each guest loads the same coordinates independently, so different
 local caches can produce small scenery differences. A real location may take
 longer to load than the offline district. There is no host migration, saved
-match or anti-cheat. Use this for private play with friends.
+match or anti-cheat. Treat public visitors as strangers.
 
 ## Checks
 
@@ -106,6 +144,11 @@ on the Windows computer with Python 3 and the installed game.
 ```powershell
 python -B path/to/test_clients.py "$env:LOCALAPPDATA/Programs/MapWalker/MapWalker.exe"
 ```
+
+Use `MapWalker --smoke library` to capture startup, the library and solo play.
+For a two-client library launch, run `MapWalker --smoke party` twice against
+the local relay, setting `MAPWALKER_TEST_CODE=visitor` only for the second
+process to distinguish the two characters. Start with the cathedral map cached.
 
 This uses `http://127.0.0.1:8787`, the only plain HTTP address allowed by
 the game. It checks combat and room lifecycle, then captures two hidden

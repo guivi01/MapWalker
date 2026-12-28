@@ -20,12 +20,16 @@ class Online {
     } local;
     struct Peer {
         Avatar avatar;
+        std::string offer;
         unsigned serial=0;
         int seenAttack=0,seenCollect=0,seenReload=0;
-        bool connected=false,ready=false;
+        bool connected=false,ready=false,muted=false;
     };
     std::array<Peer,4> peers{};
     std::unique_ptr<Relay> relay;
+    std::unique_ptr<Relay> proposed;
+    bool partyActive=false;
+    std::string proposalCode;
     int seat=-1;
     Weapon pendingPickup=Weapon::None;
     float pickupTime=0;
@@ -34,18 +38,33 @@ class Online {
     friend void testOnline(const char*);
 public:
     std::string code;
-    bool geographic=false,offered=false,ready=false,running=false;
+    bool geographic=false,offered=false,ready=false,running=false,lobby=false;
+    bool plaza=false,plazaGame=false;
+    bool publicVoice() const { return plaza || plazaGame; }
+    bool visitor(int id) const { return peers.at(id).ready; }
+    bool muted(int id) const { return peers.at(id).muted; }
+    void toggleMute(int id) { peers.at(id).muted=!peers.at(id).muted; }
+    std::string proposalError;
+    bool proposing() const { return bool(proposed); }
+    bool advertised() const { return !proposalCode.empty(); }
+    int waiting=0;
+    const std::string& offer(int id) const { return peers.at(id).offer; }
+    void visitPlaza(const std::string& address,double lat,double lon);
+    void propose(const std::string& address);
+    void cancelProposal();
+    void enterProposal(const std::string& address,int id);
     double latitude=0,longitude=0;
     int round=1;
     bool connected() const { return seat>=0; }
-    bool host() const { return seat==0; }
+    bool host() const { return !plaza && seat==0; }
     bool busy() const { return bool(relay); }
-    bool voiceAvailable() const { return relay && relay->voiceAvailable; }
-    std::array<std::string,4> audio(const std::string& samples) { return relay->audio(samples); }
+    bool partyVoice() const { return plazaGame || partyActive; }
+    bool voiceAvailable() const { return voiceRelay() && voiceRelay()->voiceAvailable; }
+    std::array<std::string,4> audio(const std::string& samples) { return voiceRelay()->audio(samples); }
     std::array<float,4> distances(Point player) const;
     int count() const;
     int readyCount() const;
-    void connect(const std::string& address,const std::string& invite);
+    void connect(const std::string& address,const std::string& invite,bool createLobby=false);
     void leave(Encounter& encounter);
     void poll(Encounter&,GameClock&);
     void begin(const MapStream&,Point&,Encounter&);
@@ -55,5 +74,7 @@ public:
     void animate(Encounter&,const MapStream&,Walker&,float dt);
     void publish(Encounter&,GameClock&,const Walker&,Point,const MouseLook&,bool eyes);
     void labels(const MapStream&,const Encounter&,Camera,Point) const;
+private:
+    Relay* voiceRelay() const { return partyActive?proposed.get():relay.get(); }
 };
 void testOnline(const char* sample=nullptr);

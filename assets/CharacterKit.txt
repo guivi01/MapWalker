@@ -45,7 +45,7 @@ selected. The game poses your mesh for idle, combat, equipped weapons,
 strafing, reverse movement, first person, damage and falls. Speed, reach
 and collision stay unchanged.
 
-In co-op your selected .mwc is automatically shared through the relay
+In public lobbies, parties and private co-op your selected .mwc is automatically shared through the relay
 with everyone in your room, including late joiners. Only share characters
 you are comfortable giving to other players. They do not need Blender or
 a local copy. Your .blend project and filename stay on your machine.

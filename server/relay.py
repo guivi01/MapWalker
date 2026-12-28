@@ -1,4 +1,4 @@
-"""MapWalker private room relay. Run behind an HTTPS reverse proxy on Linux."""
+"""MapWalker public plaza and private room relay."""
 import argparse
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,7 +8,7 @@ import struct
 import threading
 import time
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 TIMEOUT = 15
 MAX_ROOMS = 64
@@ -79,38 +79,62 @@ class Peer:
 class Rooms:
     def __init__(self):
         self.rooms = {}
+        self.plazas = {}  # room code -> public map centre, in microdegrees
+        self.parties = set()
         self.lock = threading.Lock()
 
     def expire(self, now):
         for code, slots in list(self.rooms.items()):
-            if now - slots[0].seen > TIMEOUT:
+            public = code in self.plazas
+            if not public and now - slots[0].seen > TIMEOUT:
                 del self.rooms[code]
+                self.parties.discard(code)
                 continue
-            for i in range(1, 4):
+            for i in range(0 if public else 1, 4):
                 if slots[i] and now - slots[i].seen > TIMEOUT:
                     slots[i] = None
+            if public and not any(slots):
+                del self.plazas[code]
+                del self.rooms[code]
 
     def exchange(self, path, body):
         # No socket I/O while locked. Never queue stale frames for slow peers.
         with self.lock:
             now = time.monotonic()
-            if path in ("/v1/create", "/v1/join"):
+            if path in ("/v1/create", "/v1/join", "/v1/plaza"):
                 self.expire(now)
-                if path == "/v1/create":
-                    if body:
+                if path == "/v1/join":
+                    party = body.startswith(b"party:")
+                    code = body[6:] if party else body
+                    slots = self.rooms.get(code)
+                    if not slots or code in self.plazas or party != (code in self.parties):
+                        return 404, b""
+                else:
+                    code = None
+                    if path == "/v1/plaza":
+                        if len(body) not in (0, 8):
+                            return 400, b""
+                        centre = struct.unpack("<ii", body) if body else (28488871, -16316197)
+                        if abs(centre[0]) >= 89900000 or abs(centre[1]) >= 180000000:
+                            return 400, b""
+                        code = min((c for c, location in self.plazas.items()
+                                    if location == centre and None in self.rooms[c]),
+                                   key=lambda c: self.rooms[c].count(None), default=None)
+                    elif body not in (b"", b"party"):
                         return 400, b""
+                if code is None:
                     if len(self.rooms) >= MAX_ROOMS:
                         return 503, b""
                     while True:
                         code = bytes(secrets.choice(ALPHABET.encode()) for _ in range(10))
                         if code not in self.rooms:
                             break
-                    slots = self.rooms[code] = [None] * 4
-                else:
-                    code = body
-                    slots = self.rooms.get(code)
-                    if not slots:
-                        return 404, b""
+                    self.rooms[code] = [None] * 4
+                    if path == "/v1/plaza":
+                        self.plazas[code] = centre
+                    elif body == b"party":
+                        self.parties.add(code)
+                slots = self.rooms[code]
                 if None not in slots:
                     return 409, b""
                 seat = slots.index(None)
@@ -124,14 +148,16 @@ class Rooms:
             if not slots or seat >= 4 or not slots[seat]:
                 return 410, b""
             peer = slots[seat]
+            public = code in self.plazas
             if (not secrets.compare_digest(key, peer.key) or
-                    now - slots[0].seen > TIMEOUT or now - peer.seen > TIMEOUT):
+                    (not public and now - slots[0].seen > TIMEOUT) or now - peer.seen > TIMEOUT):
                 return 410, b""
             if path == "/v1/leave":
-                if seat == 0:
+                slots[seat] = None
+                if (not public and seat == 0) or not any(slots):
                     del self.rooms[code]
-                else:
-                    slots[seat] = None
+                    self.plazas.pop(code, None)
+                    self.parties.discard(code)
                 return 200, b""
             data = body[43:]
             if path == "/v1/character":
@@ -151,7 +177,7 @@ class Rooms:
                 samples, data = data[2+size:], data[2:2+size]
                 if len(data) != size or len(samples) % 2 or len(samples) > MAX_AUDIO:
                     return 400, b""
-            if len(data) > (128 if seat else 8192):
+            if len(data) > (128 if public or seat else 8192):
                 return 413, b""
             if now < peer.next_tick:
                 return 429, b""
@@ -163,7 +189,8 @@ class Rooms:
                 if other and i != seat and now - other.seen <= TIMEOUT:
                     result.extend(struct.pack("<B4sH", i, other.serial, len(other.data)))
                     result.extend(other.data)
-                    if not (talk and other.listening and nearby(data, other.data)):
+                    if not (talk and other.listening and
+                            (code in self.parties or nearby(data, other.data))):
                         other.audio.pop(seat, None)
                         continue
                     if samples:

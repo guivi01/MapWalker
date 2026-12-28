@@ -64,6 +64,55 @@ class TestRooms(unittest.TestCase):
         asset(owner, upload(0, 0, b""))
         self.assertEqual(asset(guests[0], b"L")[8:12], bytes(4))
 
+    def test_plaza_location(self):
+        first = self.post("plaza")
+        cathedral = self.post("plaza", struct.pack("<ii", 28488871, -16316197))
+        london = self.post("plaza", struct.pack("<ii", 51511500, -128000))
+        self.assertEqual(first[:10], cathedral[:10])
+        self.assertNotEqual(first[:10], london[:10])
+        self.post("plaza", struct.pack("<ii", 91000000, 0), 400)
+
+    def test_party_voice(self):
+        host = self.post("create", b"party")
+        self.post("join", host[:10], 404)
+        guest = self.post("join", b"party:" + host[:10])
+        self.assertEqual(len(self.post("character", guest + b"L")), 48)
+        pcm = bytes(320)
+        self.post("talk", guest + bytes(2))
+        self.post("talk", host + bytes(2) + pcm)
+        time.sleep(.02)
+        frame = struct.pack("<HIIff", 16, 0x4d570003, 1, 150, 150)
+        self.assertTrue(self.post("talk", guest + frame).endswith(pcm))
+        self.post("leave", host)
+        self.assertFalse(self.server.state.parties)
+
+    def test_public_plaza(self):
+        self.post("plaza", b"unexpected", 400)
+        visitors = [self.post("plaza") for _ in range(5)]
+        first, second, third, fourth, overflow = visitors
+        self.assertEqual([v[10] for v in visitors], [0, 1, 2, 3, 0])
+        self.assertEqual(first[:10], fourth[:10])
+        self.assertNotEqual(first[:10], overflow[:10])
+        self.post("join", first[:10], 404)
+        self.assertEqual(len(self.post("character", first + b"L")), 48)
+        self.post("sync", first + bytes(129), 413)
+        self.post("leave", first)
+        self.post("sync", second + b"still here")
+        self.assertIn(b"still here", self.post("sync", third))
+        replacement = self.post("plaza")
+        self.assertEqual(first[:11], replacement[:11])
+        self.post("sync", first, 410)
+        with self.server.state.lock:
+            state = self.server.state
+            state.rooms[replacement[:10]][0].seen -= TIMEOUT + 1
+            state.expire(time.monotonic())
+        self.post("sync", replacement, 410)
+        self.assertIn(b"still here", self.post("sync", fourth))
+        for ticket in (second, third, fourth, overflow):
+            self.post("leave", ticket)
+        self.assertFalse(state.plazas)
+        self.assertFalse(state.rooms)
+
     def test_room_isolation(self):
         first = self.post("create")
         second = self.post("create")

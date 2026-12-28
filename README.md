@@ -1,10 +1,10 @@
-# MapWalker 1.7.0
+# MapWalker 1.8.0
 
-[Play online](#online-co-op) · [Architecture](#how-multiplayer-works) · [Deploy the relay](#deploy-the-linux-relay) · [Publish the MSI](#build-and-publish-the-windows-client)
+[Play online](#public-plaza) · [Architecture](#how-multiplayer-works) · [Deploy the relay](#deploy-the-linux-relay) · [Publish the MSI](#build-and-publish-the-windows-client)
 
-A C++17 walking prototype with overhead and first-person cameras. MapWalker opens at **Catedral de La Laguna** in Plaza de los Remedios. Choose **Play La Laguna** or press **Esc** in the menu to start. You can also choose **Offline district** for a fictional neighbourhood, select a city preset, or paste decimal latitude and longitude such as `51.5115, -0.128` and press Enter. You can also type or paste a place, landmark, postcode or street address. Press Enter to search, then click one of up to four matches or use Up/Down and Enter. Clear resets the field.
+MapWalker opens in a shared, zombie-free lobby at **Catedral de La Laguna**. Press **L** anywhere or click the arcade cabinet near spawn to open the game library. **Zombie Survival** is included. Play solo or invite other visitors. The lobby remains available to everyone who stays behind.
 
-In the default overhead view, your character faces the mouse cursor while you move independently. **W** moves up the screen, **A** left, **S** down and **D** right, even when you rotate the camera. Hold **Shift** to run. **Left-click** to attack. The green dot turns red over a zombie, even outside attack range.
+In the default overhead view, your character faces the mouse cursor while you move independently. **W** moves up the screen, **A** left, **S** down and **D** right, even when you rotate the camera. Hold **Shift** to run. In Zombie Survival, **left-click** to attack. The green dot turns red over a zombie, even outside attack range.
 
 Press **V** during play to switch to first person. Move the mouse to turn and look up or down. **W/S** move forward and back, **A/D** strafe, and **Shift** runs. Aim with the centre crosshair and left-click to attack. You can move while firing. **F** collects supplies and **1–9** select weapons. **Esc** or **M** opens the menu and releases the mouse. Press **V** again to restore the previous overhead angle and zoom.
 
@@ -14,24 +14,44 @@ In third person, foreground buildings automatically disappear when they block th
 
 ## Windows updates
 
-Install 1.7.0 manually if you have a version older than 1.6.0. Each launch checks `https://mapwalker.guivi.one/downloads/latest.txt` in the background, even with a custom multiplayer relay. If a newer release is available, the location menu offers **Download & install** or **Later**. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
+Install 1.8.0 manually if you have a version older than 1.6.0. Each launch checks `https://mapwalker.guivi.one/downloads/latest.txt` in the background, even with a custom multiplayer relay. If a newer release is available, the location menu offers **Download & install** or **Later**. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
+
+## Public plaza
+
+MapWalker loads your public home and joins automatically. No invite or account is required. Each four-person plaza groups players who chose the same map centre on the same relay. Full plazas get another instance. Press **Esc** during startup loading for a local district. If the relay is unavailable, the local lobby still supports the library and solo play.
+
+**Change your public home.** Press **L**, choose **Locations**, and select a preset, search result or coordinates. Choosing Locations leaves the current plaza. Once the district loads, choose **Save as home and join**. **Reset to La Laguna** restores the original home. The Windows preference is stored in `%LOCALAPPDATA%\MapWalker-plaza.txt`. Your selected map centre is sent to the relay when joining. Private lobby preferences are separate.
+
+**Play together.** Press **L** or **M** to open the library and choose **Invite lobby to play**. Other visitors select **Join P1**, for example, to join that player's party. The organizer chooses **Launch survival** when everyone has joined. The game starts in the lobby district. Press **M** during the game to return to the public lobby. Leaving as party leader closes the match. Players rejoin the available public lobby at their saved location. They may enter different instances if one is full.
+
+**Talk.** Hold **T** for proximity voice within 25 metres. The organizer switches to party voice when the first player joins. Party members can talk in the waiting room, library and game regardless of distance. Release and press **T** again when changing voice channels. A muted microphone stays muted. Public sessions use push-to-talk even if your private setting is open mic. Use **F8** to test devices. Your selected .mwc file is shared with everyone in your public lobby and any party you join.
+
+Use the [updated relay](server/README.md#upgrading-an-existing-relay-for-the-public-plaza). Anyone in a plaza can hear nearby speech and join an advertised party. Use private invites for friends.
+
+## Private social lobby
+
+Choose **Online** on the map menu, then **Create lobby**. Copy the private invite, send it to your friends and select **Enter lobby**. Friends paste the invite into **Invite code** and select **Join room**. Use matching clients with lobby support. The existing relay supports four people per room.
+
+The first private lobby opens at **Catedral de La Laguna**. To change your default, load a district, press **M**, open **Online** and select **Use current map**. **Reset to La Laguna** restores the cathedral. The preference is stored in `%LOCALAPPDATA%\MapWalker-lobby.txt` on Windows. Joining someone else's room uses their map without changing yours. The saved preference is a location. Each new room has its own invite.
+
+Walk around with **WASD**, switch views with **V**, and hold **T** to talk with nearby players using the default voice settings. **F8** opens sound controls. The lobby has no zombies, weapons, pickups or combat. Press **M** to reopen the room menu. The host can choose **Start zombie survival here** and later **End match and return to social lobby**. Switching resets the match and moves everyone to the spawn area in the same district. The invite stays valid until the host closes the room.
 
 ## Online co-op
 
-Use matching MapWalker 1.7.0 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
+Use matching MapWalker 1.8.0 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
 
 1. Choose a character. The host chooses a location, then presses **M** and selects **Online**. The default host location is Catedral de La Laguna. Choose Offline district for a match without geographic data.
-2. The host clicks **Create private room**, then **Copy invite**. This starts a fresh team game on the current district and shares its location with the relay and guests. The default relay is `mapwalker.guivi.one`. Change **Relay server** or set `MAPWALKER_SERVER` to use another relay.
+2. The host clicks **Create co-op**, then **Copy invite**. This starts a fresh team game on the current district and shares its location with the relay and guests. The default relay is `mapwalker.guivi.one`. Change **Relay server** or set `MAPWALKER_SERVER` to use another relay.
 3. Friends paste the full invite into **Invite code** and click **Join room**. A ten-character code alone works when both players use the same relay.
 4. Once the lobby shows everyone ready, the host selects **Start match**. Up to four survivors share team HP, weapon unlocks, ammunition, supplies and zombie waves. The host controls time and can press **R** to restart after defeat or victory.
 
-The match stays within one 500 m district. Press **M** to return to the room, copy the invite or leave. The match continues while the menu is open. The host must stay connected. Leaving ends your participation and returns you to solo play. There is no public matchmaking.
+The match stays within one 500 m district. Press **M** to return to the room, copy the invite or leave. The match continues while the menu is open. The host must stay connected. Leaving returns you to a local lobby. Public visitors can form groups through the separate plaza.
 
 ## Proximity voice on Windows
 
-Hold **T** during a co-op match to speak. Nearby players hear full volume within
+Hold **T** in a social lobby or co-op match to speak. Nearby players hear full volume within
 two metres. Voices get quieter as you move apart and fall silent at 25 metres.
-The HUD shows your mic status. Menus and loss of game focus pause transmission.
+The HUD shows your mic status. The library and party menus support push-to-talk. Sound settings and loss of game focus pause transmission.
 
 Open **Sound** from the map or room menu, or press **F8**. Use the arrows to
 choose a microphone and speakers. Speak while adjusting input gain and watch
@@ -43,9 +63,7 @@ connecting a headset. Choose muted, push-to-talk or open mic, then close with
 Use headphones with open mic to avoid echo.
 
 Both players need voice-capable clients and a [voice relay](server/README.md).
-The relay can read audio and forwards it only to nearby players in the same
-round based on reported positions. Use a trusted relay. Older relays support
-gameplay with voice unavailable.
+The relay can read audio. Public lobbies and private invite rooms use proximity voice. Library parties use group voice. Use a trusted relay.
 
 ## How multiplayer works
 
@@ -130,7 +148,7 @@ From Windows, verify the public relay with an intentionally invalid room code.
 curl.exe -i --data-binary '0000000000' https://mapwalker.guivi.one/v1/join
 ```
 
-Expect HTTP 404 with an empty body and the `X-MapWalker-Relay: 1.7.0` response header. For an end-to-end check, create a private room, join from a second client and start a match. See [relay checks](server/README.md#checks) for local automated tests.
+Expect HTTP 404 with an empty body and the `X-MapWalker-Relay: 1.8.0` response header. For an end-to-end check, create a private room, join from a second client and start a match. See [relay checks](server/README.md#checks) for local automated tests.
 
 ### Updating the relay
 
@@ -153,18 +171,18 @@ Preserve `.env`, `downloads/` and `compose.override.yaml`. Merge any proxy chang
 Follow the [Windows build prerequisites](installer/README.md#rebuild). From the repository root in PowerShell 7, use the same `$Key` and `$Target` as above. The publisher requires a trusted SSH host entry and a remote user with noninteractive sudo access to Docker.
 
 ```powershell
-$Version = '1.7.0'
+$Version = '1.8.0'
 ./installer/Build.ps1 -Version $Version
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target -CheckOnly
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
 ```
 
-1. **Build** creates `build/dist/MapWalker-1.7.0-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
+1. **Build** creates `build/dist/MapWalker-1.8.0-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
 2. **CheckOnly** signs the version, byte count and SHA-256 with the Windows user key `MapWalker.UpdateSigning.v1`, verifies them with the built client and confirms the local file and remote configuration without uploading. The publisher targets the MapWalker deployment and verifies downloads on `mapwalker.guivi.one` even when SSH uses an IP address.
 3. **Publish** uploads the MSI to a temporary file over SCP and checks its SHA-256 on the VM. The first run backs up the Caddyfile, adds a download route and mounts `$HOME/mapwalker/downloads` read-only in Caddy. Run the first publish between games because Caddy may briefly restart. The script stops for manual review if a Compose override already exists before setup.
 4. **Verify and share** only after the script prints `Verified download`. It downloads the public MSI over HTTPS and compares its SHA-256 with the local build. Anyone with the URL can download it. Older versions remain available under their own filenames.
 
-The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.7.0-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Test with `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
+The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.8.0-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Test with `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
 
 ## Loading a map
 
@@ -184,7 +202,7 @@ From the project root, run `./build/Release/MapWalker.exe --weather 28.488871 -1
 
 ## Custom Blender characters
 
-Open **Character** and drag a single .mwc file onto the window. **Space** toggles walking, **left Shift** previews running while walking, and **Tab** switches between the import and the roster. Confirm with **Enter** or cancel with **Esc**. One import is held in memory per session. In co-op the selected .mwc is shared automatically with all room members, including late joiners. The original Blender project and filename stay local. Other players see Flux until their game has validated the character, or if their game or relay lacks character sharing. Only use models you are comfortable sharing.
+Open **Character** and drag a single .mwc file onto the window. **Space** toggles walking, **left Shift** previews running while walking, and **Tab** switches between the import and the roster. Confirm with **Enter** or cancel with **Esc**. One import is held in memory per session. In public lobbies, library parties and private co-op the selected .mwc is shared automatically with all room members, including late joiners. The original Blender project and filename stay local. Other players see Flux until their game has validated the character, or if their game or relay lacks character sharing. Only use models you are comfortable sharing.
 
 Use the **CharacterKit** folder beside the executable or [follow the creator guide](assets/CharacterKit.txt). Save a copy of [Flux.blend](assets/Flux.blend), edit the meshes and animate the joints. Run [export_character.py](assets/export_character.py) in Blender to create the shareable file. Both the exporter and the game check the standing model and every animation frame. The standing height range is 1.60-2.20 m. The game uses custom cycles for forward unarmed movement in third person and its own rig for combat and other poses.
 

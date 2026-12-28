@@ -148,6 +148,7 @@ public:
         bool over=CheckCollisionPointRec(GetMousePosition(),apply);
         DrawRectangleRounded(apply,.24f,6,over?text:accent);
         centered("Select   [Enter]",cx,int(apply.y+11),18,backdrop);
+        if(custom) DrawText("Online players in your lobby or game receive this .mwc file.",x,y+cell*4+34,15,accent);
         if(error.empty()) DrawText("Arrows   Browse       Q / E   Rotate       Esc   Back       Drop .mwc to import",x,y+cell*4+12,16,muted);
         else DrawText(error.c_str(),x,y+cell*4+12,16,{255,155,128,255});
         if((over && click) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {

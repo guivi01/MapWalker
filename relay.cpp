@@ -44,7 +44,7 @@ int cancelled(void* context,curl_off_t,curl_off_t,curl_off_t,curl_off_t) {
 }
 }
 
-Relay::Relay(string address,string invite):worker(&Relay::run,this,move(address),move(invite)) {}
+Relay::Relay(string address,string invite,Access access):worker(&Relay::run,this,move(address),move(invite),access) {}
 Relay::~Relay() {
     stop=true;
     worker.join();
@@ -77,7 +77,8 @@ bool Relay::poll(int& slot,string& room,string& frame,string& failure) {
     return true;
 }
 
-void Relay::run(string address,string invite) {
+void Relay::run(string address,string invite,Access access) {
+    bool plaza=access==Access::Plaza;
     try {
         while(!address.empty() && address.back()=='/') address.pop_back();
         if(address.find("://")==string::npos) address="https://"+address;
@@ -112,6 +113,7 @@ void Relay::run(string address,string invite) {
             if(result!=CURLE_OK) throw runtime_error(string("Connection failed: ")+curl_easy_strerror(result));
             long status=0;
             curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&status);
+            if(status==404 && plaza) throw runtime_error("Public plaza unavailable. Update the relay and proxy.");
             if(status==404) throw runtime_error("Room not found. Check server and invite code.");
             if(status==409) throw runtime_error("Room is full.");
             if(status==410) throw runtime_error("Room closed or connection expired.");
@@ -122,13 +124,15 @@ void Relay::run(string address,string invite) {
         Features features;
         curl_easy_setopt(c,CURLOPT_HEADERFUNCTION,capabilities);
         curl_easy_setopt(c,CURLOPT_HEADERDATA,&features);
-        string ticket=post(invite.empty()?"create":"join",invite);
+        string body=invite;
+        if(access==Access::PlazaGame) body=invite.empty()?"party":"party:"+invite;
+        string ticket=post(plaza?"plaza":invite.empty()?"create":"join",body);
         curl_easy_setopt(c,CURLOPT_HEADERFUNCTION,nullptr);
         curl_easy_setopt(c,CURLOPT_HEADERDATA,nullptr);
         bool talk=features.voice;
         voiceAvailable=talk;
         if(ticket.size()!=43 || static_cast<unsigned char>(ticket[10])>=4 ||
-           ((ticket[10]==0)!=invite.empty()) || ticket.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")<10)
+           (!plaza && (ticket[10]==0)!=invite.empty()) || ticket.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")<10)
             throw runtime_error("Incompatible relay.");
         {
             lock_guard guard(lock);

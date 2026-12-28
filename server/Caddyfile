@@ -1,7 +1,7 @@
 {$MAPWALKER_DOMAIN} {
     @game {
         method POST
-        path /v1/create /v1/join /v1/sync /v1/talk /v1/leave
+        path /v1/create /v1/join /v1/plaza /v1/sync /v1/talk /v1/leave
     }
     handle @game {
         request_body {

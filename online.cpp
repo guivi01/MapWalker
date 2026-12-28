@@ -72,10 +72,10 @@ void Online::Avatar::transfer(Packet& p) {
 }
 
 void Online::state(Packet& p,Encounter& game,GameClock& clock) {
-    p.flag(running);
     int minutes=clock.minuteOfDay();
     p.value(minutes,0,1439);
     if(p.reading) clock=GameClock(minutes);
+    if(lobby) return; // No combat, supplies or wave state in a social room.
     p.value(game.hp,0,100);
     p.value(game.level,1,game.lastLevel);
     p.value(game.levelKills,0,game.waveSize());
@@ -151,8 +151,49 @@ void Online::state(Packet& p,Encounter& game,GameClock& clock) {
     }
 }
 
-void Online::connect(const string& address,const string& invite) {
+void Online::connect(const string& address,const string& invite,bool createLobby) {
+    lobby=createLobby && invite.empty();
     relay=make_unique<Relay>(address,invite);
+}
+void Online::visitPlaza(const string& address,double lat,double lon) {
+    plaza=lobby=true;
+    geographic=true;
+    latitude=lat;
+    longitude=lon;
+    Packet centre;
+    int32_t north=int32_t(lround(lat*1e6)),east=int32_t(lround(lon*1e6));
+    centre.number(north);
+    centre.number(east);
+    relay=make_unique<Relay>(address,move(centre.data),Relay::Access::Plaza);
+}
+
+// Keep chatting in the plaza while a separate private room gathers players.
+void Online::propose(const string& address) {
+    if(!plaza || !running || proposed) return;
+    proposalError.clear();
+    proposed=make_unique<Relay>(address,"",Relay::Access::PlazaGame);
+}
+
+void Online::cancelProposal() {
+    if(partyActive) relay->audio({}); // discard buffered plaza speech
+    partyActive=false;
+    proposed.reset();
+    proposalCode.clear();
+    waiting=0;
+}
+
+void Online::enterProposal(const string& address,int id) {
+    if(!plaza || !running) return;
+    Online next;
+    next.plazaGame=true;
+    if(id<0) {
+        if(!advertised()) return;
+        next.relay=move(proposed);
+    } else {
+        if(proposed || offer(id).empty()) return;
+        next.relay=make_unique<Relay>(address,offer(id),Relay::Access::PlazaGame);
+    }
+    *this=move(next);
 }
 void Online::leave(Encounter& game) {
     *this=Online{};
@@ -161,9 +202,12 @@ void Online::leave(Encounter& game) {
 }
 array<float,4> Online::distances(Point player) const {
     array<float,4> result{};
+    if(partyActive) return result;
     for(int i=0;i<4;i++) {
         const auto& p=peers[i];
-        result[i]=p.ready && p.avatar.round==round?gap(p.avatar.position-player):INFINITY;
+        if(p.muted) result[i]=INFINITY;
+        else if(plazaGame) result[i]=0;
+        else result[i]=p.ready && p.avatar.round==round?gap(p.avatar.position-player):INFINITY;
     }
     return result;
 }
@@ -204,6 +248,25 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
             peer.connected=true;
             peer.serial=serial;
         }
+        if(plaza) {
+            if(!size) continue;
+            // Visitors may supply only their own avatar and an optional
+            // same-server game code. No seat controls the map or game state.
+            try {
+                Avatar avatar;
+                avatar.transfer(p);
+                require(avatar.round==1 && (p.input.empty() || p.input.size()==10));
+                require(p.input.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")==string_view::npos);
+                peer.avatar=avatar;
+                peer.offer=string(p.input);
+                peer.ready=true;
+            } catch(const runtime_error&) {
+                peer.ready=false;
+                peer.offer.clear();
+                game.allies[id]={};
+            }
+            continue;
+        }
         if(!size) continue;
         peer.avatar.transfer(p);
         peer.ready=true;
@@ -213,7 +276,12 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
             p.flag(geo);
             p.value(lat,-89.9,89.9);
             p.value(lon,-180,180);
+            // Existing co-op packets use 0 (waiting) and 1 (playing).
+            uint8_t phase=0;
+            p.value(phase,0,2);
             require(!offered || (geo==geographic && lat==latitude && lon==longitude));
+            require(!offered || round!=peer.avatar.round || lobby==(phase==2));
+            lobby=phase==2;
             geographic=geo;
             latitude=lat;
             longitude=lon;
@@ -223,6 +291,7 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
                 ready=running=false;
             }
             if(!ready) continue;
+            running=phase!=0;
             state(p,game,clock);
         }
         require(p.input.empty());
@@ -237,9 +306,39 @@ void Online::poll(Encounter& game,GameClock& clock) {
     string frame,error;
     if(relay->poll(seat,code,frame,error)) decode(frame,game,clock);
     if(!error.empty()) throw runtime_error(error);
+    if(proposed) {
+        int slot=-1;
+        if(proposed->poll(slot,proposalCode,frame,error)) {
+            // Waiting clients send empty snapshots until the host arrives.
+            Packet pending(frame);
+            waiting=0;
+            while(!pending.input.empty()) {
+                uint8_t id;
+                uint32_t serial;
+                uint16_t size;
+                pending.value(id,1,3);
+                pending.number(serial);
+                pending.number(size);
+                require(size<=pending.input.size());
+                pending.input.remove_prefix(size);
+                ++waiting;
+            }
+            // Stay on the party channel if the last guest leaves. Never send
+            // an ongoing party conversation back into the public plaza.
+            if(waiting) partyActive=true;
+        }
+        if(!error.empty()) {
+            cancelProposal();
+            proposalError=error;
+        }
+    }
 }
 
 void Online::begin(const MapStream& map,Point& player,Encounter& game) {
+    if(lobby) {
+        game.reset();
+        if(host() || plaza) running=true;
+    }
     ready=true;
     game.team=true;
     game.guest=!host();
@@ -252,7 +351,7 @@ void Online::begin(const MapStream& map,Point& player,Encounter& game) {
         latitude=map.active().latitude;
         longitude=map.active().longitude;
     } else {
-        auto anchor=peers[0].avatar.position;
+        auto anchor=plaza?map.active().spawn:peers[0].avatar.position;
         if(map.canEnter(anchor)) player=anchor;
         for(int i=0;i<12;i++) {
             float angle=seat*PI/2+i*PI/6;
@@ -313,6 +412,10 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
         auto custom=relay->character(i,peer.serial);
         if(custom && a.skin==Survivor::Flux) w.select(custom);
         else w.select(a.skin);
+        if(lobby) {
+            w.update({pos.x,map.height(pos),pos.z},delta.x,delta.z,dt,0,0,a.face);
+            continue;
+        }
         if(game.owns(a.weapon)) w.equip(a.weapon);
         if(game.dead()) w.takeHit({0,1},false,true);
         if(peer.seenCollect!=a.collect) {
@@ -366,8 +469,11 @@ void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point
         packet.flag(geographic);
         packet.number(latitude);
         packet.number(longitude);
+        uint8_t phase=lobby?2:running?1:0;
+        packet.number(phase);
         state(packet,game,clock);
     }
+    if(plaza) packet.data+=proposalCode;
     relay->publish(move(packet.data),walker.characterFile());
 }
 
@@ -426,7 +532,7 @@ void testOnline(const char* sample) {
         two.update({b.x,0,b.z},0,0,.01f,0,0);
         host.animate(game,map,one,.01f);
         guest.animate(copy,map,two,.01f);
-        if(host.running) game.update(map,a,one,.01f);
+        if(host.running && !host.lobby) game.update(map,a,one,.01f);
         host.publish(game,clock,one,a,mouse,false);
         guest.publish(copy,remote,two,b,mouse,false);
     };
@@ -497,6 +603,36 @@ void testOnline(const char* sample) {
             copy.level==1 && copy.packs[int(Encounter::Supply::BBGun)].position &&
             !copy.packs[int(Encounter::Supply::Pistol)].position && !copy.packs[crate].position;
     });
+    // Use the same invite and seats across mode changes.
+    auto originalCode=host.code;
+    host.lobby=true;
+    ++host.round;
+    host.begin(map,a,game);
+    until("Social lobby offered",[&] { tick(); return !guest.ready && guest.lobby; });
+    guest.begin(map,b,copy);
+    until("Social lobby avatars",[&] {
+        tick();
+        return guest.running && host.readyCount()==2 && game.allies[1].present && copy.allies[0].present;
+    });
+    for(auto room:{&game,&copy}) {
+        for(auto& enemy:room->enemies) require(!enemy.visible());
+        for(auto& pack:room->packs) require(!pack.position);
+        require(room->shots.empty() && room->preparation==0);
+    }
+    guest.audio(pcm);
+    until("Social lobby voice",[&] { tick(); return host.audio({})[1]==pcm; });
+    host.lobby=false;
+    ++host.round;
+    game.reset();
+    game.beginLevel(map,a);
+    host.begin(map,a,game);
+    until("Survival offered",[&] { tick(); return !guest.ready && !guest.lobby; });
+    copy.reset();
+    guest.begin(map,b,copy);
+    until("Survival on same invite",[&] {
+        tick();
+        return guest.running && host.readyCount()==2 && copy.preparation>0 && host.code==originalCode;
+    });
     if(sample) {
         auto file=loadCharacter(sample);
         one.select(file);
@@ -534,5 +670,75 @@ void testOnline(const char* sample) {
         try { guest.poll(copy,remote); }
         catch(const runtime_error& e) { return string(e.what()).find("Room closed")!=string::npos; }
         return false;
+    });
+    guest.leave(copy);
+    host.visitPlaza(endpoint,28.488871,-16.316197);
+    until("Plaza arrival",[&]{ host.poll(game,clock); return host.connected(); });
+    host.begin(map,a,game);
+    guest.visitPlaza(endpoint,28.488871,-16.316197);
+    until("No-invite arrival",[&]{ guest.poll(copy,remote); return guest.connected(); });
+    guest.begin(map,b,copy);
+    until("Hostless plaza",[&] {
+        tick();
+        return !host.host() && !guest.host() && host.running && guest.running &&
+               game.allies[1].present && copy.allies[0].present;
+    });
+    guest.audio(pcm);
+    until("Plaza voice",[&]{ tick(); return host.audio({})[1]==pcm; });
+    guest.toggleMute(0);
+    require(isinf(guest.distances(b)[0]));
+    host.leave(game);
+    until("First visitor left",[&]{ guest.poll(copy,remote); return guest.count()==1 && guest.running; });
+    host.visitPlaza(endpoint,28.488871,-16.316197);
+    until("Seat reuse",[&]{ host.poll(game,clock); return host.connected(); });
+    host.begin(map,a,game);
+    until("New visitor unmuted",[&]{ tick(); return guest.visitor(0) && !guest.muted(0); });
+    auto sharedModels=[&] {
+        tick();
+        auto first=copy.allies[0].walker.characterFile();
+        auto second=game.allies[1].walker.characterFile();
+        return first && second && characterBytes(first)==characterBytes(one.characterFile()) &&
+               characterBytes(second)==characterBytes(two.characterFile());
+    };
+    if(sample) {
+        one.select(loadCharacter(sample));
+        two.select(loadCharacter(sample));
+        until("Public plaza character sharing",sharedModels);
+    }
+    host.propose(endpoint);
+    until("Survival advertised",[&]{ tick(); return !guest.offer(0).empty(); });
+    require(guest.plaza && guest.running);
+    guest.enterProposal(endpoint,0);
+    until("Opt-in guest waiting",[&] {
+        host.poll(game,clock);
+        guest.poll(copy,remote);
+        return host.waiting==1 && guest.connected() && !guest.offered && host.running;
+    });
+    guest.audio(pcm);
+    until("Party voice before launch",[&] {
+        host.poll(game,clock);
+        return host.partyVoice() && host.audio({})[1]==pcm;
+    });
+    host.enterProposal(endpoint,-1);
+    until("Plaza game host",[&]{ host.poll(game,clock); return host.host(); });
+    game.reset();
+    game.beginLevel(map,a);
+    host.begin(map,a,game);
+    host.publish(game,clock,one,a,mouse,false);
+    until("Plaza game map",[&]{ guest.poll(copy,remote); return guest.offered; });
+    copy.reset();
+    guest.begin(map,b,copy);
+    host.running=true;
+    until("Plaza game started",[&] {
+        tick();
+        return guest.running && !guest.lobby && guest.plazaGame && host.readyCount()==2 && copy.preparation>0;
+    });
+    if(sample) until("Library party character sharing",sharedModels);
+    b={100,100};
+    until("Party separated",[&]{ tick(); return gap(host.peers[1].avatar.position-b)<1; });
+    host.audio(pcm);
+    until("Party voice across district",[&] {
+        tick();
+        return guest.distances(b)[0]==0 && guest.audio({})[0]==pcm;
     });
 }
