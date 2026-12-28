@@ -423,7 +423,7 @@ using menuui::button;
 using menuui::label;
 using menuui::Style;
 #ifdef _WIN32
-// Only show offers on the location menu. Keep the world paused during setup.
+// Return true when setup has started or the player closed the window.
 static bool updatePrompt(const updates::Release& release,bool preview=false) {
     atomic<bool> cancel{false};
     atomic<size_t> received{0};
@@ -466,7 +466,7 @@ static bool updatePrompt(const updates::Release& release,bool preview=false) {
             dismissed=button(x+322,y+208,166,"Later   [Esc]") || escape;
         }
         EndDrawing();
-        if(preview) { TakeScreenshot("update.png"); return true; }
+        if(preview) { TakeScreenshot("update.png"); dismissed=true; }
         if(dismissed) return false;
         ready=true;
     }
@@ -1139,17 +1139,8 @@ static int run(int argc,char** argv) {
     SetWindowMinSize(800,600);
     if(!benchmark) SetTargetFPS(60);
     SetExitKey(KEY_NULL);
-#ifdef _WIN32
-    if(smoke && argc==3 && string(argv[2])=="update") {
-        updatePrompt({"1.10.0","",80000000},true);
-        menuui::unload();
-        CloseWindow();
-        return 0;
-    }
-    atomic<bool> cancelCheck{false};
-    future<updates::Release> offer;
-    if(!smoke) offer=async(launch::async,updates::check,ref(cancelCheck));
-#endif
+    bool updatePreview=smoke && argc==3 && string(argv[2])=="update";
+    bool failedCheckPreview=smoke && argc==3 && string(argv[2])=="update-unavailable";
     bool loadingPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="loading";
     bool defaultPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="default";
     bool libraryPreview=argc==3 && string(argv[1])=="--smoke" && string(argv[2])=="library";
@@ -1157,8 +1148,23 @@ static int run(int argc,char** argv) {
     if(smoke) room.plazaHome={};
     if(libraryPreview) room.server="http://127.0.0.1:8787";
     string message;
+    bool stopStartup=false;
     auto startup=[&] {
-        atomic<bool> offline{loadingPreview};
+        atomic<bool> offline{loadingPreview || updatePreview || failedCheckPreview};
+        bool checking=false;
+#ifdef _WIN32
+        // Check alongside map loading, before joining a room or starting audio.
+        atomic<bool> cancelCheck{false};
+        future<updates::Release> offer;
+        if(!smoke || updatePreview || failedCheckPreview) {
+            offer=async(launch::async,[&] {
+                if(updatePreview) return updates::Release{"1.10.0","",80000000};
+                if(failedCheckPreview) throw runtime_error("Simulated unavailable update feed");
+                return updates::check(cancelCheck);
+            });
+            checking=true;
+        }
+#endif
         atomic<MapStage> progress{MapStage::Cache};
         auto task=async(launch::async,[&] {
             if(!offline) {
@@ -1176,19 +1182,50 @@ static int run(int argc,char** argv) {
             return demo();
         });
         double start=GetTime();
-        do {
+        for(;;) {
             if(IsKeyPressed(KEY_ESCAPE)) offline=true;
+#ifdef _WIN32
+            if(checking && offer.wait_for(chrono::seconds(0))==future_status::ready) {
+                checking=false;
+                updates::Release release;
+                try { release=offer.get(); }
+                catch(const exception& e) { TraceLog(LOG_WARNING,"Update check skipped: %s",e.what()); }
+                if(!release.version.empty() && updatePrompt(release,updatePreview)) {
+                    stopStartup=true;
+                    offline=true;
+                    return World{};
+                }
+            }
+#endif
+            bool loaded=task.wait_for(chrono::seconds(0))==future_status::ready;
             BeginDrawing();
             ClearBackground({18,35,45,255});
             auto status=offline?MapStage::Start:progress.load();
-            loadingPanel(GetScreenWidth()/2,GetScreenHeight()/2,status==MapStage::Start?"":room.plazaHome.name(),status,GetTime()-start,true);
+            if(loaded && checking) {
+                const char* text="Checking for updates...";
+                label(text,(GetScreenWidth()-menuui::width(text,22))/2,GetScreenHeight()/2-11,22,mint);
+            } else loadingPanel(GetScreenWidth()/2,GetScreenHeight()/2,status==MapStage::Start?"":room.plazaHome.name(),status,GetTime()-start,true);
             EndDrawing();
-            if(WindowShouldClose()) { offline=true; break; }
-        } while(task.wait_for(chrono::seconds(0))!=future_status::ready);
+            if(WindowShouldClose()) {
+#ifdef _WIN32
+                cancelCheck=true;
+#endif
+                stopStartup=true;
+                offline=true;
+                return World{};
+            }
+            if(loaded && !checking) break;
+        }
         if(!offline && progress==MapStage::Start) message="Lobby map unavailable. Loaded the offline district.";
         return task.get();
     };
-    World world=(!smoke || loadingPreview || defaultPreview || libraryPreview)?startup():demo();
+    World world=(!smoke || loadingPreview || defaultPreview || libraryPreview || updatePreview || failedCheckPreview)?startup():demo();
+    if(stopStartup || updatePreview || failedCheckPreview) {
+        if(!stopStartup) TraceLog(LOG_INFO,"Startup completed after update check");
+        menuui::unload();
+        CloseWindow();
+        return stopStartup && smoke ? 1 : 0;
+    }
     if(loadingPreview) TakeScreenshot("startup.png");
     Point player=world.spawn;
     float yaw=.58f,zoom=22,previousZoom=22;
@@ -1500,18 +1537,6 @@ static int run(int argc,char** argv) {
             }
             continue;
         }
-#ifdef _WIN32
-        if(menu && !sound && !room.open && !online.busy() && !job.valid() && !lookup.valid() &&
-           offer.valid() && offer.wait_for(chrono::seconds(0))==future_status::ready) {
-            try {
-                auto release=offer.get();
-                if(!release.version.empty()) {
-                    if(updatePrompt(release)) break;
-                    continue;
-                }
-            } catch(const exception& e) { TraceLog(LOG_WARNING,"Update check skipped: %s",e.what()); }
-        }
-#endif
         if(job.valid() && job.wait_for(chrono::seconds(0))==future_status::ready) {
             try {
                 stream.reset(job.get());
@@ -2448,9 +2473,6 @@ static int run(int argc,char** argv) {
             if(++frames==57) break;
         } else if(smoke && ++frames==3) { TakeScreenshot("smoke.png"); break; }
     }
-#ifdef _WIN32
-    cancelCheck=true;
-#endif
     if(captured) EnableCursor();
     stream.stop();
     battle.reset();

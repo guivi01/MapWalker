@@ -158,7 +158,7 @@ void testFeed() {
 void install(const Release& release,atomic<bool>& cancel,atomic<size_t>& received) {
     require(version(release.version)>version(MAPWALKER_VERSION));
     auto data=download(release,cancel,received);
-    if(cancel) return;
+    if(cancel) throw runtime_error("Update cancelled.");
     // Create a fresh directory and never execute a command supplied by the server.
     unsigned long long nonce=0;
     require(BCryptGenRandom(nullptr,(PUCHAR)&nonce,sizeof nonce,BCRYPT_USE_SYSTEM_PREFERRED_RNG)==0);

@@ -25,9 +25,9 @@ Press Enter to remember the selection next time. Esc cancels the preview.
 Your selected .mwc is shared with everyone in your public lobby, party or private room.
 See CharacterKit/CharacterKit.txt beside the game for Blender instructions.
 
-On startup, MapWalker checks mapwalker.guivi.one for updates. Choose
+Before joining the lobby, MapWalker checks for updates. Choose
 Download & install to open Windows Setup after verification, or Later
-to keep playing. Reopen the game from Start after installation.
+to continue until the next launch. Reopen the game after installation.
 
 Move with W A S D. Hold Shift to run. Aim with the mouse and left-click
 to attack. Press F to collect supplies and use the number keys to equip
@@ -78,7 +78,7 @@ Click Create survival game, then Copy invite.
 The host shares the map location with the relay and the other players.
 Use a trusted relay and share the invite privately. A match supports
 four players within one 500 m district, with shared health, weapons
-and spare ammo. Each player loads their own guns. All players need matching 1.9.0 clients.
+and spare ammo. Each player loads their own guns. All players need matching 1.9.1 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map

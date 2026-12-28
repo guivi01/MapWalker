@@ -1,4 +1,4 @@
-# MapWalker 1.9.0
+# MapWalker 1.9.1
 
 [Play online](#public-plaza) · [Architecture](#how-multiplayer-works) · [Deploy the relay](#deploy-the-linux-relay) · [Publish the MSI](#build-and-publish-the-windows-client)
 
@@ -20,7 +20,7 @@ MapWalker reads local Steam manifests across library folders and uses cached cov
 
 **Talk while playing**
 
-1. In a public lobby, open **Steam games** and select **Invite lobby to voice**. Anyone in the lobby can join. Other v1.9.0 players press **L** and choose **Join P1 voice party** (the player number varies).
+1. In a public lobby, open **Steam games** and select **Invite lobby to voice**. Anyone in the lobby can join. Other players on v1.9.0 or later press **L** and choose **Join P1 voice party** (the player number varies).
 2. Each player launches their own game. Join the same match using the game's own multiplayer controls. A voice invitation never starts another player's game.
 3. Hold **F10** in the Steam library or while MapWalker is minimised to talk. Release it to stop. **F8** in MapWalker opens sound settings. Mic mute still applies. Public proximity chat is disabled while playing externally. In a private social lobby, the usual 25 metre range applies.
 4. MapWalker stops rendering while minimised. It restores when Steam reports the game has stopped. Use the taskbar to return manually if launch is cancelled or exit detection is unavailable. The host can choose **End voice party**.
@@ -29,7 +29,7 @@ For a local scan without launching anything, run `MapWalker.exe --check-steam`. 
 
 ## Windows updates
 
-Install 1.9.0 manually if you have a version older than 1.6.0. Each launch checks `https://mapwalker.guivi.one/downloads/latest.txt` in the background, even with a custom multiplayer relay. If a newer release is available, the location menu offers **Download & install** or **Later**. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
+Install 1.9.1 manually if you have a version older than 1.6.0. While the starting map loads, MapWalker checks `https://mapwalker.guivi.one/downloads/latest.txt` in the background, even with a custom multiplayer relay. If a newer release is available, MapWalker asks before joining the lobby. Choose **Download & install** to start the download or **Later** (Esc) to continue and check again on the next launch. On v1.9.0, open **L** then **Locations** to see the update prompt. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
 
 ## Public plaza
 
@@ -53,7 +53,7 @@ Walk around with **WASD**, switch views with **V**, and hold **T** to talk with 
 
 ## Online co-op
 
-Use matching MapWalker 1.9.0 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
+Use matching MapWalker 1.9.1 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
 
 1. Choose a character. The host chooses a location, then presses **M** and selects **Private rooms**. The default host location is Catedral de La Laguna. Choose Offline district for a match without geographic data.
 2. The host clicks **Create survival game**, then **Copy invite**. This starts a fresh team game on the current district and shares its location with the relay and guests. The default relay is `mapwalker.guivi.one`. Change **Relay server** or set `MAPWALKER_SERVER` to use another relay.
@@ -186,18 +186,18 @@ Preserve `.env`, `downloads/` and `compose.override.yaml`. Merge any proxy chang
 Follow the [Windows build prerequisites](installer/README.md#rebuild). From the repository root in PowerShell 7, use the same `$Key` and `$Target` as above. The publisher requires a trusted SSH host entry and a remote user with noninteractive sudo access to Docker.
 
 ```powershell
-$Version = '1.9.0'
+$Version = '1.9.1'
 ./installer/Build.ps1 -Version $Version
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target -CheckOnly
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
 ```
 
-1. **Build** creates `build/dist/MapWalker-1.9.0-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
+1. **Build** creates `build/dist/MapWalker-1.9.1-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
 2. **CheckOnly** signs the version, byte count and SHA-256 with the Windows user key `MapWalker.UpdateSigning.v1`, verifies them with the built client and confirms the local file and remote configuration without uploading. The publisher targets the MapWalker deployment and verifies downloads on `mapwalker.guivi.one` even when SSH uses an IP address.
 3. **Publish** uploads the MSI to a temporary file over SCP and checks its SHA-256 on the VM. The first run backs up the Caddyfile, adds a download route and mounts `$HOME/mapwalker/downloads` read-only in Caddy. Run the first publish between games because Caddy may briefly restart. The script stops for manual review if a Compose override already exists before setup.
 4. **Verify and share** only after the script prints `Verified download`. It downloads the public MSI over HTTPS and compares its SHA-256 with the local build. Anyone with the URL can download it. Older versions remain available under their own filenames.
 
-The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.9.0-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Test with `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
+The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.9.1-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Test with `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
 
 ## Loading a map
 
