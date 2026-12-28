@@ -5,11 +5,23 @@ or click the arcade cabinet to open your library. Zombie Survival is
 included. Press Esc while loading for the offline district. If the relay
 is unavailable, you can still play solo from the local lobby.
 
+Press L and choose Steam games to browse installed games. Select a title
+and choose Play on Steam. Refresh after installing or removing games.
+
+For party chat, choose Invite lobby to voice in Steam games. Anyone in
+the public lobby can join. Friends press L and choose Join P1 voice party
+(the player number varies). Everyone launches their own game and joins
+the match separately. Hold F10 to talk while playing. F8 in MapWalker
+opens sound settings. Keep MapWalker running. Use the taskbar to return
+if Steam does not report the game closing.
+
 To change the starting lobby, press L and choose Locations. Load a map
-and select Save as home and join. Reset to La Laguna restores the default.
+and select Save current map and join. Reset to La Laguna restores the default.
 Joining sends your selected map centre to the relay.
 
+Press L in the lobby and choose Character to change your survivor.
 Drop one .mwc file onto the Character screen to preview a custom survivor.
+Press Enter to remember the selection next time. Esc cancels the preview.
 Your selected .mwc is shared with everyone in your public lobby, party or private room.
 See CharacterKit/CharacterKit.txt beside the game for Blender instructions.
 
@@ -39,7 +51,7 @@ to restore half of each gun's reserve capacity. Press 1 for fists.
 PUBLIC PLAZA
 
 Press L and choose Invite lobby to play. Other players select Join
-beside your player number. Choose Launch survival when everyone joins.
+beside your player number. Choose Start survival when everyone joins.
 Hold T for voice. Nearby lobby chat switches to party chat when someone
 joins your game. Release T and press it again after a channel change.
 Party members can talk while waiting and playing at any distance.
@@ -47,26 +59,26 @@ Press M to return to the public lobby. The leader leaving ends the game.
 
 PRIVATE SOCIAL LOBBY
 
-Choose Online, Create lobby, Copy invite and Enter lobby. Up to four
+Choose Private rooms, Create social lobby, Copy invite and Enter lobby. Up to four
 players can walk and talk without zombies. Hold T to speak. Press F8
 for sound settings. Friends use Join room with the same invite.
 The initial lobby is Catedral de La Laguna. Load another map and choose
-Online, Use current map to save it as your default lobby.
+Private rooms, Use current map to save it as your default lobby.
 Press M to open the room menu. The host can start zombie survival here
 or end a match and return everyone to the lobby with the same invite.
 
 ONLINE CO-OP
 
 Online uses mapwalker.guivi.one by default. To join a friend, paste
-their full invite or code into Invite code and click Join room. The host
+their full invite or code under Join a friend and click Join room. The host
 clicks Start match when everyone is ready. No player needs to open ports.
 
-To host, choose your character and map, press M and select Online.
-Click Create co-op, then Copy invite.
+To host, choose your character and map, press M and select Private rooms.
+Click Create survival game, then Copy invite.
 The host shares the map location with the relay and the other players.
 Use a trusted relay and share the invite privately. A match supports
 four players within one 500 m district, with shared health, weapons
-and spare ammo. Each player loads their own guns. All players need matching 1.8.0 clients.
+and spare ammo. Each player loads their own guns. All players need matching 1.9.0 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map

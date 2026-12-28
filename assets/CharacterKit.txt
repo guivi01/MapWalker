@@ -4,7 +4,8 @@ To play a shared character, open Character in MapWalker and drag one .mwc
 file onto the window. Press Space to walk, hold left Shift while walking
 to run and use Q/E to turn. Enter selects the preview. Esc cancels.
 Tab switches between the imported character and the roster. You can
-replace the import by dropping another file. Load it again next session.
+replace the import by dropping another file. Confirming saves a local copy
+for future launches. Confirm a built-in character to replace that copy.
 
 To create a character in Blender (tested with 5.3)
 

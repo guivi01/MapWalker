@@ -1,6 +1,7 @@
 #include "navigation.h"
 #include "weather.h"
 #include "game_library.h"
+#include "steam_menu.h"
 #include "version.h"
 #ifdef _WIN32
 #include "update.h"
@@ -12,6 +13,7 @@
 #include "voice.h"
 #include "zombies.h"
 #include "character.h"
+#include "menu_ui.h"
 #include "survivor_picker.h"
 #include "lighting.h"
 #include "streaming.h"
@@ -417,15 +419,9 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
     walker.draw(shadowPass,false,visible && eyes?&eyes->hands:nullptr);
 }
 
-static bool button(int x,int y,int width,const char* label) {
-    Rectangle box{float(x),float(y),float(width),40};
-    bool hover=CheckCollisionPointRec(GetMousePosition(),box);
-    DrawRectangleRounded(box,.25f,5,hover?paper:mint);
-    int font=18;
-    while(font>12 && MeasureText(label,font)>width-20) --font;
-    DrawText(label,x+10,y+20-font/2,font,ink);
-    return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-}
+using menuui::button;
+using menuui::label;
+using menuui::Style;
 #ifdef _WIN32
 // Only show offers on the location menu. Keep the world paused during setup.
 static bool updatePrompt(const updates::Release& release,bool preview=false) {
@@ -445,25 +441,25 @@ static bool updatePrompt(const updates::Release& release,bool preview=false) {
         int x=GetScreenWidth()/2-270,y=GetScreenHeight()/2-138;
         BeginDrawing();
         ClearBackground({15,30,40,255});
-        DrawRectangleRounded({float(x),float(y),540,276},.09f,8,ink);
+        menuui::panel(x,y,540,276);
         x+=26;
-        DrawText("MAPWALKER    /    UPDATE",x,y+24,16,mint);
-        DrawText(TextFormat("Version %s available",release.version.c_str()),x,y+58,30,paper);
-        DrawText(TextFormat("Installed   " MAPWALKER_VERSION "      |      Download   %.1f MB",release.bytes/1e6),x,y+104,18,paper);
+        label("MAPWALKER    /    UPDATE",x,y+24,16,mint);
+        label(TextFormat("Version %s available",release.version.c_str()),x,y+58,30,paper);
+        label(TextFormat("Installed   " MAPWALKER_VERSION "      |      Download   %.1f MB",release.bytes/1e6),x,y+104,18,paper);
         bool escape=IsKeyPressed(KEY_ESCAPE);
         bool dismissed=false;
         if(download.valid()) {
             float fraction=float(received.load())/release.bytes;
-            DrawText(cancel?"Cancelling...":fraction>=1?"Verifying installer...":TextFormat("Downloading   %.0f%%",100*fraction),x,y+144,18,mint);
+            label(cancel?"Cancelling...":fraction>=1?"Verifying installer...":TextFormat("Downloading   %.0f%%",100*fraction),x,y+144,18,mint);
             DrawRectangle(x,y+174,488,6,GRAY);
             DrawRectangle(x,y+174,int(488*fraction),6,mint);
             if(button(x+322,y+208,166,"Cancel") || escape) cancel=true;
         } else {
             if(error.empty()) {
-                DrawText("MapWalker will close when Windows Setup opens.",x,y+146,18,paper);
-                DrawText("You can finish the upgrade in the installer.",x,y+170,16,paper);
-            } else DrawText(error.c_str(),x,y+150,16,ORANGE);
-            if(button(x,y+208,290,error.empty()?"Download & install":"Try again") && ready && !preview) {
+                label("MapWalker will close when Windows Setup opens.",x,y+146,18,paper);
+                label("You can finish the upgrade in the installer.",x,y+170,16,paper);
+            } else label(error.c_str(),x,y+150,16,ORANGE);
+            if(button(x,y+208,290,error.empty()?"Download & install":"Try again",Style::Primary) && ready && !preview) {
                 received=0;
                 download=async(launch::async,[&] { updates::install(release,cancel,received); });
             }
@@ -486,8 +482,8 @@ static void eraseLast(string& text) {
 }
 
 static string fit(string text,int size,int width) {
-    if(MeasureText(text.c_str(),size)<=width) return text;
-    while(!text.empty() && MeasureText(text.c_str(),size)>width-MeasureText("...",size)-2)
+    if(menuui::width(text.c_str(),size)<=width) return text;
+    while(!text.empty() && menuui::width(text.c_str(),size)>width-menuui::width("...",size)-2)
         eraseLast(text);
     return text+"...";
 }
@@ -508,7 +504,7 @@ static const char* loadingLabel(MapStage stage) {
 // A travelling dot shows activity without implying a download percentage.
 static void loadingPanel(int cx,int cy,const string& destination,MapStage stage,double elapsed,bool startup=false) {
     auto center=[&](const string& text,int dy,int size,Color color) {
-        DrawText(text.c_str(),cx-MeasureText(text.c_str(),size)/2,cy+dy,size,color);
+        label(text.c_str(),cx-menuui::width(text.c_str(),size)/2,cy+dy,size,color);
     };
     constexpr Color street{65,91,103,255};
     Vector2 route[]={{-104,12},{-56,12},{-56,-12},{4,-12},{4,12},{59,12},{59,-12},{104,-12}};
@@ -570,15 +566,14 @@ static void editQuery(string& field) {
 
 static bool soundPanel(Voice& voice,int width,int height) {
     int x=(width-620)/2,y=(height-554)/2;
-    DrawRectangle(0,0,width,height,{18,33,48,100});
-    DrawRectangleRounded({float(x),float(y),620,554},.06f,6,ink);
+    menuui::panel(x,y);
     x+=24;
-    DrawText("Sound settings",x,y+20,28,paper);
-    if(button(x+414,y+14,158,"Done   [Esc]")) return true;
-    auto device=[&](int top,const char* label,const vector<string>& names,int& index) {
-        DrawText(label,x,top,17,mint);
-        DrawText(fit(names[index],19,436).c_str(),x,top+25,19,paper);
-        int delta=button(x+450,top+4,54,"  <")?-1:button(x+518,top+4,54,"  >")?1:0;
+    label("Sound settings",x,y+20,28,paper);
+    if(button(x+414,y+14,158,"Done    [Esc]",Style::Primary)) return true;
+    auto device=[&](int top,const char* caption,const vector<string>& names,int& index) {
+        label(caption,x,top,17,mint,true);
+        label(fit(names[index],19,436).c_str(),x,top+25,19,paper);
+        int delta=button(x+450,top+4,54,"<")?-1:button(x+518,top+4,54,">")?1:0;
         if(delta) {
             index=(index+delta+int(names.size()))%int(names.size());
             voice.stop();
@@ -589,38 +584,112 @@ static bool soundPanel(Voice& voice,int width,int height) {
         Vector2 mouse=GetMousePosition();
         if(CheckCollisionPointRec(mouse,r) && IsMouseButtonDown(MOUSE_BUTTON_LEFT))
             value=int(round((mouse.x-r.x)*maximum/r.width));
-        DrawText(name,x,top+4,17,paper);
+        label(name,x,top+4,17,paper);
         DrawRectangle(x+170,top+10,324,6,Fade(paper,.28f));
         int w=324*value/maximum;
         DrawRectangle(x+170,top+10,w,6,mint);
         DrawCircle(x+170+w,top+13,8,mint);
-        DrawText(TextFormat("%d%%",value),x+518,top+4,17,paper);
+        label(TextFormat("%d%%",value),x+518,top+4,17,paper);
     };
     device(y+74,"MICROPHONE",voice.inputs,voice.input);
     slider(y+128,"Input gain",voice.gain,200);
-    DrawText("Input level",x,y+169,17,paper);
+    label("Input level",x,y+169,17,paper);
     float level=sqrtf(voice.peak);
     for(int i=0;i<36;i++) {
         Color c=i>=33?ORANGE:mint;
         DrawRectangle(x+170+i*9,y+170,7,15,i<level*36?c:Fade(paper,.20f));
     }
-    DrawText(voice.peak>.99f?"Peak":TextFormat("%d%%",int(voice.peak*100)),x+518,y+169,17,paper);
+    label(voice.peak>.99f?"Peak":TextFormat("%d%%",int(voice.peak*100)),x+518,y+169,17,paper);
     device(y+211,"SPEAKERS",voice.outputs,voice.output);
     slider(y+266,"Voice volume",voice.volume,100);
     if(button(x,y+310,278,voice.testLabel())) voice.testMic();
     if(button(x+294,y+310,278,"Test speakers")) voice.testSpeaker();
-    DrawText("Tests play locally. Your mic is private in this menu.",x,y+363,17,mint);
-    DrawText("IN-GAME MICROPHONE",x,y+401,17,paper);
+    label("Tests play locally. Your mic is private in this menu.",x,y+363,17,mint);
+    label("Microphone mode",x,y+395,17,mint,true);
     const char* modes[]={"Muted","Hold T to talk","Open mic"};
     for(int i=0;i<3;i++) {
         int left=x+i*196;
-        if(button(left,y+430,180,modes[i])) voice.mode=Voice::Mode(i);
-        if(i==voice.mode) DrawRectangle(left,y+475,180,4,paper);
+        if(button(left,y+426,180,modes[i],i==voice.mode?Style::Primary:Style::Normal)) voice.mode=Voice::Mode(i);
     }
     if(button(x+450,y+496,122,"Refresh")) voice.refresh();
-    DrawText(voice.error.empty()?"Voices fade with distance up to 25 m.":fit(voice.error,15,442).c_str(),
+    label(voice.error.empty()?"Open mic is only available in private rooms.":fit(voice.error,15,442).c_str(),
              x,y+507,15,voice.error.empty()?mint:ORANGE);
     return false;
+}
+
+static filesystem::path preferenceFile(const char* name) {
+#ifdef _WIN32
+    auto home=_wgetenv(L"LOCALAPPDATA");
+#else
+    auto home=getenv("HOME");
+#endif
+    if(!home || !*home) return {};
+    return filesystem::path(home)/name;
+}
+
+// Keep the selected roster name or the complete validated MWC1 export in one file.
+static bool saveCharacter(const filesystem::path& path,const Walker& player) {
+    if(path.empty()) return false;
+    auto pending=path;
+    pending+=".tmp";
+    ofstream output(pending,ios::binary|ios::trunc);
+    if(!output) return false;
+    if(auto file=player.characterFile()) output<<characterBytes(file);
+    else output<<survivorName(player.survivor());
+    output.close();
+    error_code ec;
+    if(output) {
+        filesystem::rename(pending,path,ec);
+        if(!ec) return true;
+    }
+    filesystem::remove(pending,ec);
+    return false;
+}
+
+static void restoreCharacter(const filesystem::path& path,Walker& player) {
+    player.select(Survivor::Flux);
+    ifstream input(path,ios::binary|ios::ate);
+    auto size=input.tellg();
+    if(size<=0 || size>5000000) return;
+    string data(static_cast<size_t>(size),'\0');
+    if(!input.seekg(0).read(data.data(),data.size())) return;
+    for(int i=0;i<int(Survivor::Count);++i) {
+        if(data==survivorName(Survivor(i))) {
+            player.select(Survivor(i));
+            return;
+        }
+    }
+    try { player.select(decodeCharacter(move(data))); }
+    catch(const runtime_error& e) {
+        TraceLog(LOG_WARNING,"Saved character unavailable, using Flux: %s",e.what());
+    }
+}
+
+static void testCharacterSave(const char* sample,const filesystem::path& folder) {
+    if(!filesystem::create_directory(folder)) throw runtime_error("Expected a new test directory");
+    auto path=folder/"selection.dat";
+    Walker player,restored;
+    auto expectFlux=[&] {
+        restored.select(Survivor::Vex);
+        restoreCharacter(path,restored);
+        if(restored.survivor()!=Survivor::Flux || restored.characterFile())
+            throw runtime_error("Invalid saved character fallback");
+    };
+    expectFlux();
+    player.select(loadCharacter(sample));
+    if(!saveCharacter(path,player)) throw runtime_error("Could not save custom character");
+    restoreCharacter(path,restored);
+    if(!restored.characterFile() || characterBytes(restored.characterFile())!=characterBytes(player.characterFile()))
+        throw runtime_error("Custom character did not round trip");
+    for(int i=0;i<int(Survivor::Count);++i) {
+        player.select(Survivor(i));
+        if(!saveCharacter(path,player)) throw runtime_error("Could not replace saved character");
+        restoreCharacter(path,restored);
+        if(restored.characterFile() || restored.survivor()!=Survivor(i))
+            throw runtime_error("Roster selection did not round trip");
+    }
+    ofstream(path,ios::binary)<<"MWC1truncated";
+    expectFlux();
 }
 
 struct LobbyPlace {
@@ -635,13 +704,7 @@ struct LobbyPlace {
         return TextFormat("%.6f, %.6f",lat,lon);
     }
     static filesystem::path file(bool publicHome) {
-#ifdef _WIN32
-        auto home=_wgetenv(L"LOCALAPPDATA");
-#else
-        auto home=getenv("HOME");
-#endif
-        if(!home || !*home) return {};
-        return filesystem::path(home)/(publicHome?"MapWalker-plaza.txt":"MapWalker-lobby.txt");
+        return preferenceFile(publicHome?"MapWalker-plaza.txt":"MapWalker-lobby.txt");
     }
     static LobbyPlace read(istream& input) {
         LobbyPlace place;
@@ -680,7 +743,7 @@ static void testLobbyPlace() {
 struct RoomMenu {
     LobbyPlace home=LobbyPlace::load();
     LobbyPlace plazaHome=LobbyPlace::load(true);
-    bool maps=false,solo=false,libraryOpen=false;
+    bool maps=false,privateRooms=false,solo=false,libraryOpen=false;
     int launch=-2; // -1 hosts our offer, 0..3 join a visitor's offer.
     void visit(Online& online) {
         notice.clear();
@@ -697,68 +760,75 @@ struct RoomMenu {
     }();
     string invite,notice;
     void drawLibrary(int x,int y,Online& online,bool& menu) {
-        DrawText("Game library",x,y+20,28,paper);
-        if(!online.proposing() && button(x+414,y+14,158,"Locations")) { maps=true; return; }
+        label("Game library",x,y+19,28,paper);
         library::cover(x,y+68);
-        if(online.plaza && !online.ready) {
-            DrawText("Connecting to the public lobby...",x,y+221,19,paper);
-            DrawText(fit(plazaHome.name(),18,560).c_str(),x,y+257,18,mint);
-            return;
-        }
-        if(!online.plaza) {
-            DrawText("Local lobby",x,y+219,20,mint);
-            DrawText(fit(notice,16,562).c_str(),x,y+252,16,paper);
-            if(button(x,y+310,278,"Play solo")) solo=true;
-            if(button(x+294,y+310,278,"Join public lobby")) visit(online);
+        bool connecting=online.plaza && !online.ready;
+        if(connecting) {
+            label("Joining the public lobby...",x,y+221,20,mint);
+            label(fit(plazaHome.name(),18,560).c_str(),x,y+255,18,paper);
+        } else if(!online.plaza) {
+            if(button(x,y+210,278,"Play solo",Style::Primary)) solo=true;
+            if(button(x+294,y+210,278,"Join public lobby")) visit(online);
+            DrawRectangle(x,y+274,572,1,menuui::line);
+            label("Offline lobby",x,y+294,20,mint,true);
+            label(fit(notice.empty()?"Join a public lobby to play with nearby people.":notice,17,566).c_str(),
+                  x,y+325,17,menuui::muted);
+            label("To play with friends using an invite code, choose Private rooms.",x,y+355,16,menuui::muted);
         } else {
-            DrawText(fit(plazaHome.name(),18,370).c_str(),x,y+210,18,mint);
-            DrawText(TextFormat("%d / 4 players",online.partyVoice()?online.waiting+1:online.count()),x+432,y+210,17,paper);
-            DrawText(online.partyVoice()?"Party voice    /    Hold T to talk with your group":
-                     "Lobby voice    /    Hold T to talk within 25 m",x,y+238,16,paper);
             if(online.proposing()) {
-                DrawText(online.advertised()?TextFormat("Survival offered    /    %d joined",online.waiting):
-                         "Creating a party...",x,y+279,19,mint);
-                if(online.advertised() && button(x,y+320,278,"Launch survival"))
-                    launch=-1;
-                if(button(x+294,y+320,278,"Cancel party")) online.cancelProposal();
+                if(online.advertised() && !online.steamParty && button(x,y+210,278,"Start survival",Style::Primary)) launch=-1;
+                if(online.steamParty) label("Steam voice party",x,y+220,20,mint,true);
+                if(button(x+294,y+210,278,online.steamParty?"End voice party":"Cancel invitation",Style::Leave)) online.cancelProposal();
+                label(online.advertised()?TextFormat("Invitation sent.  %d joined your party.",online.waiting):
+                      "Creating your party...",x,y+263,17,mint);
             } else {
-                if(button(x,y+274,278,"Play solo")) solo=true;
-                if(button(x+294,y+274,278,"Invite lobby to play")) online.propose(server);
+                if(button(x,y+210,278,"Play solo",Style::Primary)) solo=true;
+                if(button(x+294,y+210,278,"Invite lobby to play")) online.propose(server);
                 int slot=0;
                 for(int i=0;i<4;i++) if(!online.offer(i).empty()) {
-                    if(button(x+196*slot++,y+329,180,TextFormat("Join P%d",i+1))) {
+                    if(button(x+196*slot++,y+260,180,TextFormat(online.steamOffer(i)?"Join P%d voice party":"Join player %d",i+1),Style::Primary)) {
                         launch=i;
                         return;
                     }
                 }
-                if(!slot) DrawText(fit(online.proposalError.empty()?"Invitations from other players appear here.":online.proposalError,16,560).c_str(),
-                                   x,y+342,16,online.proposalError.empty()?paper:ORANGE);
+                if(!slot) label(fit(online.proposalError.empty()?"Invitations from other players will appear here.":online.proposalError,16,560).c_str(),
+                               x,y+271,16,online.proposalError.empty()?menuui::muted:ORANGE);
             }
+            DrawRectangle(x,y+310,572,1,menuui::line);
+            label(fit(plazaHome.name(),19,415).c_str(),x,y+325,19,paper,true);
+            auto count=TextFormat("%d / 4 players",online.partyVoice()?online.waiting+1:online.count());
+            label(count,x+572-menuui::width(count,17,true),y+326,17,mint,true);
+            bool changingRoom=!online.proposing() && CheckCollisionPointRec(GetMousePosition(),
+                {float(x),float(y+429),370,40});
+            label(changingRoom?"Opening Locations or Private rooms leaves this public lobby.":
+                  online.partyVoice()?"Hold T to talk to your party anywhere.":"Hold T to talk to players within 25 metres.",
+                  x,y+353,16,changingRoom?ORANGE:menuui::muted);
             int left=x;
             if(!online.partyVoice()) for(int i=0;i<4;++i) if(online.visitor(i)) {
-                if(button(left,y+404,180,TextFormat("%s P%d",online.muted(i)?"Unmute":"Mute",i+1))) online.toggleMute(i);
+                if(button(left,y+380,180,TextFormat("%s player %d",online.muted(i)?"Unmute":"Mute",i+1))) online.toggleMute(i);
                 left+=196;
             }
         }
-        if(button(x+294,y+490,278,"Back to world   [L]")) menu=false;
+        if(!online.proposing() && !connecting) {
+            if(button(x,y+429,178,"Locations")) maps=true;
+            if(button(x+192,y+429,178,"Private rooms")) privateRooms=true;
+        }
+        if(button(x+294,y+490,278,"Back to world    [L]")) menu=false;
     }
     void draw(int x,int y,Online& online,bool& menu,const World& scene) {
         if(online.plaza || (libraryOpen && !online.busy())) {
             drawLibrary(x,y,online,menu);
             return;
         }
-        DrawText(online.plazaGame?"Game party":online.busy() && online.lobby?"Social lobby":"Online rooms",x,y+20,28,paper);
+        label(online.plazaGame?"Game party":online.busy() && online.lobby?"Social lobby":"Private rooms",x,y+20,28,paper);
         if(!online.busy()) {
-            if(button(x+414,y+14,158,"Back to maps")) { open=false; return; }
-            auto input=[&](int top,bool code,const char* label,const char* hint,string& text) {
-                Rectangle rect{float(x),float(top),572,42};
+            if(button(x+442,y+14,130,"Library")) { libraryOpen=true; return; }
+            auto input=[&](int top,bool code,const char* hint,string& text) {
+                int w=code?383:572;
+                Rectangle rect{float(x),float(top),float(w),42};
                 if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(),rect))
                     editingCode=code;
-                DrawText(label,x,top-25,17,mint);
-                DrawRectangleRec(rect,paper);
-                if(editingCode==code) DrawRectangleLinesEx(rect,3,mint);
-                DrawText(fit(text.empty()?hint:text,18,550).c_str(),x+12,top+12,18,
-                         text.empty()?Color{87,99,108,255}:ink);
+                menuui::input(x,top,w,text,hint,editingCode==code);
             };
             if(IsKeyPressed(KEY_TAB)) editingCode=!editingCode;
             auto& field=editingCode?invite:server;
@@ -768,72 +838,87 @@ struct RoomMenu {
                 auto address=field.substr(0,split);
                 invite=field.substr(split+1);
                 server=move(address);
+                editingCode=true;
             }
             for(char& c:invite) if(c>='a' && c<='z') c-=32;
-            input(y+101,false,"Relay server","Enter a hostname or paste a full invite",server);
-            if(button(x,y+155,572,("Join public plaza    /    "+plazaHome.name()).c_str())) {
-                if(server.empty()) notice="Enter a relay server.";
-                else visit(online);
-            }
-            DrawText("No invite needed. Hold T to speak to nearby visitors.",x,y+203,16,paper);
-            input(y+258,true,"Private invite code","Only needed to join a friend",invite);
-            bool lobby=button(x,y+312,180,"Create lobby");
-            bool create=button(x+196,y+312,180,"Create co-op");
-            bool join=button(x+392,y+312,180,"Join room");
+            label("Join a friend",x,y+76,19,mint,true);
+            input(y+104,true,"Paste an invite or 10-character code",invite);
+            bool join=button(x+395,y+105,177,"Join room",Style::Primary) ||
+                      (editingCode && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)));
+            DrawRectangle(x,y+166,572,1,menuui::line);
+            label("Host a private room",x,y+183,19,mint,true);
+            label("Share your invite after creating the room.",x,y+212,16,menuui::muted);
+            bool lobby=button(x,y+241,278,"Create social lobby");
+            bool create=button(x+294,y+241,278,"Create survival game");
             if(lobby || create || join) {
                 if(server.empty()) notice="Enter the address of your group's relay server.";
                 else if(join && (invite.size()!=10 || invite.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")!=string::npos))
                     notice="Enter the ten-character code from the host.";
                 else { notice.clear(); online.connect(server,join?invite:"",lobby); }
             }
-            DrawText(("Private lobby   /   "+home.name()).c_str(),x,y+374,18,mint);
-            bool useMap=button(x,y+406,278,"Use current map");
-            bool reset=button(x+294,y+406,278,"Reset to La Laguna");
+            label(fit("Social lobby map: "+home.name(),17,560).c_str(),x,y+296,17,paper);
+            bool useMap=button(x,y+323,278,"Use current map");
+            bool reset=button(x+294,y+323,278,"Reset to La Laguna");
             if(useMap || reset) {
                 LobbyPlace next=reset?LobbyPlace{}:LobbyPlace{scene.geographic,scene.latitude,scene.longitude};
                 if(next.save()) { home=next; notice="Default lobby saved."; }
                 else notice="Could not save the default lobby.";
             }
-            DrawText("Private invites share the host's map. Use a trusted relay.",x,y+459,15,paper);
+            label("Relay server",x,y+378,17,mint,true);
+            input(y+404,false,"Enter a trusted server hostname",server);
+            label(fit(notice.empty()?"Private invites share the host's map with other players.":notice,16,565).c_str(),
+                  x,y+452,16,notice.empty()?menuui::muted:ORANGE);
+            if(button(x,y+490,278,"Locations")) open=false;
+            if(button(x+294,y+490,278,"Join public lobby")) {
+                if(server.empty()) notice="Enter a relay server.";
+                else visit(online);
+            }
+            return;
         } else {
             if(online.connected()) {
+                if(online.steamParty) {
+                    label("Steam voice party",x,y+114,26,mint);
+                    label("Choose your game from Steam games. Hold F10 to talk while playing.",x,y+174,17,paper);
+                    label("Everyone launches their own copy. The host can end the party.",x,y+213,17,menuui::muted);
+                    return;
+                }
                 if(online.plazaGame) {
                     library::cover(x,y+82);
-                    DrawText(online.running?"In game":"Waiting for the party leader to launch",x,y+246,20,mint);
-                    DrawText("Party voice    /    Hold T anywhere on the map",x,y+288,18,paper);
+                    label(online.running?"In game":"Waiting for the party leader to launch",x,y+246,20,mint);
+                    label("Party voice    /    Hold T anywhere on the map",x,y+288,18,paper);
                     int left=x;
                     for(int i=0;i<4;++i) if(online.visitor(i)) {
                         if(button(left,y+346,180,TextFormat("%s P%d",online.muted(i)?"Unmute":"Mute",i+1)))
                             online.toggleMute(i);
                         left+=196;
                     }
-                    if(online.running && button(x+294,y+490,278,"Resume")) menu=false;
+                    if(online.running && button(x+294,y+490,278,"Resume game",Style::Primary)) menu=false;
                     return;
                 }
-                DrawText(online.host()?"Share this invite code":"Private room",x,y+101,19,mint);
-                DrawText(online.code.c_str(),x,y+138,38,paper);
+                label(online.host()?"Share this invite code":"Private room",x,y+101,19,mint);
+                label(online.code.c_str(),x,y+138,38,paper);
                 if(button(x+386,y+134,186,GetTime()<copiedUntil?"Copied!":"Copy invite")) {
                     SetClipboardText((server+"#"+online.code).c_str());
                     copiedUntil=GetTime()+2;
                 }
-                DrawText(TextFormat("%d / 4 connected    %d ready",online.count(),online.readyCount()),x,y+220,22,mint);
-                DrawText(fit(server,18,552).c_str(),x,y+260,18,paper);
-                DrawText(online.lobby?"No combat. Stay within 25 m to hear each other.":
+                label(TextFormat("%d / 4 connected    %d ready",online.count(),online.readyCount()),x,y+220,22,mint);
+                label(fit(server,18,552).c_str(),x,y+260,18,paper);
+                label(online.lobby?"No combat. Stay within 25 m to hear each other.":
                          online.running?"The match continues while this menu is open.":
                          online.host()?"Wait for your friends, then start the match.":"Waiting for the host...",x,y+324,18,paper);
-                DrawText(online.lobby?"Voice follows your sound settings. F8 opens sound controls.":
+                label(online.lobby?"Voice follows your sound settings. F8 opens sound controls.":
                          "Stay in this 500 m district. Leaving returns you to solo play.",x,y+361,16,paper);
                 if(online.host() && online.ready && online.running &&
-                   button(x,y+405,572,online.lobby?"Start zombie survival here":"End match and return to social lobby"))
+                   button(x,y+405,572,online.lobby?"Start zombie survival here":"End match and return to social lobby",online.lobby?Style::Normal:Style::Leave))
                     switchMode=true;
                 if(online.ready && (online.host() || online.running) &&
-                   button(x+294,y+490,278,online.lobby?"Enter lobby":online.running?"Resume":"Start match")) {
+                   button(x+294,y+490,278,online.lobby?"Enter lobby":online.running?"Resume game":"Start match",Style::Primary)) {
                     online.running=true;
                     menu=false;
                 }
-            } else DrawText("Connecting to the relay...",x,y+177,22,mint);
+            } else label("Connecting to the relay...",x,y+177,22,mint);
         }
-        DrawText(fit(notice,16,562).c_str(),x,y+481,16,ORANGE);
+        label(fit(notice,16,562).c_str(),x,y+455,16,ORANGE);
     }
 };
 
@@ -927,7 +1012,36 @@ static void testClock() {
         throw runtime_error("Missing twilight");
 }
 
+static void testSteam() {
+    steam::Session session{42};
+    steam::Browser browser({});
+    browser.catalog.games={{42,"Test Alpha",{}},{23,"Test Beta",{}}};
+    auto check=[](bool ok){ if(!ok) throw runtime_error("Steam library regression"); };
+    check(steam::uri(42)=="steam://rungameid/42" && steam::uri(0).empty());
+    check(!session.transmit(true,true,false));
+    check(!session.transmit(false,true,false) && session.transmit(true,true,false));
+    check(!session.transmit(true,true,true) && !session.transmit(true,true,false));
+    session.transmit(false,true,false);
+    check(!session.transmit(true,false,false) && !session.transmit(true,true,false));
+    browser.query="bEt";
+    check(browser.matches()==vector<int>{1});
+    browser.query.clear();
+    browser.filter=steam::Browser::Favourites;
+    browser.history.favourites.insert(42);
+    check(browser.matches()==vector<int>{0});
+    browser.filter=steam::Browser::Recent;
+    for(auto id:{23,42,23}) browser.history.remember(id);
+    check(browser.matches()==vector<int>{1,0} && browser.history.recent.size()==2);
+}
+
 static int run(int argc,char** argv) {
+    if((argc==2 || argc==3) && string(argv[1])=="--check-steam") {
+        auto catalog=steam::scan(argc==3?filesystem::u8path(argv[2]):filesystem::path{});
+        for(auto& game:catalog.games)
+            cout<<steam::uri(game.id)<<" | "<<game.name<<" | "<<steam::artwork(game.cover).width<<endl;
+        if(!catalog.error.empty()) cerr<<catalog.error<<endl;
+        return 0;
+    }
 #ifdef _WIN32
     if(argc==4 && string(argv[1])=="--verify-update") { updates::verify(argv[2],argv[3]); return 0; }
     if(argc==2 && string(argv[1])=="--test-update-feed") { updates::testFeed(); return 0; }
@@ -939,6 +1053,10 @@ static int run(int argc,char** argv) {
     }
     if(argc==2 && string(argv[1])=="--check-district") { checkDistrict(); return 0; }
     if(argc==2 && string(argv[1])=="--test-survivors") { testWalker(); return 0; }
+    if(argc==4 && string(argv[1])=="--test-character-save") {
+        testCharacterSave(argv[2],filesystem::u8path(argv[3]));
+        return 0;
+    }
     if(argc==3 && string(argv[1])=="--check-character") {
         Walker sample;
         sample.select(loadCharacter(argv[2]));
@@ -950,7 +1068,7 @@ static int run(int argc,char** argv) {
         checkLagunaView(loadWorld(lagunaLat,lagunaLon));
         return 0;
     }
-    if(argc==2 && string(argv[1])=="--test") { testLobbyPlace(); testWeather(); testCutaway(); testClock(); testFacades(); testWorld(); testStream(); testWalker(); testEncounter(); testNavigation(); return 0; }
+    if(argc==2 && string(argv[1])=="--test") { testSteam(); testLobbyPlace(); testWeather(); testCutaway(); testClock(); testFacades(); testWorld(); testStream(); testWalker(); testEncounter(); testNavigation(); return 0; }
     if(argc==4 && string(argv[1])=="--weather") return checkWeather(stod(argv[2]),stod(argv[3]));
     if(argc==4 && string(argv[1])=="--check-stream") { checkStream(stod(argv[2]),stod(argv[3])); return 0; }
     if(argc==4 && string(argv[1])=="--fetch") {
@@ -1007,19 +1125,24 @@ static int run(int argc,char** argv) {
     bool checkPhotos=argc==2 && string(argv[1])=="--check-facades";
     bool check=checkPhotos || waterCheck || checkLight || (argc==2 && string(argv[1])=="--check-layers");
     SetConfigFlags(FLAG_MSAA_4X_HINT|FLAG_WINDOW_RESIZABLE|((smoke || check)?FLAG_WINDOW_HIDDEN:0));
-    InitWindow(1280,800,"MapWalker " MAPWALKER_VERSION);
+    bool smallMenus=smoke && argc==3 && string(argv[2])=="menus-small";
+    bool steamPreview=smoke && argc==3 && string(argv[2])=="steam";
+    bool menuPreview=smallMenus || (smoke && argc==3 && string(argv[2])=="menus");
+    InitWindow(smallMenus?800:1280,smallMenus?600:800,"MapWalker " MAPWALKER_VERSION);
     if(!IsWindowReady()) return 1;
     if(check) {
         int result=checkPhotos?checkFacades():waterCheck?checkWater():checkLight?checkLighting():checkLayers();
         CloseWindow();
         return result;
     }
+    menuui::load();
     SetWindowMinSize(800,600);
     if(!benchmark) SetTargetFPS(60);
     SetExitKey(KEY_NULL);
 #ifdef _WIN32
     if(smoke && argc==3 && string(argv[2])=="update") {
-        updatePrompt({"1.7.0","",80000000},true);
+        updatePrompt({"1.10.0","",80000000},true);
+        menuui::unload();
         CloseWindow();
         return 0;
     }
@@ -1071,6 +1194,8 @@ static int run(int argc,char** argv) {
     float yaw=.58f,zoom=22,previousZoom=22;
     if(world.cathedralView) { yaw=lagunaYaw; zoom=previousZoom=lagunaZoom; }
     Walker walker;
+    const auto characterPath=preferenceFile("MapWalker-character.dat");
+    if(!smoke) restoreCharacter(characterPath,walker);
     bool menu=!benchmark;
     SurvivorPicker picker;
     string preview=smoke && argc==3?argv[2]:"";
@@ -1207,7 +1332,7 @@ static int run(int argc,char** argv) {
     } else if(defaultPreview) {
         if(world.cathedralView) checkLagunaView(world);
         menu=false;
-    } else if(smoke && !previewRoster && !loadingPreview && !coopPreview && !libraryPreview && argc==3 && string(argv[2])!="edge") {
+    } else if(smoke && !steamPreview && !menuPreview && !previewRoster && !loadingPreview && !coopPreview && !libraryPreview && argc==3 && string(argv[2])!="edge") {
         field=argv[2];
         matches=searchPlaces(field);
     }
@@ -1279,6 +1404,7 @@ static int run(int argc,char** argv) {
     // The future joins its worker before the shared stage is destroyed.
     atomic<MapStage> stage{MapStage::Cache};
     future<World> job;
+    steam::Browser games(preferenceFile("MapWalker-steam.txt"));
     Voice voice;
     bool wasPartyVoice=false,releaseTalk=false;
     bool sound=smoke && preview=="sound",previousMenu=false;
@@ -1290,6 +1416,8 @@ static int run(int argc,char** argv) {
         menu=sound || previousMenu;
     };
     bool soloGame=false;
+    if(menuPreview || steamPreview) menu=room.open=room.libraryOpen=online.lobby=true;
+    if(steamPreview) games.open();
     auto cabinet=library::cabinet(stream);
     if(!smoke || libraryPreview) {
         online.lobby=true;
@@ -1307,8 +1435,9 @@ static int run(int argc,char** argv) {
         zoom=6;
     }
     auto leaveRoom=[&](string reason) {
+        games.visible=false;
         bool publicSession=online.plaza || online.plazaGame;
-        bool rejoin=online.plazaGame && (!smoke || partyPreview);
+        bool rejoin=online.plazaGame && !games.session.active() && (!smoke || partyPreview);
         online.leave(encounter);
         online.lobby=true;
         restart();
@@ -1356,7 +1485,9 @@ static int run(int argc,char** argv) {
     const char* views[]={"street","pond","overview"};
     while(!WindowShouldClose()) {
         if(picker.active) {
-            picker.frame(walker);
+            if(picker.frame(walker) && !smoke && !saveCharacter(characterPath,walker))
+                message="Character selected, but could not save it for next time.";
+            if(menuPreview) { TakeScreenshot("characters.png"); break; }
             if(previewRoster) {
                 if(previewCharacter!=Survivor::Count) {
                     TakeScreenshot((preview+".png").c_str());
@@ -1445,11 +1576,55 @@ static int run(int argc,char** argv) {
                 menu=false;
             }
         }
-        if(sound) menu=true;
+        // While Steam owns the screen the relay threads keep their last snapshots.
+        // Pump window events and party audio without rendering the district.
+        bool resumed=false;
+        if(games.session.active()) {
+            auto& session=games.session;
+            if(!IsWindowMinimized() || session.ended(GetTime())) {
+                if(IsWindowMinimized()) RestoreWindow();
+                ClearWindowState(FLAG_WINDOW_ALWAYS_RUN);
+                session={};
+                resumed=true;
+                voice.stop();
+                releaseTalk=true;
+                menu=true;
+            } else {
+                // An invitation can finish connecting after the launch click.
+                if(online.plaza && online.ready) {
+                    try { online.publish(encounter,gameClock,walker,player,mouse,false); }
+                    catch(const exception& e) { leaveRoom(e.what()); continue; }
+                }
+                if(wasPartyVoice!=online.partyVoice()) {
+                    voice.stop();
+                    session.armed=false;
+                    wasPartyVoice=online.partyVoice();
+                }
+                bool channel=online.partyVoice() || (online.connected() && !online.publicVoice() && online.lobby);
+                bool listen=channel && online.voiceAvailable();
+                bool talk=session.transmit(listen && steam::talkHeld(),listen,voice.mode==Voice::Muted || voice.gain==0);
+                auto samples=voice.capture(false,talk);
+                array<string,4> streams;
+                if(online.voiceAvailable()) streams=online.audio(samples);
+                voice.play(false,listen,streams,online.distances(player));
+                PollInputEvents();
+                WaitTime(.015);
+                continue;
+            }
+        }
+        if(games.visible || sound) menu=true;
         if((IsKeyPressed(KEY_F8) && !job.valid() && !lookup.valid()) ||
            (sound && IsKeyPressed(KEY_ESCAPE))) toggleSound();
+        else if(games.visible) {
+            if(IsKeyPressed(KEY_ESCAPE)) games.back();
+            else if(games.detail<0) {
+                auto before=games.query;
+                editQuery(games.query);
+                if(games.query!=before) games.page=0;
+            }
+        }
         else if(IsKeyPressed(KEY_ESCAPE)) {
-            if(room.open && !online.busy() && !room.libraryOpen) room.open=false;
+            if(menu && room.open && !online.busy() && !room.libraryOpen) room.libraryOpen=true;
             else if(!online.busy() || online.running) menu=!menu;
         }
         else if(!sound && online.lobby && (online.plaza || !online.busy()) &&
@@ -1478,7 +1653,7 @@ static int run(int argc,char** argv) {
                 shadowSeconds=sceneSeconds=0;
             }
         }
-        float frameTime=reloadPreview?1.f/24:(projectiles || minimiPreview || eyePreview)?1.f/60:(benchmark || bloodPreview || checkBattle || combat || gait)?1.f/30:GetFrameTime();
+        float frameTime=resumed?1.f/60:reloadPreview?1.f/24:(projectiles || minimiPreview || eyePreview)?1.f/60:(benchmark || bloodPreview || checkBattle || combat || gait)?1.f/30:GetFrameTime();
         float dt=min(frameTime,.05f);
         bool playing=!smoke && !menu && !encounter.dead() && !encounter.won() && IsWindowFocused();
         if(playing && IsKeyPressed(KEY_V)) {
@@ -1703,9 +1878,12 @@ static int run(int argc,char** argv) {
             releaseTalk=IsKeyDown(KEY_T);
         }
         if(!IsKeyDown(KEY_T)) releaseTalk=false;
-        bool voiceFocus=playing || (online.publicVoice() && IsWindowFocused() && !job.valid());
+        bool voiceFocus=!games.visible && (playing || (online.publicVoice() && IsWindowFocused() && !job.valid()));
         bool talk=listen && !releaseTalk && voiceFocus && voice.gain>0 && voice.mode!=Voice::Muted &&
                   ((!online.publicVoice() && voice.mode==Voice::Open) || IsKeyDown(KEY_T));
+        if(games.visible && !smoke)
+            talk=listen && IsWindowFocused() && voice.gain>0 && voice.mode!=Voice::Muted &&
+                 (online.partyVoice() || (!online.publicVoice() && online.lobby)) && IsKeyDown(KEY_F10);
         auto microphone=voice.capture(sound && !smoke,talk);
         array<string,4> streams;
         if(online.voiceAvailable()) streams=online.audio(microphone);
@@ -1797,28 +1975,30 @@ static int run(int argc,char** argv) {
             if(++frames==216) break;
             continue;
         }
-        DrawRectangle(18,18,385,69,ink);
-        DrawText("MAPWALKER",34,29,22,mint);
-        if(scene.geographic) {
-            DrawText(TextFormat("%.6f, %.6f",lat,lon),34,58,16,paper);
-            if(!smoke && !menu) {
-                const auto& label=report.label;
-                if(!label.empty()) {
-                    int size=MeasureText(label.c_str(),17)>190?14:17;
-                    DrawText(label.c_str(),387-MeasureText(label.c_str(),size),31,size,paper);
-                    DrawText("OpenWeather",387-MeasureText("OpenWeather",13),59,13,mint);
+        if(!menu) {
+            DrawRectangle(18,18,385,69,ink);
+            DrawText("MAPWALKER",34,29,22,mint);
+            if(scene.geographic) {
+                DrawText(TextFormat("%.6f, %.6f",lat,lon),34,58,16,paper);
+                if(!smoke) {
+                    const auto& label=report.label;
+                    if(!label.empty()) {
+                        int size=MeasureText(label.c_str(),17)>190?14:17;
+                        DrawText(label.c_str(),387-MeasureText(label.c_str(),size),31,size,paper);
+                        DrawText("OpenWeather",387-MeasureText("OpenWeather",13),59,13,mint);
+                    }
                 }
+                DrawRectangle(18,87,385,28,ink);
+                const char* info=scene.terrain.available?
+                    TextFormat("%.1f m   /   Mapzen terrain",scene.terrain.seaLevelOffset+elevation):
+                    "Elevation unavailable   /   Flat map";
+                DrawText(info,34,89,16,mint);
+                photos.hud(scene);
+            } else DrawText(scene.source.c_str(),34,58,16,paper);
+            if(!stream.status.empty()) {
+                DrawRectangle(18,121,385,32,ink);
+                DrawText(stream.status.c_str(),34,129,16,mint);
             }
-            DrawRectangle(18,87,385,28,ink);
-            const char* info=scene.terrain.available?
-                TextFormat("%.1f m   /   Mapzen terrain",scene.terrain.seaLevelOffset+elevation):
-                "Elevation unavailable   /   Flat map";
-            DrawText(info,34,89,16,mint);
-            photos.hud(scene);
-        } else DrawText(scene.source.c_str(),34,58,16,paper);
-        if(!stream.status.empty()) {
-            DrawRectangle(18,121,385,32,ink);
-            DrawText(stream.status.c_str(),34,129,16,mint);
         }
         if(!menu && !gait && !damagePreview && !online.lobby) {
             bool showMove=(combat && !guardPreview) || walker.attacking();
@@ -1858,16 +2038,16 @@ static int run(int argc,char** argv) {
                 }
             }
         }
-        DrawRectangle(0,height-38,width,38,ink);
+        if(!menu) DrawRectangle(0,height-38,width,38,ink);
         const char* controls=eyes?"V overhead    Mouse look    WASD move    Shift run    F collect    M menu":
             "V first person    WASD walk    Shift run    Q/E rotate    Wheel zoom    C close-up    [ ] time    M places";
         if(width<1040) controls=eyes?"V overhead   Mouse look   WASD move   Shift run   F collect":
             "V first person   WASD move   Q/E rotate   C close-up";
         if(online.lobby) controls=inLibraryWorld?"WASD walk    V change view    L library    M menu    F8 sound":
                                                  "WASD walk    Shift run    V change view    M lobby    F8 sound";
-        DrawText(controls,16,height-26,width<1120?12:15,paper);
-        DrawText("OpenStreetMap contributors | ODbL",width-294,height-26,15,mint);
-        if(scene.surveyedBuildings>0)
+        if(!menu) DrawText(controls,16,height-26,width<1120?12:15,paper);
+        if(!menu) DrawText("OpenStreetMap contributors | ODbL",width-294,height-26,15,mint);
+        if(!menu && scene.surveyedBuildings>0)
             DrawText("Buildings: D.G. del Catastro",width-294,height-13,11,mint);
         if(inLibraryWorld && !menu) {
             DrawRectangle(width-245,18,227,65,ink);
@@ -1893,9 +2073,9 @@ static int run(int argc,char** argv) {
             DrawText(TextFormat("%s  %d / 4   |   M  Room",online.partyVoice()?"Party":online.plaza?"Plaza":online.lobby?"Lobby":"Co-op",online.partyVoice() && online.plaza?online.waiting+1:online.count()),32,top+7,16,mint);
             if(online.plaza) {
                 const char* activity=nullptr;
-                if(online.proposing()) activity=TextFormat("Your game   /   %d waiting    M  Manage",online.waiting);
+                if(online.proposing()) activity=TextFormat(online.steamParty?"Voice party   /   %d joined    M  Manage":"Your game   /   %d waiting    M  Manage",online.waiting);
                 else for(int i=0;i<4;++i) if(!online.offer(i).empty()) {
-                    activity=TextFormat("P%d offers zombie survival    M  Join",i+1);
+                    activity=TextFormat(online.steamOffer(i)?"P%d offers voice chat    M  Join":"P%d offers zombie survival    M  Join",i+1);
                     break;
                 }
                 if(activity) {
@@ -1907,30 +2087,57 @@ static int run(int argc,char** argv) {
         if((live || packPreview) && !menu && !online.lobby) encounter.hud(stream,cam,player,walker.fallen(),gameClock.minuteOfDay());
         if(sound) {
             if(soundPanel(voice,width,height)) toggleSound();
+        } else if(games.visible) {
+            bool create=false,endParty=false;
+            bool invite=online.plaza && online.ready && !online.proposing();
+            bool privateVoice=online.connected() && online.lobby && !online.publicVoice();
+            const char* info=online.steamParty && online.plaza && !online.waiting?"Voice invite open. Waiting for players...":
+                online.partyVoice() || privateVoice ?
+                    !online.voiceAvailable()?"Voice unavailable":
+                    voice.mode==Voice::Muted || !voice.gain?"Mic muted. Press F8 for sound settings.":
+                    !voice.error.empty()?"Audio error. Press F8 for sound settings.":
+                    voice.transmitting?"Talking on F10":
+                    privateVoice?"Private lobby   /   Hold F10 to talk within 25 m":"Party chat   /   Hold F10 to talk while playing":
+                invite?"Invite lobby players to keep talking in Steam.":
+                online.proposing()?"Waiting for players to join your party.":"No party. Open the public lobby to invite players.";
+            games.draw(info,invite,create,endParty,online.steamParty && online.plaza,smoke);
+            if(create) online.propose(room.server,true);
+            if(endParty) online.cancelProposal();
         } else if(menu && soloGame) {
             int x=(width-572)/2,y=(height-290)/2;
-            DrawRectangleRounded({float(x-24),float(y-20),620,320},.06f,6,ink);
+            menuui::panel(x-24,y-20,620,320);
             library::cover(x,y);
-            DrawText("Solo game paused",x,y+152,20,mint);
-            if(button(x,y+212,278,"Return to public lobby")) {
+            label("Solo game paused",x,y+143,21,mint,true);
+            label("Returning to the lobby ends this run.",x,y+174,17,menuui::muted);
+            if(button(x,y+212,278,"Return to public lobby",Style::Leave)) {
                 soloGame=false;
                 online.lobby=true;
                 restart();
                 room.visit(online);
             }
-            if(button(x+294,y+212,278,"Resume")) menu=false;
+            if(button(x+294,y+212,278,"Resume game",Style::Primary)) menu=false;
         } else if(menu && room.open) {
             int x=(width-620)/2,y=(height-554)/2;
-            DrawRectangle(0,0,width,height,{18,33,48,85});
-            DrawRectangleRounded({float(x),float(y),620,554},.06f,6,ink);
+            menuui::panel(x,y);
             if(job.valid()) loadingPanel(width/2,y+258,destination,stage.load(),GetTime()-loadStart);
             else {
+                bool libraryMenu=online.plaza || (room.libraryOpen && !online.busy());
+                bool connectedMenu=online.busy();
                 room.draw(x+24,y,online,menu,scene);
-                if(room.solo || room.maps) {
+                if(libraryMenu && button(x+253,y+14,190,TextFormat("Character: %s",walker.name())))
+                    picker.open(walker.survivor(),walker.characterFile());
+                if(button(x+(libraryMenu || connectedMenu?456:316),y+14,140,"Sound    [F8]")) toggleSound();
+                if(libraryMenu && (!online.busy() || online.ready) &&
+                   button(x+408,y+429,188,"Steam games",Style::Primary)) games.open();
+                if(!libraryMenu && online.connected() && (online.steamParty || (online.lobby && online.ready)) &&
+                   button(x+253,y+14,190,"Steam games",Style::Primary)) games.open();
+                if(room.solo || room.maps || room.privateRooms) {
                     online.leave(encounter);
                     soloGame=room.solo;
-                    online.lobby=room.maps;
-                    room.maps=room.solo=room.open=room.libraryOpen=false;
+                    online.lobby=!soloGame;
+                    room.open=room.privateRooms;
+                    room.maps=room.solo=room.privateRooms=room.libraryOpen=false;
+                    room.notice.clear();
                     menu=!soloGame;
                     field.clear();
                     matches.clear();
@@ -1938,6 +2145,7 @@ static int run(int argc,char** argv) {
                     restart();
                 } else if(room.launch!=-2) {
                     online.enterProposal(room.server,room.launch);
+                    if(online.steamParty) games.open();
                     room.launch=-2;
                     if(!online.plaza) restart();
                 }
@@ -1949,36 +2157,29 @@ static int run(int argc,char** argv) {
                     enterRoom();
                     menu=false;
                 }
-                if(button(x+284,y+14,140,"Sound   F8")) toggleSound();
-                if(online.busy() && button(x+24,y+490,278,online.plazaGame?"Return to lobby":online.plaza?"Leave plaza":online.host()?"Close room":"Leave room"))
+                if(connectedMenu && online.busy() && button(x+24,y+490,278,online.plazaGame?"Return to lobby":online.plaza?"Leave public lobby":online.host()?"Close room":"Leave room",Style::Leave))
                     leaveRoom("Disconnected.");
             }
         } else if(menu) {
             int x=(width-620)/2,y=(height-554)/2;
-            DrawRectangle(0,0,width,height,{18,33,48,85});
-            DrawRectangleRounded({float(x),float(y),620,554},.06f,6,ink);
+            menuui::panel(x,y);
             x+=24;
-            if(button(x,y+14,176,"Sound   [F8]")) toggleSound();
-            if(!job.valid() && !lookup.valid() && button(x+190,y+14,112,"Online")) {
+            label("Locations",x,y+19,28,paper);
+            if(button(x+148,y+14,115,"Sound  [F8]")) toggleSound();
+            if(!job.valid() && !lookup.valid() && button(x+274,y+14,134,"Private rooms")) {
                 room.libraryOpen=false;
                 room.open=true;
             }
-            if(button(x+314,y+14,258,TextFormat("Character   /   %s",walker.name())))
+            if(button(x+419,y+14,153,TextFormat("Character: %s",walker.name())))
                 picker.open(walker.survivor(),walker.characterFile());
             if(!job.valid() && !lookup.valid()) {
                 string before=field;
                 editQuery(field);
                 if(button(x+392,y+70,64,"Clear")) field.clear();
                 if(field!=before) { matches.clear(); message.clear(); selected=0; }
-                DrawRectangle(x,y+69,384,42,paper);
-                BeginScissorMode(x+10,y+70,364,40);
-                int offset=max(0,MeasureText(field.c_str(),18)-357);
-                DrawText(field.empty()?"Place, address or coordinates":field.c_str(),x+10-offset,y+81,18,ink);
-                if(fmod(GetTime(),1)<.55)
-                    DrawRectangle(x+11+MeasureText(field.c_str(),18)-offset,y+80,2,20,ink);
-                EndScissorMode();
+                menuui::input(x,y+69,384,field,"Place, address or coordinates",true);
                 bool enter=IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
-                if(button(x+466,y+70,106,"Search") || (enter && matches.empty())) {
+                if(button(x+466,y+70,106,"Search",Style::Primary) || (enter && matches.empty())) {
                     size_t first=field.find_first_not_of(" ");
                     if(first==string::npos) message="Type a place or address first.";
                     else {
@@ -1991,11 +2192,12 @@ static int run(int argc,char** argv) {
                     }
                 }
                 if(matches.empty()) {
-                    DrawText("Public lobby at startup",x,y+134,19,paper);
-                    DrawText(room.plazaHome.name().c_str(),x,y+162,17,mint);
+                    label("Home lobby",x,y+134,19,mint,true);
+                    label(room.plazaHome.name().c_str(),x,y+162,18,paper);
                     LobbyPlace current{scene.geographic,scene.latitude,scene.longitude};
-                    DrawText(("Loaded   /   "+current.name()).c_str(),x,y+195,16,paper);
-                    bool use=current.geographic && button(x,y+231,278,"Save as home and join");
+                    label(("Current map: "+current.name()).c_str(),x,y+195,16,paper);
+                    bool use=current.geographic && button(x,y+231,278,"Save current map and join",Style::Primary);
+                    if(!current.geographic) label("Choose a city to set a new home.",x,y+242,16,menuui::muted);
                     bool reset=button(x+294,y+231,278,"Reset to La Laguna");
                     if(use || reset) {
                         LobbyPlace next=reset?LobbyPlace{}:current;
@@ -2004,8 +2206,8 @@ static int run(int argc,char** argv) {
                             room.visit(online);
                         } else message="Could not save public lobby location.";
                     }
-                    DrawText("A public lobby shares the selected map centre with the relay.",x,y+287,15,paper);
-                    DrawText("Search text is sent to the Photon geocoder.",x,y+310,15,paper);
+                    label("A public lobby shares the selected map centre with the relay.",x,y+287,15,paper);
+                    label("Search text is sent to the Photon geocoder.",x,y+310,15,paper);
                 } else {
                     if(IsKeyPressed(KEY_UP) && selected>0) --selected;
                     if(IsKeyPressed(KEY_DOWN) && selected+1<int(matches.size())) ++selected;
@@ -2017,13 +2219,13 @@ static int run(int argc,char** argv) {
                         bool active=hover || selected==i;
                         Color fg=active?ink:paper;
                         DrawRectangleRounded(row,.14f,4,active?mint:Color{48,67,79,255});
-                        DrawText(fit(place.name,18,542).c_str(),x+12,top+6,18,fg);
-                        DrawText(fit(place.detail,15,542).c_str(),x+12,top+28,15,fg);
+                        label(fit(place.name,18,542).c_str(),x+12,top+6,18,fg);
+                        label(fit(place.detail,15,542).c_str(),x+12,top+28,15,fg);
                         if(!job.valid() && ((hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ||
                                              (enter && selected==i))) request(place.name,place.lat,place.lon);
                     }
                 }
-                DrawText(fit(message.empty() && !matches.empty()?"Click a match or use arrows and Enter":message,16,572).c_str(),
+                label(fit(message.empty()?(matches.empty()?"Popular locations":"Click a match or use arrows and Enter"):message,16,572).c_str(),
                          x,y+348,16,message.empty()?mint:ORANGE);
                 auto preset=[&](int dx,int dy,int w,const char* name,double lat,double lon) {
                     if(button(x+dx,y+dy,w,name)) request(name,lat,lon);
@@ -2035,22 +2237,32 @@ static int run(int argc,char** argv) {
                 preset(0,426,174,"Catedral La Laguna",lagunaLat,lagunaLon);
                 preset(184,426,161,"La Concepci\xc3\xb3n",28.488871,-16.321307);
                 preset(355,426,217,"Santa Cruz de Tenerife",28.467531,-16.246993);
-                if(button(x,y+490,278,"Offline district") || (loadingPreview && frames==0)) {
+                if(button(x,y+490,130,"Library")) room.open=room.libraryOpen=true;
+                if(button(x+140,y+490,144,"Offline district") || (loadingPreview && frames==0)) {
                     beginLoad("Offline district",MapStage::Geometry);
                     job=async(launch::async,demo);
                 }
-            } else if(lookup.valid()) DrawText("Searching for places...",x,y+140,20,mint);
+            } else if(lookup.valid()) label("Searching for places...",x,y+140,20,mint);
             if(job.valid()) {
                 DrawRectangle(x,y+62,572,474,{24,41,52,255});
                 loadingPanel(width/2,y+248,destination,stage.load(),GetTime()-loadStart);
             }
-            if(button(x+294,y+490,278,"Explore locally   [Esc]")) menu=false;
+            if(button(x+294,y+490,278,job.valid()?"Explore while loading":"Explore locally    [Esc]")) menu=false;
         } else if(job.valid()) {
             double elapsed=GetTime()-loadStart;
             DrawRectangleRounded({float(width/2-190),126,380,64},.18f,5,ink);
             DrawRing({float(width/2-162),158},9,13,float(elapsed*240),float(elapsed*240+270),32,mint);
             DrawText(fit("Loading "+destination,18,320).c_str(),width/2-138,137,18,mint);
             DrawText(loadingLabel(stage.load()),width/2-138,163,15,paper);
+        }
+
+        if(menu && scene.geographic) {
+            string credit="OpenStreetMap contributors | ODbL";
+            if(scene.surveyedBuildings>0) credit+="    /    D.G. del Catastro";
+            if(!scene.photoCredits.empty()) credit+="    /    KartaView    [F7]";
+            int w=menuui::width(credit.c_str(),14);
+            DrawRectangle(width-w-22,height-21,w+22,21,ink);
+            label(credit.c_str(),width-w-11,height-19,14,menuui::muted);
         }
 
         // Handle the click after drawing menus so it cannot also press a library button.
@@ -2092,6 +2304,26 @@ static int run(int argc,char** argv) {
             }
         } else if(!smoke && !captured && IsCursorHidden()) ShowCursor();
         EndDrawing();
+        if(steamPreview) {
+            if(games.loading.valid()) continue;
+            if(++frames==2) {
+                TakeScreenshot("steam.png");
+                if(games.catalog.games.empty()) break;
+                games.detail=0;
+            }
+            if(frames==4) { TakeScreenshot("steam-game.png"); break; }
+            continue;
+        }
+        if(menuPreview) {
+            switch(++frames) {
+                case 2: TakeScreenshot("library.png"); room.libraryOpen=false; break;
+                case 4: TakeScreenshot("rooms.png"); room.open=false; break;
+                case 6: TakeScreenshot("locations.png"); sound=true; break;
+                case 8: TakeScreenshot("sound.png"); sound=false; soloGame=true; break;
+                case 10: TakeScreenshot("pause.png"); picker.open(Survivor::Vex); break;
+            }
+            continue;
+        }
         if(libraryPreview) {
             if(GetTime()>30) throw runtime_error("Library preview timed out");
             if(online.busy() && !online.ready) continue;
@@ -2222,9 +2454,11 @@ static int run(int argc,char** argv) {
     if(captured) EnableCursor();
     stream.stop();
     battle.reset();
+    games.clearArt();
     picker.unload();
     photos.reset();
     lighting.close();
+    menuui::unload();
     CloseWindow();
     return smoke && !lit ? 1 : 0;
 }

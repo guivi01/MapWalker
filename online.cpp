@@ -168,13 +168,15 @@ void Online::visitPlaza(const string& address,double lat,double lon) {
 }
 
 // Keep chatting in the plaza while a separate private room gathers players.
-void Online::propose(const string& address) {
+void Online::propose(const string& address,bool voiceOnly) {
     if(!plaza || !running || proposed) return;
+    steamParty=voiceOnly;
     proposalError.clear();
     proposed=make_unique<Relay>(address,"",Relay::Access::PlazaGame);
 }
 
 void Online::cancelProposal() {
+    steamParty=false;
     if(partyActive) relay->audio({}); // discard buffered plaza speech
     partyActive=false;
     proposed.reset();
@@ -187,10 +189,11 @@ void Online::enterProposal(const string& address,int id) {
     Online next;
     next.plazaGame=true;
     if(id<0) {
-        if(!advertised()) return;
+        if(!advertised() || steamParty) return;
         next.relay=move(proposed);
     } else {
         if(proposed || offer(id).empty()) return;
+        next.steamParty=steamOffer(id);
         next.relay=make_unique<Relay>(address,offer(id),Relay::Access::PlazaGame);
     }
     *this=move(next);
@@ -255,6 +258,9 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
             try {
                 Avatar avatar;
                 avatar.transfer(p);
+                // Voice-only offers carry no game identifier, URL or launch instruction.
+                peer.voiceOnly=p.input.size()==11 && p.input.back()=='+';
+                if(peer.voiceOnly) p.input.remove_suffix(1);
                 require(avatar.round==1 && (p.input.empty() || p.input.size()==10));
                 require(p.input.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")==string_view::npos);
                 peer.avatar=avatar;
@@ -262,6 +268,7 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
                 peer.ready=true;
             } catch(const runtime_error&) {
                 peer.ready=false;
+                peer.voiceOnly=false;
                 peer.offer.clear();
                 game.allies[id]={};
             }
@@ -473,7 +480,10 @@ void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point
         packet.number(phase);
         state(packet,game,clock);
     }
-    if(plaza) packet.data+=proposalCode;
+    if(plaza) {
+        packet.data+=proposalCode;
+        if(steamParty && advertised()) packet.data+='+';
+    }
     relay->publish(move(packet.data),walker.characterFile());
 }
 
@@ -707,6 +717,7 @@ void testOnline(const char* sample) {
     }
     host.propose(endpoint);
     until("Survival advertised",[&]{ tick(); return !guest.offer(0).empty(); });
+    require(!guest.steamOffer(0));
     require(guest.plaza && guest.running);
     guest.enterProposal(endpoint,0);
     until("Opt-in guest waiting",[&] {
@@ -741,4 +752,31 @@ void testOnline(const char* sample) {
         tick();
         return guest.distances(b)[0]==0 && guest.audio({})[0]==pcm;
     });
+    guest.leave(copy);
+    host.leave(game);
+    host.visitPlaza(endpoint,28.488871,-16.316197);
+    until("Voice host arrival",[&]{ host.poll(game,clock); return host.connected(); });
+    host.begin(map,a,game);
+    guest.visitPlaza(endpoint,28.488871,-16.316197);
+    until("Voice guest arrival",[&]{ guest.poll(copy,remote); return guest.connected(); });
+    guest.begin(map,b,copy);
+    host.propose(endpoint,true);
+    until("Voice party advertised",[&]{ tick(); return guest.steamOffer(0) && !guest.offer(0).empty(); });
+    guest.enterProposal(endpoint,0);
+    auto pollVoice=[&]{ host.poll(game,clock); guest.poll(copy,remote); };
+    until("Voice party connected",[&] {
+        pollVoice();
+        return host.waiting==1 && host.partyVoice() && guest.steamParty && guest.connected() &&
+               guest.voiceAvailable() && host.voiceAvailable();
+    });
+    host.enterProposal(endpoint,-1);
+    require(host.plaza && host.steamParty && !guest.running);
+    guest.audio(pcm);
+    until("Background guest speech",[&]{ pollVoice(); return host.audio({})[1]==pcm; });
+    host.audio(pcm);
+    until("Background host speech",[&]{ pollVoice(); return guest.audio({})[0]==pcm; });
+    guest.leave(copy);
+    host.cancelProposal();
+    require(!host.partyVoice() && !host.steamParty);
+    host.leave(game);
 }

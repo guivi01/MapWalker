@@ -1,5 +1,6 @@
 #pragma once
 #include "character.h"
+#include "menu_ui.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -35,7 +36,7 @@ class SurvivorPicker {
         DrawTexturePro(t,{0,0,float(t.width),-float(t.height)},dest,{},0,WHITE);
     }
     static void centered(const char* label,int x,int y,int size,Color color) {
-        DrawText(label,x-MeasureText(label,size)/2,y,size,color);
+        menuui::label(label,x-menuui::width(label,size,true)/2,y,size,color,true);
     }
 public:
     bool active=false;
@@ -86,7 +87,7 @@ public:
         for(auto p:portraits) UnloadRenderTexture(p);
         UnloadRenderTexture(stage);
     }
-    void frame(Walker& player) {
+    bool frame(Walker& player) {
         prepare();
         int w=GetScreenWidth(),h=GetScreenHeight();
         int cell=std::min({(h-138)/4,(w-72)/6,184});
@@ -126,7 +127,7 @@ public:
         capture(stage,false);
         BeginDrawing();
         ClearBackground(backdrop);
-        DrawText("Character",x,y-49,26,text);
+        menuui::label("Choose a character",x,y-49,cell<135?21:26,text,true);
         DrawRectangleRounded(slot,.25f,6,custom?accent:overSlot?muted:tile);
         centered(imported?"Custom  [Tab]":"Drop .mwc here",x+cell*3-4,y-43,16,custom?backdrop:text);
         int size=cell<135?16:19;
@@ -143,19 +144,22 @@ public:
         float sh=cell*3.3f;
         DrawEllipse(cx,int(y+sh*.94f),cell*.63f,cell*.098f,{10,23,32,255});
         show(stage,{cx-sh/3,y+0.f,sh*2/3,sh});
-        centered(walking?"Space stop / Shift run":"Space   Walk",cx,int(y+cell*3.31f),16,muted);
-        Rectangle apply{float(cx-cell+10),float(y+cell*4-49),float(2*cell-20),41};
-        bool over=CheckCollisionPointRec(GetMousePosition(),apply);
-        DrawRectangleRounded(apply,.24f,6,over?text:accent);
-        centered("Select   [Enter]",cx,int(apply.y+11),18,backdrop);
-        if(custom) DrawText("Online players in your lobby or game receive this .mwc file.",x,y+cell*4+34,15,accent);
-        if(error.empty()) DrawText("Arrows   Browse       Q / E   Rotate       Esc   Back       Drop .mwc to import",x,y+cell*4+12,16,muted);
-        else DrawText(error.c_str(),x,y+cell*4+12,16,{255,155,128,255});
-        if((over && click) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
+        Rectangle walkToggle{float(cx-cell+10),y+cell*3.28f,float(cell*2-20),26};
+        bool hoverWalk=CheckCollisionPointRec(GetMousePosition(),walkToggle);
+        if(hoverWalk && click) walking=!walking;
+        centered(walking?"Space stop / Shift run":"Walk    [Space]",cx,int(walkToggle.y+4),16,hoverWalk?accent:muted);
+        bool apply=menuui::button(cx-cell+10,y+cell*4-49,2*cell-20,"Select    [Enter]",menuui::Style::Primary);
+        bool back=menuui::button(cx-cell+10,y+cell*4+4,2*cell-20,"Back    [Esc]");
+        if(custom) menuui::label("Saved and shared with players in your room.",x,y+cell*4+31,15,accent);
+        if(error.empty()) menuui::label("Arrows to browse     Q / E to rotate     Drop .mwc to import",x,y+cell*4+9,16,muted);
+        else menuui::label(error.c_str(),x,y+cell*4+9,16,{255,155,128,255});
+        bool confirmed=apply || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+        if(confirmed) {
             if(custom) player.select(imported);
             else player.select(model.survivor());
             active=false;
-        } else if(IsKeyPressed(KEY_ESCAPE)) active=false;
+        } else if(back || IsKeyPressed(KEY_ESCAPE)) active=false;
         EndDrawing();
+        return confirmed;
     }
 };

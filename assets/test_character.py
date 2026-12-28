@@ -31,6 +31,8 @@ with tempfile.TemporaryDirectory() as folder:
 
     check('walk', data, True)
     check('walk and run', change(12, 'I', 48) + data[motion:], True)
+    subprocess.run([exe, '--test-character-save', path, Path(folder)/'profile'], check=True)
+    print('saved custom character, roster and fallback OK')
     check('truncated', data[:-1])
     check('extra bytes', data+b'x')
     check('bad vertex count', change(4, 'I', 0xffffffff))

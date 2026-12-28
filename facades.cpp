@@ -372,7 +372,7 @@ unsigned PhotoLayer::texture(uint64_t key) const {
     return it==state->textures.end()?0:it->second.id;
 }
 void PhotoLayer::update(const MapStream& stream) {
-    if(IsKeyPressed(KEY_F8)) state->expanded=!state->expanded;
+    if(IsKeyPressed(KEY_F7)) state->expanded=!state->expanded;
     if(state->expanded) state->credits.clear();
     set<uint64_t> active;
     for(auto& entry:stream.sections()) {
@@ -401,7 +401,7 @@ void PhotoLayer::hud(const World& world) const {
     if(state->expanded && state->credits.empty()) return;
     bool show=state->expanded;
     DrawRectangle(18,155,show?730:385,show?66+int(state->credits.size())*17:28,{14,26,32,230});
-    DrawText(TextFormat("KartaView   %i %s   /   F8 credits",int(world.photoCredits.size()),
+    DrawText(TextFormat("KartaView   %i %s   /   F7 credits",int(world.photoCredits.size()),
                         world.sampleStatus.c_str()),34,161,15,RAYWHITE);
     if(!show) return;
     DrawText("Colour samples and rectified images   /   https://creativecommons.org/licenses/by-sa/4.0/",34,184,14,RAYWHITE);
