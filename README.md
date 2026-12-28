@@ -1,4 +1,4 @@
-# MapWalker 1.9.1
+# MapWalker 1.9.2
 
 [Play online](#public-plaza) · [Architecture](#how-multiplayer-works) · [Deploy the relay](#deploy-the-linux-relay) · [Publish the MSI](#build-and-publish-the-windows-client)
 
@@ -29,13 +29,13 @@ For a local scan without launching anything, run `MapWalker.exe --check-steam`. 
 
 ## Windows updates
 
-Install 1.9.1 manually if you have a version older than 1.6.0. While the starting map loads, MapWalker checks `https://mapwalker.guivi.one/downloads/latest.txt` in the background, even with a custom multiplayer relay. If a newer release is available, MapWalker asks before joining the lobby. Choose **Download & install** to start the download or **Later** (Esc) to continue and check again on the next launch. On v1.9.0, open **L** then **Locations** to see the update prompt. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
+Install 1.9.2 manually if you have a version older than 1.6.0. While the starting map loads, MapWalker checks `https://mapwalker.guivi.one/downloads/latest.txt` in the background, even with a custom multiplayer relay. If a newer release is available, MapWalker asks before joining the lobby. Choose **Download & install** to start the download or **Later** (Esc) to continue and check again on the next launch. On v1.9.0, open **L** then **Locations** to see the update prompt. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
 
 ## Public plaza
 
 MapWalker loads your public home and joins automatically. No invite or account is required. Each four-person plaza groups players who chose the same map centre on the same relay. Full plazas get another instance. Press **Esc** during startup loading for a local district. If the relay is unavailable, the local lobby still supports the library and solo play.
 
-**Change your public home.** Press **L**, choose **Locations**, and select a preset, search result or coordinates. Choosing Locations leaves the current plaza. Once the district loads, choose **Save current map and join**. **Reset to La Laguna** restores the original home. The Windows preference is stored in `%LOCALAPPDATA%\MapWalker-plaza.txt`. Your selected map centre is sent to the relay when joining. Private lobby preferences are separate.
+**Change your public home.** Press **L**, choose **Locations**, and select a preset, search result or coordinates. Choosing Locations leaves the current plaza. You enter the selected district locally as soon as it loads. Press **L** and choose **Play solo** to start Zombie Survival there. To make it your public home, reopen **L** then **Locations** and choose **Save current map and join**. **Reset to La Laguna** restores the original home. The Windows preference is stored in `%LOCALAPPDATA%\MapWalker-plaza.txt`. Your selected map centre is sent to the relay when joining. Private lobby preferences are separate.
 
 **Play together.** Press **L** or **M** to open the library and choose **Invite lobby to play**. Other visitors select **Join player 1**, for example, to join that player's party. The organizer chooses **Start survival** when everyone has joined. The game starts in the lobby district. Press **M** during the game to return to the public lobby. Leaving as party leader closes the match. Players rejoin the available public lobby at their saved location. They may enter different instances if one is full.
 
@@ -53,7 +53,7 @@ Walk around with **WASD**, switch views with **V**, and hold **T** to talk with 
 
 ## Online co-op
 
-Use matching MapWalker 1.9.1 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
+Use matching MapWalker 1.9.2 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
 
 1. Choose a character. The host chooses a location, then presses **M** and selects **Private rooms**. The default host location is Catedral de La Laguna. Choose Offline district for a match without geographic data.
 2. The host clicks **Create survival game**, then **Copy invite**. This starts a fresh team game on the current district and shares its location with the relay and guests. The default relay is `mapwalker.guivi.one`. Change **Relay server** or set `MAPWALKER_SERVER` to use another relay.
@@ -186,22 +186,22 @@ Preserve `.env`, `downloads/` and `compose.override.yaml`. Merge any proxy chang
 Follow the [Windows build prerequisites](installer/README.md#rebuild). From the repository root in PowerShell 7, use the same `$Key` and `$Target` as above. The publisher requires a trusted SSH host entry and a remote user with noninteractive sudo access to Docker.
 
 ```powershell
-$Version = '1.9.1'
+$Version = '1.9.2'
 ./installer/Build.ps1 -Version $Version
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target -CheckOnly
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
 ```
 
-1. **Build** creates `build/dist/MapWalker-1.9.1-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
+1. **Build** creates `build/dist/MapWalker-1.9.2-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
 2. **CheckOnly** signs the version, byte count and SHA-256 with the Windows user key `MapWalker.UpdateSigning.v1`, verifies them with the built client and confirms the local file and remote configuration without uploading. The publisher targets the MapWalker deployment and verifies downloads on `mapwalker.guivi.one` even when SSH uses an IP address.
 3. **Publish** uploads the MSI to a temporary file over SCP and checks its SHA-256 on the VM. The first run backs up the Caddyfile, adds a download route and mounts `$HOME/mapwalker/downloads` read-only in Caddy. Run the first publish between games because Caddy may briefly restart. The script stops for manual review if a Compose override already exists before setup.
 4. **Verify and share** only after the script prints `Verified download`. It downloads the public MSI over HTTPS and compares its SHA-256 with the local build. Anyone with the URL can download it. Older versions remain available under their own filenames.
 
-The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.9.1-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Test with `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
+The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.9.2-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Test with `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
 
 ## Loading a map
 
-The animated route appears while MapWalker loads Catedral de La Laguna from the cache or downloads the map. Press **Esc** during startup to skip to the offline district. MapWalker also falls back to that district if the map fails to load. After you choose a location, the menu shows its name, elapsed time and current loading stage. The moving dot indicates activity. It can repeat while a download is pending. Press **Esc** or choose **Resume** to keep playing on the current map while the new one loads. A smaller indicator stays visible until the game switches maps or reports an error.
+The animated route appears while MapWalker loads Catedral de La Laguna from the cache or downloads the map. Press **Esc** during startup to skip to the offline district. MapWalker also falls back to that district if the map fails to load. After you choose a location, the menu shows its name, elapsed time and current loading stage. The moving dot indicates activity. It can repeat while a download is pending. Press **Esc** or choose **Explore while loading** to keep playing on the current map while the new one loads. A smaller indicator stays visible until the game switches maps or reports an error.
 
 Run `MapWalker --smoke default` to preview the default starting view. Run `MapWalker --smoke loading` in an empty directory to capture startup, loading and entry into the offline district as `startup.png`, `loading.png` and `loaded.png`.
 

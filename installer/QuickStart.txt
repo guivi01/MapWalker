@@ -15,7 +15,9 @@ the match separately. Hold F10 to talk while playing. F8 in MapWalker
 opens sound settings. Keep MapWalker running. Use the taskbar to return
 if Steam does not report the game closing.
 
-To change the starting lobby, press L and choose Locations. Load a map
+Press L and choose Locations. Select a result to enter the map locally.
+Press L and choose Play solo to start Zombie Survival on that map.
+To change your starting lobby, press L and open Locations again
 and select Save current map and join. Reset to La Laguna restores the default.
 Joining sends your selected map centre to the relay.
 
@@ -78,7 +80,7 @@ Click Create survival game, then Copy invite.
 The host shares the map location with the relay and the other players.
 Use a trusted relay and share the invite privately. A match supports
 four players within one 500 m district, with shared health, weapons
-and spare ammo. Each player loads their own guns. All players need matching 1.9.1 clients.
+and spare ammo. Each player loads their own guns. All players need matching 1.9.2 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map

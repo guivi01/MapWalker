@@ -1127,6 +1127,7 @@ static int run(int argc,char** argv) {
     SetConfigFlags(FLAG_MSAA_4X_HINT|FLAG_WINDOW_RESIZABLE|((smoke || check)?FLAG_WINDOW_HIDDEN:0));
     bool smallMenus=smoke && argc==3 && string(argv[2])=="menus-small";
     bool steamPreview=smoke && argc==3 && string(argv[2])=="steam";
+    bool locationPreview=smoke && argc==5 && string(argv[2])=="location";
     bool menuPreview=smallMenus || (smoke && argc==3 && string(argv[2])=="menus");
     InitWindow(smallMenus?800:1280,smallMenus?600:800,"MapWalker " MAPWALKER_VERSION);
     if(!IsWindowReady()) return 1;
@@ -1259,7 +1260,7 @@ static int run(int argc,char** argv) {
         if(preview==TextToLower(survivorName(Survivor(i)))) previewCharacter=Survivor(i);
     bool previewRoster=preview=="roster" || previewCharacter!=Survivor::Count;
     if(previewRoster) picker.open(preview=="roster"?Survivor::Helix:previewCharacter);
-    if(smoke && argc>=4) {
+    if(smoke && argc>=4 && !locationPreview) {
         world=loadWorld(stod(argv[2]),stod(argv[3]));
         player=world.spawn;
         menu=false;
@@ -1389,7 +1390,7 @@ static int run(int argc,char** argv) {
     }
     auto battle=make_unique<Encounter>();
     auto& encounter=*battle;
-    bool live=!smoke || libraryPreview || checkBattle || bloodPreview || levelPreview || projectiles || minimiPreview || eyePreview || coopPreview;
+    bool live=!smoke || libraryPreview || locationPreview || checkBattle || bloodPreview || levelPreview || projectiles || minimiPreview || eyePreview || coopPreview;
     if(projectiles || minimiPreview || eyePreview) encounter.setupProjectilePreview();
     if(tracksPreview) {
         encounter.setupProjectilePreview();
@@ -1455,6 +1456,11 @@ static int run(int argc,char** argv) {
     bool soloGame=false;
     if(menuPreview || steamPreview) menu=room.open=room.libraryOpen=online.lobby=true;
     if(steamPreview) games.open();
+    if(locationPreview) {
+        online.lobby=true;
+        field="Test location";
+        matches.push_back({field,"",stod(argv[3]),stod(argv[4])});
+    }
     auto cabinet=library::cabinet(stream);
     if(!smoke || libraryPreview) {
         online.lobby=true;
@@ -1549,7 +1555,14 @@ static int run(int argc,char** argv) {
                 if(stream.active().cathedralView) { yaw=lagunaYaw; zoom=lagunaZoom; }
                 if(stream.active().concepcionView) { yaw=concepcionYaw; zoom=concepcionZoom; }
                 if(online.busy()) enterRoom();
-                else menu=!smoke && online.lobby && stream.active().geographic;
+                else {
+                    // A successful local load enters the new district. Keep the
+                    // search results only on failure so the player can retry.
+                    field.clear();
+                    matches.clear();
+                    selected=0;
+                    menu=false;
+                }
             }
             catch(const exception& e) {
                 if(online.busy()) leaveRoom(e.what());
@@ -2247,7 +2260,8 @@ static int run(int argc,char** argv) {
                         label(fit(place.name,18,542).c_str(),x+12,top+6,18,fg);
                         label(fit(place.detail,15,542).c_str(),x+12,top+28,15,fg);
                         if(!job.valid() && ((hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ||
-                                             (enter && selected==i))) request(place.name,place.lat,place.lon);
+                                             (enter && selected==i) || (locationPreview && frames==0)))
+                            request(place.name,place.lat,place.lon);
                     }
                 }
                 label(fit(message.empty()?(matches.empty()?"Popular locations":"Click a match or use arrows and Enter"):message,16,572).c_str(),
@@ -2346,6 +2360,23 @@ static int run(int argc,char** argv) {
                 case 6: TakeScreenshot("locations.png"); sound=true; break;
                 case 8: TakeScreenshot("sound.png"); sound=false; soloGame=true; break;
                 case 10: TakeScreenshot("pause.png"); picker.open(Survivor::Vex); break;
+            }
+            continue;
+        }
+        if(locationPreview) {
+            if(GetTime()>120) throw runtime_error("Location preview timed out");
+            if(!frames++) {
+                if(!job.valid()) throw runtime_error("Location selection did not start loading");
+            } else if(!job.valid() && !room.solo && !soloGame) {
+                if(menu || !matches.empty() || !scene.geographic || !stream.canEnter(player) ||
+                   scene.latitude!=stod(argv[3]) || scene.longitude!=stod(argv[4]))
+                    throw runtime_error("Location did not enter a playable district: "+message);
+                TakeScreenshot("location.png");
+                menu=room.open=room.libraryOpen=room.solo=true;
+            } else if(soloGame && ++partyFrames==3) {
+                if(menu || online.lobby || !scene.geographic) throw runtime_error("Solo game did not enter selected map");
+                TakeScreenshot("location-solo.png");
+                break;
             }
             continue;
         }
