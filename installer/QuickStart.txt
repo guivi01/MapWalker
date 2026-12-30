@@ -114,7 +114,7 @@ Use a trusted relay and share the invite privately. A match supports
 four players with shared health, weapons
 and spare ammo. Each player loads their own guns. New map sections load as you walk,
 even when the team splits up. Joining mid-match places you near the host.
-All players need matching 1.9.12 clients.
+All players need matching 1.9.13 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map
