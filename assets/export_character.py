@@ -32,10 +32,15 @@ def export(path):
     for obj in scene.objects:
         if obj.type != 'MESH' or obj.hide_render:
             continue
-        if not obj.parent or 'flux_index' not in obj.parent or obj.modifiers:
+        # Earlier kits used the same joint properties with a different prefix.
+        prefixes = [k[:-6] for k in obj.parent.keys() if k.endswith('_index')
+                    and k[:-6] + '_rest' in obj.parent] if obj.parent else []
+        if 'flux' in prefixes:
+            prefixes = ['flux']
+        if len(prefixes) != 1 or obj.modifiers:
             raise ValueError(f"{obj.name} needs a Flux joint parent and applied modifiers")
-        joint = obj.parent['flux_index']
-        pivot = Vector(obj.parent['flux_rest'])
+        joint = obj.parent[prefixes[0] + '_index']
+        pivot = Vector(obj.parent[prefixes[0] + '_rest'])
         mesh = obj.data
         mesh.calc_loop_triangles()
         base = len(rest)

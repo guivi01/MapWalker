@@ -736,6 +736,23 @@ static void restoreCharacter(const filesystem::path& path,Walker& player) {
             return;
         }
     }
+    // Older saves contain a short display name. Match its FNV-1a ID by roster slot.
+    if(data.size()<=8) {
+        constexpr uint32_t previous[]={
+            0xb2297528u, 0x32fea463u, 0xff832b8du, 0xa568fff5u,
+            0xba540804u, 0x60c74b6cu, 0xa2c41a1du, 0x51eecd22u,
+            0xc3683206u, 0xbc66adb4u, 0x36b35bcu, 0x1a8e61c1u,
+            0xce9eca6au, 0xaabc3151u, 0x69472d79u, 0xc89f0e25u
+        };
+        uint32_t id=2166136261u;
+        for(unsigned char c:data) id=(id^c)*16777619u;
+        for(size_t i=0;i<sizeof(previous)/sizeof(*previous);++i) {
+            if(id==previous[i]) {
+                player.select(Survivor(i));
+                return;
+            }
+        }
+    }
     try { player.select(decodeCharacter(move(data))); }
     catch(const runtime_error& e) {
         TraceLog(LOG_WARNING,"Saved character unavailable, using Flux: %s",e.what());
