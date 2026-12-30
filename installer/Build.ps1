@@ -55,7 +55,7 @@ New-Item -ItemType Directory -Path "$payload/CharacterKit" | Out-Null
 foreach ($file in 'Flux.blend','export_character.py','CharacterKit.txt','AGENT.md') {
     Copy-Item -LiteralPath "$release/CharacterKit/$file" -Destination "$payload/CharacterKit"
 }
-Copy-Item -LiteralPath "$PSScriptRoot/QuickStart.txt","$PSScriptRoot/../README.md" -Destination $payload
+Copy-Item -LiteralPath "$PSScriptRoot/QuickStart.txt","$PSScriptRoot/../README.md","$PSScriptRoot/../LICENSE" -Destination $payload
 New-Item -ItemType Directory -Path "$payload/server" | Out-Null
 Copy-Item -LiteralPath "$PSScriptRoot/../server/README.md" -Destination "$payload/server"
 

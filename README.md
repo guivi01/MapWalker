@@ -9,7 +9,7 @@ MapWalker lets you walk or drive through real places, meet friends, talk while p
 | Change the game with my favourite AI | [Get a working copy](#get-a-working-copy) → [Brief your AI](#brief-your-ai) → [Build and check](#build-and-check) → [First change](#make-your-first-change) |
 | Fix something that went wrong | [Troubleshooting](#troubleshooting) · [Save or undo a change](#save-or-undo-a-change) |
 | Work on multiplayer | [Test on one PC](#test-multiplayer-on-one-pc) · [How it works](#how-multiplayer-works) · [Run a public server](#deploy-the-linux-relay) |
-| Share my own version | [Fork and release checklist](#fork-and-release-checklist) · [Windows publishing](#build-and-publish-the-windows-client) |
+| Share my own version | [Licence](#licence) · [Fork and release checklist](#fork-and-release-checklist) · [Windows publishing](#build-and-publish-the-windows-client) |
 | Understand the existing game | [Project map](#project-map) · [Maps](#loading-a-map) · [Weather](#live-weather) · [Survival](#surviving-encounters) · [Graphics and data credits](#map-data) |
 
 ## First walk
@@ -212,7 +212,9 @@ git add -- main.cpp
 git diff --cached
 ```
 
-Read the staged difference. If it looks right, `git commit -m "Clarify the game server button"` saves it locally. If Git needs an author, configure `git config user.name "Your chosen name"` and `git config user.email "Your chosen address"` for this repository. These appear in commits. Use a no-reply email address from your Git hosting service if you prefer.
+Before your first commit, check `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` privately. The name and email in commits and annotated tags travel with the repository. Each clone has its own settings. To keep your personal address private, copy your [GitHub no-reply address](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address) from your email settings. In the project folder run `git config --local user.name "Your chosen name"` and `git config --local user.email "YOUR_NOREPLY_ADDRESS"`, replacing both examples. Check the identities again. Changing these settings only affects future work.
+
+Read the staged difference. If it looks right, `git commit -m "Clarify the game server button"` saves it locally.
 
 - **Before committing**, `git restore --staged -- main.cpp` removes the file from the proposed snapshot and keeps your work. For the example, change the label back in the editor. Ask for a reverse edit if the same file contains other work.
 - **After committing**, use `git log -5 --oneline` to identify the change. With a clean working copy, `git revert COMMIT_ID` makes a new commit undoing that one. Replace `COMMIT_ID` with the actual short ID. Stop and ask for help if Git reports a conflict. Rebuild and repeat the checks.
@@ -239,6 +241,12 @@ Read the staged difference. If it looks right, `git commit -m "Clarify the game 
 **Protect saves while experimenting.** The installed game and development build can share preferences. Close both before copying files. In File Explorer enter `%LOCALAPPDATA%` and back up the relevant `MapWalker-` files to a private folder. The suffixes are `character.dat`, `plaza.txt`, `lobby.txt`, `server.txt`, `voice.txt` and `steam.txt`. To restore a choice, copy its backup back while the game is closed. Keep your editable Blender projects separately. The `maps/` cache in the working directory may reveal searched locations.
 
 If you get stuck, tell your assistant which step failed, the command, the first error and what you already tried. Ask for a diagnosis before reinstalling tools or clearing files.
+
+## Licence
+
+MapWalker's original code, documentation and original game assets are available under the [MIT License](LICENSE). You can modify the game, run your own server, publish your own version and sell copies. Keep the copyright and permission notice with copies or substantial portions. The Windows installer includes the licence. If you distribute a ZIP or a separate server package, include `LICENSE` too.
+
+Third-party materials retain their own terms. Keep the notices for bundled libraries and [CLIP](assets/CLIP-LICENSE). Check the credits and conditions for [maps and imagery](#map-data), [Tenerife survey data](#la-laguna-and-santa-cruz-de-tenerife), [elevation](#elevation-and-slopes) and [weather services](#live-weather) before redistributing data or running a commercial service. Get permission before including another player's creations in your release.
 
 ## Fork and release checklist
 
