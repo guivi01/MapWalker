@@ -17,25 +17,31 @@ struct FightTarget {
 class MapStream {
     std::map<Section,World> loaded;
     Section current{}, pending{};
+    std::vector<Section> teamSections;
     double lat=0,lon=0,scale=1;
     std::future<World> task;
     std::shared_ptr<std::atomic<bool>> cancel;
-    struct Retry { double until=0; int delay=15; };
+    struct Retry { double until=0; int delay=5; };
     std::map<Section,Retry> retry;
     double nextRequest=0;
     Section locate(Point p) const;
+    bool retain(Section key) const;
     void trim();
 public:
     explicit MapStream(World first) { reset(std::move(first)); }
     ~MapStream() { stop(); }
     void stop();
     void reset(World first);
-    void update(Point player,double now,bool paused=false);
+    void update(Point player,double now,bool paused=false,const std::vector<Point>& teammates={});
     void advance(Point& player,Point movement);
+    void recenter(Point& player);
     const World& active() const { return loaded.at(current); }
     const auto& sections() const { return loaded; }
+    bool contains(Point p) const { return loaded.count(locate(p))!=0; }
     Point offset(Section key) const;
     Point origin() const { return offset({0,0})*(-1); }
+    double originLatitude() const { return lat; }
+    double originLongitude() const { return lon; }
     float height(Point p) const;
     bool canEnter(Point p) const;
     bool clearPath(Point from,Point to,float treeClearance=0) const;

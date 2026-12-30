@@ -21,10 +21,11 @@ void appendAudio(string& queue,string_view samples) {
     queue.append(samples);
     if(queue.size()>4800) queue.erase(0,queue.size()-4800);
 }
-struct Features { bool voice=false,characters=false; };
+struct Features { bool voice=false,characters=false,relay=false; };
 size_t capabilities(char* bytes,size_t size,size_t count,void* context) {
     auto& features=*static_cast<Features*>(context);
     string line(bytes,size*count);
+    if(curl_strnequal(line.c_str(),"X-MapWalker-Relay:",18)) features.relay=true;
     if(curl_strequal(line.c_str(),"X-MapWalker-Voice: 1\r\n"))
         features.voice=true;
     if(curl_strequal(line.c_str(),"X-MapWalker-Characters: 1\r\n"))
@@ -77,15 +78,57 @@ bool Relay::poll(int& slot,string& room,string& frame,string& failure) {
     return true;
 }
 
+string Relay::url(string address) {
+    address.erase(0,address.find_first_not_of(" \t\r\n"));
+    address.erase(address.find_last_not_of(" \t\r\n")+1);
+    while(!address.empty() && address.back()=='/') address.pop_back();
+    for(char& c:address) if(c>='A' && c<='Z') c+='a'-'A';
+    if(address=="http://127.0.0.1:8787") return address;
+    if(address.rfind("https://",0)==0) address.erase(0,8);
+    auto colon=address.find(':');
+    auto host=address.substr(0,colon);
+    if(host.empty() || address.size()>245 || host.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-")!=string::npos ||
+       host.front()=='.' || host.back()=='.' || host.front()=='-' || host.back()=='-' ||
+       host.find("..")!=string::npos || host.find(".-")!=string::npos || host.find("-.")!=string::npos)
+        throw runtime_error("Enter an HTTPS hostname without a path or invite code.");
+    if(colon!=string::npos) {
+        auto port=address.substr(colon+1);
+        if(port.empty() || port.size()>5 || port.find_first_not_of("0123456789")!=string::npos ||
+           stoi(port)<1 || stoi(port)>65535)
+            throw runtime_error("Use a port between 1 and 65535.");
+    }
+    return "https://"+address;
+}
+
+// Invalid invite, so checking a server never creates a room or sends player data.
+void Relay::check(string address) {
+    address=url(move(address));
+    unique_ptr<CURL,decltype(&curl_easy_cleanup)> client(curl_easy_init(),curl_easy_cleanup);
+    if(!client) throw runtime_error("Could not start networking.");
+    auto c=client.get();
+    string response;
+    Features features;
+    curl_easy_setopt(c,CURLOPT_URL,(address+"/v1/join").c_str());
+    if(address=="http://127.0.0.1:8787") curl_easy_setopt(c,CURLOPT_NOPROXY,"*");
+    curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
+    curl_easy_setopt(c,CURLOPT_TIMEOUT_MS,6000L);
+    curl_easy_setopt(c,CURLOPT_POSTFIELDS,"0000000000");
+    curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,receive);
+    curl_easy_setopt(c,CURLOPT_WRITEDATA,&response);
+    curl_easy_setopt(c,CURLOPT_HEADERFUNCTION,capabilities);
+    curl_easy_setopt(c,CURLOPT_HEADERDATA,&features);
+    auto result=curl_easy_perform(c);
+    if(result!=CURLE_OK) throw runtime_error(curl_easy_strerror(result));
+    long status=0;
+    curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&status);
+    if(status!=404 || !features.relay) throw runtime_error("No MapWalker relay found at this address.");
+}
+
 void Relay::run(string address,string invite,Access access) {
     bool plaza=access==Access::Plaza;
     try {
-        while(!address.empty() && address.back()=='/') address.pop_back();
-        if(address.find("://")==string::npos) address="https://"+address;
+        address=url(move(address));
         bool local=address=="http://127.0.0.1:8787";
-        if((!local && address.rfind("https://",0)!=0) || address.size()<=8 ||
-           address.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:",8)!=string::npos)
-            throw runtime_error("Enter a server hostname, e.g. game.example.org");
         unique_ptr<CURL,decltype(&curl_easy_cleanup)> client(curl_easy_init(),curl_easy_cleanup);
         if(!client) throw runtime_error("Could not start networking.");
         auto c=client.get();

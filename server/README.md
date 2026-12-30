@@ -14,7 +14,7 @@ available and the server has a public IP.
    AAAA record, ensure it reaches this server over IPv6 as well.
 2. Allow inbound TCP 80 and 443 on the **server** in both the provider and OS
    firewalls. Keep 8787 private. Caddy handles HTTPS and certificate renewal.
-3. Extract the server bundle on the VPS. From the directory containing
+3. Copy the repository's `server/` directory to the VPS. From the directory containing
    `compose.yaml`, run these commands with your own hostname, without a
    scheme, port or path.
 
@@ -33,10 +33,22 @@ docker compose logs --tail=50 https relay
 curl -i --data-binary '0000000000' https://play.example.org/v1/join
 ```
 
-5. In MapWalker choose **Online**, enter your hostname and choose **Join public
-   plaza**. For a private match choose **Create co-op**. Send **Copy invite** to your friends privately. They paste
-   the entire invite into the relay field and choose **Join room**. Once
-   everyone is ready, the host clicks **Start match**.
+5. Have each player press **L** and choose **Server** in the game library.
+   Enter your hostname and choose **Save & join**. The game checks the relay
+   using the invalid code above, saves the address and joins its public lobby.
+   For a private match choose **Private rooms** and **Create survival game**.
+   Share **Copy invite** privately. Friends paste it under **Join a friend**
+   and select **Join room**. The host clicks **Start match** when ready.
+
+The default is `mapwalker.guivi.one`. Choose **Use default** and **Save & join**
+to restore it. A nonempty `MAPWALKER_SERVER` overrides the saved choice at
+startup. To test locally, run `python -B server/relay.py` from the repository
+root and enter `http://127.0.0.1:8787` on the same computer. Remote connections
+require HTTPS. Windows checks the same server for `/downloads/latest.txt`
+at startup and downloads the signed release's `/downloads/MapWalker-VERSION-x64.msi`
+from that server. A missing feed leaves multiplayer usable and skips updates.
+The [publishing guide](../installer/README.md#publishing-an-independent-fork)
+explains how to add the download routes and sign your own builds.
 
 ## Upgrading an existing relay for the public plaza
 
@@ -108,6 +120,15 @@ works within each plaza, library party or private room. Game offers advertise a 
 party to other visitors in that instance. A pending offer consumes one room
 slot. A party uses `party` as the create body and `party:` followed by the
 ten-character code as the join body. Ordinary invite codes cannot join a party.
+
+Travelling in a social lobby keeps the original ticket. The v3 avatar uses
+the three idle action counters at byte offset 27 to identify a different
+destination. The third value 100000000 marks travel. The first two encode
+latitude and longitude in hundred-thousandths of a degree with offsets
+9000002 and 18000001. The offline district uses (1, 0). Untagged lobby
+frames refer to the original map. The relay requires matching destinations
+as well as proximity for nearby audio. Party audio remains independent of
+location. The relay and other room members can read these coordinates.
 
 The authenticated /v1/character endpoint stores one selected MWC1 file per
 seat in RAM. Room members list completed revisions and download chunks of

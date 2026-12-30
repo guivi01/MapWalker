@@ -24,7 +24,18 @@ def nearby(a, b):
         return False
     va, ra, x, z = struct.unpack_from("<IIff", a)
     vb, rb, u, v = struct.unpack_from("<IIff", b)
-    return va == vb == 0x4d570003 and ra == rb and (x-u)**2 + (z-v)**2 < 25**2
+    if not (va == vb == 0x4d570003 and ra == rb and (x-u)**2 + (z-v)**2 < 25**2):
+        return False
+    # A travel tag in the three unused lobby action counters identifies
+    # the exact destination even when two projected positions coincide.
+    def destination(frame):
+        if len(frame) >= 39:
+            north, east, tag = struct.unpack_from("<III", frame, 27)
+            if tag == 100_000_000:
+                return north, east
+        return None
+
+    return destination(a) == destination(b)
 
 
 @dataclass

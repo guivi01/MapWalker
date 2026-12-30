@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <chrono>
+#include <thread>
 #include <random>
 #include <stdexcept>
 
@@ -265,10 +267,12 @@ static void addSea(World& w,pugi::xml_node osm) {
     }
 }
 
+struct TemporaryFailure : runtime_error { using runtime_error::runtime_error; };
+
 static World parse(const string& xml,double lat,double lon,double scale=1,bool section=false) {
     pugi::xml_document doc;
     if(!doc.load_buffer(xml.data(),xml.size()) || !doc.child("osm") || doc.child("osm").child("remark"))
-        throw runtime_error("Incomplete map response. Try again later.");
+        throw TemporaryFailure("Incomplete map response. Try again later.");
     World w;
     w.latitude=lat; w.longitude=lon; w.scale=scale; w.geographic=true;
     for(auto node:doc.child("osm").children("node")) {
@@ -364,8 +368,39 @@ static size_t receive(char* bytes,size_t size,size_t count,void* ptr) {
     body.append(bytes,size*count);
     return size*count;
 }
-struct GatewayError : runtime_error { using runtime_error::runtime_error; };
 static string download(string url,const string& query,bool search);
+
+static void checkCancelled() {
+    if(streamCancel && streamCancel->load()) throw runtime_error("Cancelled");
+}
+
+static void retryPause() {
+    for(int i=0;i<10;++i) {
+        checkCancelled();
+        this_thread::sleep_for(chrono::milliseconds(75));
+    }
+}
+
+// Readers must never see a half-written response, even if a download is
+// interrupted or two workers finish the same district at the same time.
+bool cacheMapResponse(const string& file,const string& body) {
+    error_code ec;
+    filesystem::create_directories(filesystem::path(file).parent_path(),ec);
+    if(ec) return false;
+    static atomic<unsigned> serial{0};
+    string temp=file+"."+to_string(chrono::steady_clock::now().time_since_epoch().count())+
+                "."+to_string(++serial)+".part";
+    ofstream out(temp,ios::binary);
+    if(!out) return false;
+    out<<body;
+    out.close();
+    if(out) {
+        filesystem::rename(temp,file,ec);
+        if(!ec) return true;
+    }
+    filesystem::remove(temp,ec);
+    return false;
+}
 
 static World loadMap(double lat,double lon,double scale,bool section,atomic<MapStage>* stage=nullptr) {
     if(!(abs(lat)<89.9 && abs(lon)<180)) throw runtime_error("Invalid coordinates.");
@@ -390,33 +425,32 @@ static World loadMap(double lat,double lon,double scale,bool section,atomic<MapS
                  "node[natural=tree]"+bbox+"way[natural=wood]"+bbox+"way[landuse=grass]"+bbox;
     auto endpoint=getenv("MAPWALKER_OVERPASS");
     string url=endpoint?endpoint:"https://maps.vk.com/osm/tools/overpass/api/interpreter";
-    string body;
-    if(stage) *stage=MapStage::Download;
-    try {
-        body=download(url,ways+extra+");out geom;",false);
-    } catch(const GatewayError&) {
-        if(stage) *stage=MapStage::Retry;
-        // The Cabildo and many large blocks are relations. Retain these
-        // on the lighter retry even when trees and entrances are omitted.
-        string buildings=nearTenerifeSurvey(lat,lon)
-            ? "rel[building]"+bbox : "";
-        body=download(url,ways+buildings+");out geom;",false);
+    for(int attempt=0;;++attempt) {
+        checkCancelled();
+        if(stage) *stage=attempt?MapStage::Retry:MapStage::Download;
+        if(attempt) retryPause();
+        try {
+            // Preserve the Cabildo and other large relations on the lighter retry.
+            string details=attempt==0?extra:nearTenerifeSurvey(lat,lon)?"rel[building]"+bbox:"";
+            string body=download(url,ways+details+");out geom;",false);
+            checkCancelled();
+            if(stage) *stage=MapStage::Streets;
+            World w=parse(body,lat,lon,scale,section);
+            checkCancelled();
+            w.source=(cacheMapResponse(file,body)?"LIVE   /   ":"UNSAVED   /   ")+key;
+            return w;
+        } catch(const TemporaryFailure&) {
+            if(attempt) throw;
+        }
     }
-    if(stage) *stage=MapStage::Streets;
-    World w=parse(body,lat,lon,scale,section);
-    error_code ec;
-    filesystem::create_directories("maps",ec);
-    ofstream out(file,ios::binary);
-    out<<body;
-    out.close();
-    w.source=(out?"LIVE   /   ":"UNSAVED   /   ")+key;
-    return w;
 }
 
 World loadWorld(double lat,double lon,atomic<MapStage>* stage) {
     auto world=loadMap(lat,lon,cos(lat*.017453292519943295),false,stage);
+    checkCancelled();
     if(stage) *stage=MapStage::Scenery;
     loadScenery(world,{});
+    checkCancelled();
     if(stage) *stage=MapStage::Geometry;
     buildLand(world);
     return world;
@@ -438,6 +472,7 @@ static int cancelled(void*,curl_off_t,curl_off_t,curl_off_t,curl_off_t) {
 }
 
 static string download(string url,const string& query,bool search) {
+    checkCancelled();
     unique_ptr<CURL,decltype(&curl_easy_cleanup)> c(curl_easy_init(),curl_easy_cleanup);
     if(!c) throw runtime_error("Network initialisation failed.");
     auto encoded=curl_easy_escape(c.get(),query.c_str(),0);
@@ -452,6 +487,7 @@ static string download(string url,const string& query,bool search) {
     curl_easy_setopt(c.get(),CURLOPT_USERAGENT,"MapWalker/0.1 (local C++ map explorer)");
     curl_easy_setopt(c.get(),CURLOPT_TIMEOUT,search?12L:40L);
     curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,10L);
+    curl_easy_setopt(c.get(),CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,receive);
     curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&body);
     curl_easy_setopt(c.get(),CURLOPT_FAILONERROR,1L);
@@ -460,12 +496,18 @@ static string download(string url,const string& query,bool search) {
         curl_easy_setopt(c.get(),CURLOPT_XFERINFOFUNCTION,cancelled);
     }
     auto result=curl_easy_perform(c.get());
-    if(result!=CURLE_OK) {
-        long status=0;
-        curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);
-        if(!search && (status==502 || status==504))
-            throw GatewayError("Map request failed. HTTP "+to_string(status));
-        throw runtime_error(string(search?"Search failed. ":"Map request failed. ")+(status>=400?"HTTP "+to_string(status):curl_easy_strerror(result)));
+    checkCancelled();
+    long status=0;
+    curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);
+    if(result!=CURLE_OK || status!=200) {
+        string reason=string(search?"Search failed. ":"Map request failed. ")+
+                      (status && status!=200?"HTTP "+to_string(status):curl_easy_strerror(result));
+        if(status==408 || status==500 || status==502 || status==503 || status==504 ||
+           result==CURLE_OPERATION_TIMEDOUT || result==CURLE_COULDNT_CONNECT ||
+           result==CURLE_COULDNT_RESOLVE_HOST || result==CURLE_RECV_ERROR ||
+           result==CURLE_PARTIAL_FILE || result==CURLE_GOT_NOTHING || result==CURLE_SEND_ERROR)
+            throw TemporaryFailure(reason);
+        throw runtime_error(reason);
     }
     return body;
 }
@@ -477,7 +519,7 @@ static vector<Place> parsePlaces(const string& json) {
     try {
         boost::property_tree::read_json(input,root);
         if(root.get<string>("type")!="FeatureCollection")
-            throw runtime_error("Unexpected search response.");
+            throw TemporaryFailure("Unexpected search response.");
         for(auto& item:root.get_child("features")) {
             auto& feature=item.second;
             auto coords=feature.get_child_optional("geometry.coordinates");
@@ -500,30 +542,33 @@ static vector<Place> parsePlaces(const string& json) {
             if(places.size()==4) break;
         }
     } catch(const boost::property_tree::ptree_error&) {
-        throw runtime_error("Invalid search response. Try again later.");
+        throw TemporaryFailure("Invalid search response. Try again later.");
     }
     return places;
 }
 vector<Place> searchPlaces(const string& query) {
-    if(auto endpoint=getenv("MAPWALKER_PHOTON")) return parsePlaces(download(endpoint,query,true));
+    auto endpoint=getenv("MAPWALKER_PHOTON");
     uint64_t hash=14695981039346656037ull;
     for(unsigned char ch:query) hash=(hash^ch)*1099511628211ull;
     string path="maps/search/"+to_string(hash)+".json";
-    {
+    if(!endpoint) {
         ifstream file(path,ios::binary);
         if(file) try {
             auto places=parsePlaces(string(istreambuf_iterator<char>(file),{}));
             if(!places.empty()) return places;
         } catch(const runtime_error&) {}
     }
-    string json=download("https://photon.komoot.io/api/",query,true);
-    auto places=parsePlaces(json);
-    if(!places.empty()) {
-        error_code ec;
-        filesystem::create_directories("maps/search",ec);
-        ofstream(path,ios::binary)<<json;
+    for(int attempt=0;;++attempt) {
+        try {
+            string json=download(endpoint?endpoint:"https://photon.komoot.io/api/",query,true);
+            auto places=parsePlaces(json);
+            if(!endpoint && !places.empty()) cacheMapResponse(path,json);
+            return places;
+        } catch(const TemporaryFailure&) {
+            if(attempt) throw;
+            retryPause();
+        }
     }
-    return places;
 }
 void testWorld() {
     testArchitecture();

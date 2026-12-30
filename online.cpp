@@ -10,6 +10,7 @@
 using namespace std;
 
 namespace {
+constexpr float roomExtent=5000000.f;
 void require(bool ok) {
     if(!ok) throw runtime_error("Invalid or incompatible multiplayer data.");
 }
@@ -56,15 +57,27 @@ void Online::Avatar::transfer(Packet& p) {
     p.number(version);
     if(version!=0x4d570003) throw runtime_error("Co-op version mismatch. Use matching game versions.");
     p.value(round,1,1000000);
-    p.point(position,limit);
+    p.point(position,roomExtent);
     p.point(face,1);
     require(gap(face)>.98f && gap(face)<1.02f);
     p.choice(skin,int(Survivor::Count)-1);
     p.choice(weapon,int(Weapon::Count)-1);
     p.choice(move,int(Strike::Fire));
-    p.value(attack,0,100000000);
-    p.value(collect,0,100000000);
-    p.value(reload,0,100000000);
+    // Social avatars cannot attack, collect or reload. Reuse those v3
+    // fields only when travelling, keeping the voice prefix and offers intact.
+    constexpr int travelTag=100000000;
+    int first=mapNorth?mapNorth:attack,second=mapNorth?mapEast:collect,third=mapNorth?travelTag:reload;
+    p.value(first,0,travelTag);
+    p.value(second,0,travelTag);
+    p.value(third,0,travelTag);
+    if(p.reading) {
+        bool travelling=third==travelTag;
+        mapNorth=travelling?first:0;
+        mapEast=travelling?second:0;
+        attack=travelling?0:first;
+        collect=travelling?0:second;
+        reload=travelling?0:third;
+    }
     p.flag(low);
     p.flag(eyes);
     p.value(range,0,40);
@@ -76,6 +89,14 @@ void Online::state(Packet& p,Encounter& game,GameClock& clock) {
     p.value(minutes,0,1439);
     if(p.reading) clock=GameClock(minutes);
     if(lobby) return; // No combat, supplies or wave state in a social room.
+    // Snapshots use the round's fixed origin. Neither a send nor a receive
+    // may shift the other player's simulation when just one crosses a seam.
+    auto worldPoint=[&](Point& localPoint) {
+        Point wire{};
+        if(!p.reading) wire=localPoint+sectionOffset;
+        p.point(wire,roomExtent+1024.f);
+        if(p.reading) localPoint=wire-sectionOffset;
+    };
     p.value(game.hp,0,100);
     p.value(game.level,1,game.lastLevel);
     p.value(game.levelKills,0,game.waveSize());
@@ -108,11 +129,11 @@ void Online::state(Packet& p,Encounter& game,GameClock& clock) {
         if(!present) pack.position.reset();
         else {
             if(!pack.position) pack.position=Point{};
-            p.point(*pack.position);
+            worldPoint(*pack.position);
         }
     }
     for(auto& e:game.enemies) {
-        p.point(e.p);
+        worldPoint(e.p);
         p.value(e.hp,0,500);
         p.flag(e.crawling);
         p.flag(e.aggressive);
@@ -140,8 +161,8 @@ void Online::state(Packet& p,Encounter& game,GameClock& clock) {
     for(auto& shot:game.shots) {
         p.choice(shot.item,int(Weapon::Count)-1);
         require(shot.item>=Weapon::Pistol);
-        p.point(shot.start);
-        p.point(shot.end);
+        worldPoint(shot.start);
+        worldPoint(shot.end);
         p.value(shot.age,0,4);
         p.value(shot.flight,.001,2);
         p.value(shot.height,-500,500);
@@ -203,6 +224,57 @@ void Online::leave(Encounter& game) {
     game.allies={};
     game.team=game.guest=false;
 }
+vector<Point> Online::combatTeammates() const {
+    vector<Point> result;
+    if(host() && ready && running && !lobby)
+        for(auto& peer:peers) if(peer.ready && peer.avatar.round==round)
+            result.push_back(peer.avatar.position-sectionOffset);
+    return result;
+}
+
+// A late joiner starts in the host's current section, with the same grid
+// scale as the original round. Lobby arrivals still use the shared spawn.
+Online::Arrival Online::arrival() const {
+    Point offset{};
+    if(!host() && !lobby && offered) {
+        auto centre=[](float value) { return floorf((value+limit)/(2*limit))*(2*limit); };
+        auto p=peers[0].avatar.position;
+        offset={centre(p.x),centre(p.z)};
+    }
+    double scale=cos(latitude*.017453292519943295);
+    return {offset,latitude-offset.z/111320.,longitude+offset.x/(111320.*scale),scale};
+}
+
+void Online::travel(const World& destination,Encounter& game) {
+    require(canTravel());
+    // Keep the room identity and host's advertised home unchanged. A map
+    // chosen through Locations starts a fresh streaming grid at its centre.
+    auto coordinate=[](double degrees){ return int(lround(degrees*100000)); };
+    bool home=geographic==destination.geographic && (!geographic ||
+        (coordinate(latitude)==coordinate(destination.latitude) &&
+         coordinate(longitude)==coordinate(destination.longitude)));
+    local.mapNorth=local.mapEast=0;
+    sectionOffset={};
+    if(!home) {
+        local.mapNorth=destination.geographic?9000002+coordinate(destination.latitude):1;
+        local.mapEast=destination.geographic?18000001+coordinate(destination.longitude):0;
+        // Older relays check only the position prefix for nearby speech.
+        // Separate grids there too, keeping positions within v3 bounds.
+        uint32_t hash=uint32_t(local.mapNorth)*2654435761u ^ uint32_t(local.mapEast)*2246822519u;
+        sectionOffset={float(100000+(hash&1023)*500),float(100000+((hash>>10)&1023)*500)};
+    }
+    game.allies={};
+    game.team=true;
+    game.guest=!host();
+    game.localSeat=seat;
+}
+
+void Online::crossSection(Point shift,Encounter& game) {
+    if(!ready) return;
+    sectionOffset=sectionOffset-shift;
+    for(auto& ally:game.allies) if(ally.present) ally.position=ally.position+shift;
+}
+
 array<float,4> Online::distances(Point player) const {
     array<float,4> result{};
     if(partyActive) return result;
@@ -210,7 +282,8 @@ array<float,4> Online::distances(Point player) const {
         const auto& p=peers[i];
         if(p.muted) result[i]=INFINITY;
         else if(plazaGame) result[i]=0;
-        else result[i]=p.ready && p.avatar.round==round?gap(p.avatar.position-player):INFINITY;
+        else result[i]=p.ready && p.avatar.round==round && (!lobby || local.sameMap(p.avatar))?
+            gap(p.avatar.position-sectionOffset-player):INFINITY;
     }
     return result;
 }
@@ -286,7 +359,8 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
             // Existing co-op packets use 0 (waiting) and 1 (playing).
             uint8_t phase=0;
             p.value(phase,0,2);
-            require(!offered || (geo==geographic && lat==latitude && lon==longitude));
+            require(!offered || round!=peer.avatar.round ||
+                    (geo==geographic && lat==latitude && lon==longitude));
             require(!offered || round!=peer.avatar.round || lobby==(phase==2));
             lobby=phase==2;
             geographic=geo;
@@ -342,6 +416,7 @@ void Online::poll(Encounter& game,GameClock& clock) {
 }
 
 void Online::begin(const MapStream& map,Point& player,Encounter& game) {
+    sectionOffset=arrival().offset;
     if(lobby) {
         game.reset();
         if(host() || plaza) running=true;
@@ -355,15 +430,20 @@ void Online::begin(const MapStream& map,Point& player,Encounter& game) {
     pendingPickup=Weapon::None;
     if(host()) {
         geographic=map.active().geographic;
-        latitude=map.active().latitude;
-        longitude=map.active().longitude;
+        // Keep the projection anchored to the original map when starting
+        // or restarting survival after walking into another section.
+        if(!lobby && geographic) sectionOffset=map.origin();
+        latitude=lobby?map.active().latitude:map.originLatitude();
+        longitude=lobby?map.active().longitude:map.originLongitude();
     } else {
-        auto anchor=plaza?map.active().spawn:peers[0].avatar.position;
+        auto anchor=plaza?map.active().spawn:peers[0].avatar.position-sectionOffset;
+        if(abs(anchor.x)>=limit || abs(anchor.z)>=limit) anchor=map.active().spawn;
         if(map.canEnter(anchor)) player=anchor;
         for(int i=0;i<12;i++) {
             float angle=seat*PI/2+i*PI/6;
             Point candidate=anchor+Point{cosf(angle),sinf(angle)}*1.6f;
-            if(map.canEnter(candidate) && map.clearPath(anchor,candidate)) { player=candidate; break; }
+            if(abs(candidate.x)<limit && abs(candidate.z)<limit &&
+               map.canEnter(candidate) && map.clearPath(anchor,candidate)) { player=candidate; break; }
         }
     }
     for(auto& peer:peers) {
@@ -406,28 +486,45 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
     for(int i=0;i<4;i++) {
         auto& peer=peers[i];
         auto& a=peer.avatar;
-        if(!peer.ready || a.round!=round) continue;
         auto& ally=game.allies[i];
+        if(!peer.ready || a.round!=round || (lobby && !local.sameMap(a))) {
+            ally.present=false;
+            continue;
+        }
+        Point target=a.position-sectionOffset;
+        if(!map.contains(target)) { ally.present=false; continue; }
         auto& w=ally.walker;
         if(!ally.present) {
             ally.present=true;
-            ally.position=a.position;
+            ally.position=target;
         }
-        auto delta=(a.position-ally.position)*(1-expf(-25*dt));
+        auto delta=(target-ally.position)*(1-expf(-25*dt));
         ally.position=ally.position+delta;
         Point pos=ally.position;
         auto custom=relay->character(i,peer.serial);
         if(custom && a.skin==Survivor::Flux) w.select(custom);
         else w.select(a.skin);
         if(lobby) {
+            auto& ride=w.vehicle;
+            if(a.low) {
+                ride.kind=a.move==Strike::RightPunch?Ride::Trail:Ride::Hatchback;
+                ride.mounted=true;
+                ride.yaw=atan2f(a.face.x,a.face.z);
+                ride.speed=a.range-5;
+                ride.turn=clamp(a.pitch,-1.f,1.f);
+                ride.spin=remainderf(ride.spin+dt*ride.speed/(ride.car()?.32f:.29f),2*PI);
+                ride.lean=ride.car()?0.f:ride.turn*min(.38f,abs(ride.speed)*.035f);
+                ride.ground(map,pos);
+            } else ride={};
             w.update({pos.x,map.height(pos),pos.z},delta.x,delta.z,dt,0,0,a.face);
             continue;
         }
+        w.vehicle={};
         if(game.owns(a.weapon)) w.equip(a.weapon);
         if(game.dead()) w.takeHit({0,1},false,true);
         if(peer.seenCollect!=a.collect) {
             peer.seenCollect=a.collect;
-            if(host()) game.collect(map,a.position,w);
+            if(host()) game.collect(map,target,w);
         }
         if(peer.seenAttack!=a.attack && !w.attacking()) {
             peer.seenAttack=a.attack;
@@ -464,14 +561,25 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
 }
 
 void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point player,const MouseLook& mouse,bool eyes) {
-    local.position=player;
+    local.position=player+sectionOffset;
     local.face=walker.facing();
     local.skin=walker.survivor();
     local.weapon=walker.weapon();
     local.eyes=eyes;
     local.pitch=mouse.pitch;
     Packet packet;
-    local.transfer(packet);
+    // The v3 action pose is idle in social rooms. Send only the visual
+    // mount state there, retaining normal weapon/attack fields in combat.
+    Avatar wire=local;
+    if(lobby && walker.vehicle.mounted) {
+        auto& ride=walker.vehicle;
+        wire.face=ride.forward();
+        wire.low=true;
+        wire.move=ride.car()?Strike::LeftPunch:Strike::RightPunch;
+        wire.range=ride.speed+5;
+        wire.pitch=ride.turn;
+    }
+    wire.transfer(packet);
     if(host()) {
         packet.flag(geographic);
         packet.number(latitude);
@@ -490,7 +598,7 @@ void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point
 void Online::labels(const MapStream& map,const Encounter& game,Camera camera,Point player) const {
     for(int i=0;i<4;i++) {
         auto& ally=game.allies[i];
-        if(!ally.present || !map.clearPath(player,ally.position)) continue;
+        if(!ally.present || gap(ally.position-player)>2*limit || !map.clearPath(player,ally.position)) continue;
         auto pos=ally.position;
         Vector3 top{pos.x,map.height(pos)+2.25f,pos.z};
         if(camera.projection==CAMERA_PERSPECTIVE &&
@@ -508,7 +616,8 @@ void Online::labels(const MapStream& map,const Encounter& game,Camera camera,Poi
 // Integration check using the same transport, poses and encounter logic as play.
 void testOnline(const char* sample) {
     constexpr auto endpoint="http://127.0.0.1:8787";
-    MapStream map(demo());
+    Relay::check(endpoint);
+    MapStream map(demo()),roaming(demo());
     Online host,guest;
     GameClock clock(642),remote;
     Encounter game(42),copy(5);
@@ -540,9 +649,9 @@ void testOnline(const char* sample) {
         guest.poll(copy,remote);
         one.update({a.x,0,a.z},0,0,.01f,0,0);
         two.update({b.x,0,b.z},0,0,.01f,0,0);
-        host.animate(game,map,one,.01f);
+        host.animate(game,roaming,one,.01f);
         guest.animate(copy,map,two,.01f);
-        if(host.running && !host.lobby) game.update(map,a,one,.01f);
+        if(host.running && !host.lobby) game.update(roaming,a,one,.01f);
         host.publish(game,clock,one,a,mouse,false);
         guest.publish(copy,remote,two,b,mouse,false);
     };
@@ -631,6 +740,43 @@ void testOnline(const char* sample) {
     }
     guest.audio(pcm);
     until("Social lobby voice",[&] { tick(); return host.audio({})[1]==pcm; });
+    World tokyo=demo();
+    tokyo.geographic=true;
+    tokyo.latitude=35.6595;
+    tokyo.longitude=139.7005;
+    auto testTravel=[&] {
+        auto code=host.code;
+        int first=host.seat,second=guest.seat;
+        a={-2,0}; b={};
+        guest.travel(tokyo,copy);
+        until("Lobby travel separates maps",[&] {
+            tick();
+            return !game.allies[second].present && !copy.allies[first].present &&
+                   isinf(host.distances(a)[second]) && isinf(guest.distances(b)[first]);
+        });
+        require(host.count()==2 && guest.count()==2 && guest.visitor(first));
+        host.travel(tokyo,game);
+        until("Lobby travellers meet at destination",[&] {
+            tick();
+            return game.allies[second].present && copy.allies[first].present &&
+                   abs(host.distances(a)[second]-2)<.05f && abs(guest.distances(b)[first]-2)<.05f;
+        });
+        guest.audio(pcm);
+        until("Proximity speech at destination",[&] { tick(); return host.audio({})[second]==pcm; });
+        World home=demo();
+        home.geographic=host.geographic;
+        home.latitude=host.latitude;
+        home.longitude=host.longitude;
+        host.travel(home,game);
+        guest.travel(home,copy);
+        until("Lobby travel returns to original room",[&] {
+            tick();
+            return game.allies[second].present && copy.allies[first].present &&
+                   host.code==code && guest.code==code && host.seat==first && guest.seat==second &&
+                   !host.local.mapNorth && !guest.local.mapNorth;
+        });
+    };
+    testTravel();
     host.lobby=false;
     ++host.round;
     game.reset();
@@ -643,6 +789,68 @@ void testOnline(const char* sample) {
         tick();
         return guest.running && host.readyCount()==2 && copy.preparation>0 && host.code==originalCode;
     });
+    // Separate streams let the guest cross first, then the host. The
+    // authoritative pickup, enemy and active projectile stay in world space.
+    require(host.canStream() && guest.canStream());
+    auto moveAcross=[](MapStream& stream,Online& session,Encounter& encounter,Point& p,float dx) {
+        Point before=stream.origin();
+        stream.advance(p,{dx,0});
+        Point shift=before-stream.origin();
+        session.crossSection(shift,encounter);
+        encounter.rebase(shift);
+    };
+    a={0,0}; b={249,0};
+    until("Survival host preloads guest edge",[&] {
+        tick();
+        map.update(b,1);
+        roaming.update(a,1,false,host.combatTeammates());
+        return map.sections().count({1,0}) && roaming.sections().count({1,0});
+    });
+    moveAcross(map,guest,copy,b,4);
+    require(map.origin().x==500 && b.x<0);
+    int pickup=int(Encounter::Supply::Pistol);
+    game.packs[pickup].position=Point{253,0};
+    game.enemies[0].hp=75;
+    game.enemies[0].p={255,0};
+    game.shots.push_back({Weapon::Pistol,{249,0},{255,0},1,1,0,2});
+    until("Survival shared coordinates across edge",[&] {
+        tick();
+        auto pack=copy.packs[pickup].position;
+        return pack && gap(*pack-b)<.01f && gap(game.allies[1].position-Point{253,0})<.05f &&
+               copy.enemies[0].p.x==-245 && !copy.shots.empty() &&
+               copy.shots[0].start.x==-251 && copy.shots[0].end.x==-245;
+    });
+    a={249,0};
+    moveAcross(roaming,host,game,a,4);
+    require(roaming.origin().x==500 && host.sectionOffset.x==500);
+    until("Survival host follows guest",[&] {
+        tick();
+        return gap(copy.allies[0].position-a)<.05f && copy.enemies[0].p.x==-245 &&
+               !copy.shots.empty() && copy.shots[0].start.x==-251;
+    });
+    guest.collect(copy,map,b);
+    until("Survival pickup after crossing",[&] {
+        tick();
+        return game.owns(Weapon::Pistol) && copy.owns(Weapon::Pistol) && !copy.packs[pickup].position;
+    });
+    require(guest.arrival().offset.x==500);
+    guest.leave(copy);
+    until("Guest leaves streamed section",[&] { host.poll(game,clock); return host.count()==1; });
+    guest.connect(endpoint,host.code);
+    until("Join ongoing survival",[&] { guest.poll(copy,remote); return guest.offered; });
+    copy.reset();
+    guest.begin(map,b,copy);
+    require(guest.sectionOffset.x==500 && gap(b-a)<2);
+    until("Rejoin near travelling host",[&] {
+        tick();
+        return guest.running && game.allies[1].present && copy.owns(Weapon::Pistol) &&
+               copy.enemies[0].p.x==-245;
+    });
+    b={-247,0};
+    moveAcross(map,guest,copy,b,-4);
+    moveAcross(roaming,host,game,a,-4);
+    require(map.origin().x==0 && roaming.origin().x==0);
+    a={-2,0}; b={};
     if(sample) {
         auto file=loadCharacter(sample);
         one.select(file);
@@ -693,8 +901,61 @@ void testOnline(const char* sample) {
         return !host.host() && !guest.host() && host.running && guest.running &&
                game.allies[1].present && copy.allies[0].present;
     });
+    require(host.canStream() && guest.canStream());
+    a={249,0}; b={247,0};
+    until("Plaza neighbour ready",[&] {
+        roaming.update(a,1,!host.canStream());
+        map.update(b,1,!guest.canStream());
+        tick();
+        return roaming.sections().count({1,0}) && map.sections().count({1,0}) &&
+               gap(game.allies[1].position-b)<.05f;
+    });
+    require(one.vehicle.mount(Ride::Hatchback,roaming,a,{1,0},{}));
+    require(two.vehicle.mount(Ride::Trail,map,b,{0,1},{}));
+    until("Lobby car and trail bike",[&] {
+        tick();
+        return copy.allies[0].walker.vehicle.car() &&
+               game.allies[1].walker.vehicle.kind==Ride::Trail;
+    });
+    Point startOrigin=roaming.origin();
+    for(int n=0;n<20;n++) one.vehicle.drive(roaming,a,1,0,false,.05f,{});
+    host.crossSection(startOrigin-roaming.origin(),game);
+    require(roaming.origin().x==500 && a.x<0);
+    until("Driving across a lobby section",[&] {
+        tick();
+        auto& car=copy.allies[0].walker.vehicle;
+        return car.mounted && car.speed>4 && gap(car.centre-(a+Point{500,0}))<.08f;
+    });
+    for(int n=0;n<15;n++) one.vehicle.drive(roaming,a,0,0,true,.05f,{});
+    require(one.vehicle.park(roaming,a,{}) && two.vehicle.park(map,b,{}));
+    until("Both drivers back on foot",[&] {
+        tick();
+        return !copy.allies[0].walker.vehicle.mounted && !game.allies[1].walker.vehicle.mounted;
+    });
+    one.vehicle=two.vehicle={};
+    a={-249,0}; b={247,0};
+    roaming.advance(a,{-2,0});
+    host.crossSection({500,0},game);
+    require(roaming.origin().x==0);
+    auto cross=[&](float dx) {
+        auto old=roaming.origin();
+        roaming.advance(a,{dx,0});
+        host.crossSection(old-roaming.origin(),game);
+    };
+    cross(4);
+    require(roaming.origin().x==500 && a.x<0);
+    until("Plaza positions across boundary",[&] {
+        tick();
+        return guest.visitor(0) && copy.allies[0].present &&
+               gap(copy.allies[0].position-Point{253,0})<.05f && abs(guest.distances(b)[0]-6)<.01f &&
+               abs(host.distances(a)[1]-6)<.01f && game.allies[1].present &&
+               gap(game.allies[1].position-Point{-253,0})<.05f;
+    });
     guest.audio(pcm);
-    until("Plaza voice",[&]{ tick(); return host.audio({})[1]==pcm; });
+    until("Plaza voice across boundary",[&]{ tick(); return host.audio({})[1]==pcm; });
+    cross(-4);
+    require(roaming.origin().x==0);
+    a={-2,0}; b={};
     guest.toggleMute(0);
     require(isinf(guest.distances(b)[0]));
     host.leave(game);
@@ -717,6 +978,8 @@ void testOnline(const char* sample) {
     }
     host.propose(endpoint);
     until("Survival advertised",[&]{ tick(); return !guest.offer(0).empty(); });
+    testTravel();
+    require(host.advertised() && !guest.offer(0).empty());
     require(!guest.steamOffer(0));
     require(guest.plaza && guest.running);
     guest.enterProposal(endpoint,0);
@@ -725,6 +988,9 @@ void testOnline(const char* sample) {
         guest.poll(copy,remote);
         return host.waiting==1 && guest.connected() && !guest.offered && host.running;
     });
+    roaming.reset(std::move(tokyo));
+    host.travel(roaming.active(),game);
+    require(host.partyVoice() && host.advertised() && host.waiting==1);
     guest.audio(pcm);
     until("Party voice before launch",[&] {
         host.poll(game,clock);
@@ -733,10 +999,17 @@ void testOnline(const char* sample) {
     host.enterProposal(endpoint,-1);
     until("Plaza game host",[&]{ host.poll(game,clock); return host.host(); });
     game.reset();
-    game.beginLevel(map,a);
-    host.begin(map,a,game);
+    game.beginLevel(roaming,a);
+    host.begin(roaming,a,game);
     host.publish(game,clock,one,a,mouse,false);
     until("Plaza game map",[&]{ guest.poll(copy,remote); return guest.offered; });
+    require(guest.geographic && guest.latitude==roaming.active().latitude &&
+            guest.longitude==roaming.active().longitude && !host.local.mapNorth);
+    auto destination=demo();
+    destination.geographic=true;
+    destination.latitude=guest.latitude;
+    destination.longitude=guest.longitude;
+    map.reset(std::move(destination));
     copy.reset();
     guest.begin(map,b,copy);
     host.running=true;
@@ -754,6 +1027,8 @@ void testOnline(const char* sample) {
     });
     guest.leave(copy);
     host.leave(game);
+    map.reset(demo());
+    roaming.reset(demo());
     host.visitPlaza(endpoint,28.488871,-16.316197);
     until("Voice host arrival",[&]{ host.poll(game,clock); return host.connected(); });
     host.begin(map,a,game);

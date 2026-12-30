@@ -157,9 +157,110 @@ Artwork artwork(const fs::path& file) {
 string uri(uint32_t id) {
     return id?"steam://rungameid/"+to_string(id):string{};
 }
-bool launch(uint32_t id) {
+namespace {
+// Stable IDs above the full Steam AppID range keep existing history readable.
+// Only these fixed product codes may be passed to the launcher.
+struct Product { uint64_t id; const char* uid; const char* code; };
+constexpr uint64_t base=1ULL<<32;
+constexpr Product products[]={
+    {base+1,"d1","D1"}, {base+2,"s2","S2"}, {base+3,"s1","S1"},
+    {base+4,"d3","D3"}, {base+5,"osi","OSI"}, {base+6,"fenris","Fen"},
+    {base+7,"wow","WoW"}, {base+8,"wow_classic","WoW_wow_classic"},
+    {base+9,"wow_classic_era","WoW_wow_classic_era"}, {base+10,"hero","Hero"},
+    {base+11,"hs","WTCG"}, {base+12,"pro","Pro"}, {base+13,"w3","W3"},
+    {base+14,"w1","W1"}, {base+15,"w2bn","W2BN"}, {base+16,"w1r","W1R"},
+    {base+17,"w2r","W2R"}, {base+18,"anbs","ANBS"}, {base+19,"rtro","RTRO"},
+    {base+20,"codhq","CODHQ"}, {base+1,"drtl","D1"}, {base+11,"wtcg","WTCG"}
+};
+uint64_t battleId(string command) {
+    command=folded(command);
+    if(command.find("blizzard uninstaller.exe")==string::npos) return 0;
+    auto pos=command.find(" --uid=");
+    if(pos==string::npos) return 0;
+    istringstream args(command.substr(pos+7));
+    string uid;
+    if(!(args>>quoted(uid))) return 0;
+    for(auto& p:products) if(uid==p.uid) return p.id;
+    return 0;
+}
 #ifdef _WIN32
-    auto target=uri(id);
+wstring regText(HKEY key,const wstring& path,const wchar_t* field, DWORD view) {
+    wchar_t buffer[4096]{};
+    DWORD bytes=sizeof(buffer);
+    if(RegGetValueW(key,path.c_str(),field,RRF_RT_REG_SZ|view,nullptr,buffer,&bytes)!=ERROR_SUCCESS) return {};
+    return buffer;
+}
+const wstring uninstall=LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall)";
+fs::path battleLauncher() {
+    for(DWORD view:{RRF_SUBKEY_WOW6432KEY,RRF_SUBKEY_WOW6464KEY}) {
+        fs::path root=regText(HKEY_LOCAL_MACHINE,uninstall+LR"(\Battle.net)",L"InstallLocation",view);
+        error_code ec;
+        if(root.is_absolute() && fs::is_regular_file(root/"Battle.net.exe",ec)) return root/"Battle.net.exe";
+    }
+    return {};
+}
+void addBattle(Catalog& result) {
+    if(battleLauncher().empty()) return;
+    set<uint64_t> seen;
+    for(auto view:{KEY_WOW64_32KEY,KEY_WOW64_64KEY}) {
+        HKEY root=nullptr;
+        if(RegOpenKeyExW(HKEY_LOCAL_MACHINE,uninstall.c_str(),0,KEY_READ|view,&root)!=ERROR_SUCCESS) continue;
+        unique_ptr<remove_pointer_t<HKEY>,decltype(&RegCloseKey)> handle(root,RegCloseKey);
+        for(DWORD i=0;;++i) {
+            wchar_t name[256];
+            DWORD count=256;
+            if(RegEnumKeyExW(root,i,name,&count,nullptr,nullptr,nullptr,nullptr)!=ERROR_SUCCESS) break;
+            try {
+                auto id=battleId(fs::path(regText(root,name,L"UninstallString",0)).u8string());
+                if(!id) continue;
+                fs::path dir=regText(root,name,L"InstallLocation",0);
+                auto title=fs::path(regText(root,name,L"DisplayName",0)).u8string();
+                error_code ec;
+                if(title.empty() || title.size()>512 || !dir.is_absolute() ||
+                   (!fs::is_regular_file(dir/".product.db",ec) && !fs::is_regular_file(dir/".build.info",ec)) ||
+                   !seen.insert(id).second) continue;
+                result.games.push_back({id,title,{}});
+            } catch(const fs::filesystem_error&) { continue; }
+        }
+    }
+}
+#endif
+}
+
+string battleArgs(uint64_t id) {
+    for(auto& p:products) if(id==p.id) return string("--exec=\"launch ")+p.code+"\"";
+    return {};
+}
+Catalog installed() {
+    auto result=scan();
+#ifdef _WIN32
+    addBattle(result);
+#endif
+    sort(result.games.begin(),result.games.end(),[](const Game& a,const Game& b){
+        return folded(a.name)<folded(b.name);
+    });
+    result.error=result.games.empty()?"No Steam or Battle.net games found. Check your installations and refresh.":"";
+    return result;
+}
+void testBattle() {
+    string prefix=R"("C:\Battle.net\Blizzard Uninstaller.exe" --lang=enUS --uid=)";
+    if(battleArgs(battleId(prefix+"d1 --displayname=Diablo"))!="--exec=\"launch D1\"" ||
+       battleArgs(battleId(prefix+"\"S2\""))!="--exec=\"launch S2\"" ||
+       battleId(prefix+"unknown") || battleId(prefix+"s2/invalid") || battleId("other --uid=s2") ||
+       !battleArgs(42).empty()) throw runtime_error("Battle.net launch targets");
+}
+
+bool launch(uint64_t id) {
+#ifdef _WIN32
+    if(id>UINT32_MAX) {
+        auto exe=battleLauncher();
+        auto args=battleArgs(id);
+        if(exe.empty() || args.empty()) return false;
+        wstring params(args.begin(),args.end());
+        return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",exe.c_str(),params.c_str(),
+                                                       exe.parent_path().c_str(),SW_SHOWNORMAL))>32;
+    }
+    auto target=uri(uint32_t(id));
     if(!target.empty()) {
         wstring link(target.begin(),target.end());
         return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",link.c_str(),nullptr,nullptr,SW_SHOWNORMAL))>32;

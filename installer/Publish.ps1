@@ -2,10 +2,23 @@
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '',
     [Parameter(Mandatory)][string]$Key,
-    [Parameter(Mandatory)][string]$Target,
+    [ValidateNotNullOrEmpty()][string]$Target,
+    [string]$SigningKeyName = 'MapWalker.UpdateSigning.v1',
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
+if (!$PSBoundParameters.ContainsKey('Target')) {
+    $targetFile = Join-Path $PSScriptRoot 'secrets.ssh-target.txt'
+    if (!(Test-Path -LiteralPath $targetFile -PathType Leaf)) {
+        throw 'Specify -Target user@host or save it in installer/secrets.ssh-target.txt.'
+    }
+    $Target = ([string](Get-Content -LiteralPath $targetFile -Raw)).Trim()
+    if ($Target -notmatch '^[a-z0-9_][a-z0-9_.-]*@[a-z0-9][a-z0-9.-]*$') {
+        throw 'Expected one user@hostname or user@IPv4 address in installer/secrets.ssh-target.txt.'
+    }
+}
+$domain = (Select-String -Path "$PSScriptRoot/../distribution.h" -Pattern '^#define MAPWALKER_DEFAULT_SERVER "([A-Za-z0-9.-]+)"$').Matches[0].Groups[1].Value
+if (!$domain) { throw 'Set MAPWALKER_DEFAULT_SERVER to a hostname in distribution.h.' }
 if (!$Version) {
     $Version = (Select-String -Path "$PSScriptRoot/../version.h" -Pattern '^#define MAPWALKER_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"').Matches[0].Groups[1].Value
 }
@@ -14,7 +27,7 @@ $file = (Resolve-Path -LiteralPath "$PSScriptRoot/../build/dist/$name").Path
 $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
 $manifest = "$file.txt"
 $payload = "$Version $((Get-Item -LiteralPath $file).Length) $hash"
-$keyHandle = [Security.Cryptography.CngKey]::Open('MapWalker.UpdateSigning.v1')
+$keyHandle = [Security.Cryptography.CngKey]::Open($SigningKeyName)
 try {
     $signer = [Security.Cryptography.ECDsaCng]::new($keyHandle)
     $signature = $signer.SignData([Text.Encoding]::ASCII.GetBytes($payload), [Security.Cryptography.HashAlgorithmName]::SHA256)
@@ -30,13 +43,14 @@ $preflight = @'
 set -eu
 cd ~/mapwalker
 test -f compose.yaml && test -f Caddyfile || exit 1
+grep -Fxiq 'MAPWALKER_DOMAIN=__DOMAIN__' .env || { echo "Server domain does not match distribution.h"; exit 1; }
 sudo -n docker compose config --quiet
 if ! grep -Fq '# MapWalker MSI downloads' Caddyfile; then
     test ! -e compose.override.yaml || { echo "Existing override needs manual review"; exit 1; }
     test "$(grep -c '^    handle {$' Caddyfile)" = 1 || exit 1
 fi
 '@
-$preflight.Replace("`r","") | ssh.exe @options $Target "tr -d '\r' | bash -s"
+$preflight.Replace('__DOMAIN__',$domain).Replace("`r","") | ssh.exe @options $Target "tr -d '\r' | bash -s"
 if ($LASTEXITCODE) { throw 'Server check failed. No upload attempted.' }
 if ($CheckOnly) { Write-Output "Ready to publish $name ($hash)"; return }
 
@@ -79,7 +93,7 @@ mv ".$name.part" "downloads/$name"
 '@
 $publish.Replace('__NAME__',$name).Replace('__HASH__',$hash) | ssh.exe @options $Target "tr -d '\r' | bash -s"
 if ($LASTEXITCODE) { throw 'Server setup failed' }
-$url = "https://mapwalker.guivi.one/downloads/$name"
+$url = "https://$domain/downloads/$name"
 $temp = [IO.Path]::GetTempFileName()
 try {
     curl.exe --fail --silent --show-error --retry 4 --retry-connrefused --output $temp $url
@@ -91,7 +105,7 @@ try {
     if ($LASTEXITCODE) { throw 'Update manifest upload failed' }
     ssh.exe @options $Target "cd ~/mapwalker && chmod 644 .$name.txt.part && mv .$name.txt.part downloads/latest.txt"
     if ($LASTEXITCODE) { throw 'Update manifest activation failed' }
-    curl.exe --fail --silent --show-error --retry 3 --output $temp https://mapwalker.guivi.one/downloads/latest.txt
+    curl.exe --fail --silent --show-error --retry 3 --output $temp "https://$domain/downloads/latest.txt"
     if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $temp).Hash -ne (Get-FileHash -LiteralPath $manifest).Hash) {
         throw 'Public update manifest verification failed'
     }

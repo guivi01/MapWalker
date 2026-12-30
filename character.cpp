@@ -361,6 +361,33 @@ bool Walker::attack(Strike move) {
 }
 
 void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float slopeZ,Point look,bool firstPerson) {
+    if(vehicle.mounted) {
+        // The vehicle transform carries the seated mesh through all draw passes.
+        yaw=vehicle.yaw;
+        pose.clear();
+        normals.clear();
+        if(vehicle.car()) return;
+        Pose seat{1,0,-.085f,-.225f},joints[14];
+        joints[0]=seat.bend(.99f,0,-.22f);
+        joints[1]=joints[0].bend(1.64f,0,.21f);
+        for(int k=0;k<2;++k) {
+            joints[2+k]=seat.bend(.99f,0,1.16f);
+            joints[4+k]=joints[2+k].bend(.55f,0,-1.59f);
+            joints[6+k]=joints[4+k].bend(.11f,0,.43f);
+            joints[8+k]=joints[0].bend(1.522f,0,1.00f);
+            joints[10+k]=joints[8+k].bend(1.185f,-.035f,.67f);
+            joints[12+k]=seat.bend(1.06f,0,-.95f);
+        }
+        for(auto v:(custom?custom->mesh:outfit(identity)).verts) {
+            auto j=joints[v.joint];
+            float x=.001f*v.x, y=.001f*v.y, z=.001f*v.z;
+            if(v.joint>=2 && v.joint<8)
+                x+=(v.joint%2?1.f:-1.f)*.112f*std::clamp((.99f-y)/.36f,0.f,1.f);
+            pose.push_back({x,j.y+y*j.c+z*j.s,j.z+z*j.c-y*j.s});
+            normals.push_back({});
+        }
+        return;
+    }
     // Count real time even when a slow frame requires a shorter physics step.
     float held=std::min(dt,float(guardRemaining));
     guardRemaining=std::max(0.0,guardRemaining-dt);
@@ -783,6 +810,10 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
 }
 
 void Walker::draw(bool shadowPass,bool studio,const Matrix* hands) const {
+    if(vehicle.mounted) {
+        vehicle.beginDraw();
+        if(vehicle.car()) { rlPopMatrix(); return; }
+    }
     if(hands) {
         rlPushMatrix();
         rlMultMatrixf(MatrixToFloat(*hands));
@@ -825,6 +856,7 @@ void Walker::draw(bool shadowPass,bool studio,const Matrix* hands) const {
     rlNormal3f(0,1,0);
     rlEnd();
     if(hands) rlPopMatrix();
+    if(vehicle.mounted) rlPopMatrix();
 }
 
 // Local +Z runs from the grip to the tip. Submit flat facets in the same

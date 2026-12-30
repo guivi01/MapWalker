@@ -14,6 +14,10 @@ class Online {
         Weapon weapon=Weapon::None;
         Strike move=Strike::LeftPunch;
         int attack=0,collect=0,reload=0,round=0;
+        int mapNorth=0,mapEast=0;
+        bool sameMap(const Avatar& other) const {
+            return mapNorth==other.mapNorth && mapEast==other.mapEast;
+        }
         bool low=false,eyes=false;
         float range=0,pitch=0;
         void transfer(Packet& p);
@@ -30,6 +34,7 @@ class Online {
     std::unique_ptr<Relay> relay;
     std::unique_ptr<Relay> proposed;
     bool partyActive=false;
+    Point sectionOffset{};
     std::string proposalCode;
     int seat=-1;
     Weapon pendingPickup=Weapon::None;
@@ -61,6 +66,16 @@ public:
     bool connected() const { return seat>=0; }
     bool host() const { return !plaza && seat==0; }
     bool busy() const { return bool(relay); }
+    bool canStream() const { return !busy() || (ready && running); }
+    bool canTravel() const { return lobby && ready && running && !plazaGame; }
+    void travel(const World& destination,Encounter& game);
+    std::vector<Point> combatTeammates() const;
+    struct Arrival {
+        Point offset;
+        double lat,lon,scale;
+    };
+    Arrival arrival() const;
+    void crossSection(Point shift,Encounter& game);
     bool partyVoice() const { return plazaGame || partyActive; }
     bool voiceAvailable() const { return voiceRelay() && voiceRelay()->voiceAvailable; }
     std::array<std::string,4> audio(const std::string& samples) { return voiceRelay()->audio(samples); }

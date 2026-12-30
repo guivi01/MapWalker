@@ -22,6 +22,7 @@ void MapStream::reset(World first) {
     stop();
     loaded.clear();
     current={};
+    teamSections.clear();
     lat=first.latitude; lon=first.longitude; scale=first.scale;
     loaded.emplace(current,move(first));
     retry.clear();
@@ -131,12 +132,18 @@ bool MapStream::clearPath(Point from,Point to,float treeClearance) const {
     return true;
 }
 
+bool MapStream::retain(Section key) const {
+    if(adjacent(current,key)) return true;
+    for(auto centre:teamSections) if(adjacent(centre,key)) return true;
+    return false;
+}
+
 void MapStream::trim() {
     for(auto it=loaded.begin();it!=loaded.end();)
-        if(!adjacent(current,it->first)) it=loaded.erase(it); else ++it;
+        if(!retain(it->first)) it=loaded.erase(it); else ++it;
     for(auto it=retry.begin();it!=retry.end();)
-        if(!adjacent(current,it->first)) it=retry.erase(it); else ++it;
-    if(task.valid() && !adjacent(current,pending)) stop();
+        if(!retain(it->first)) it=retry.erase(it); else ++it;
+    if(task.valid() && !retain(pending)) stop();
 }
 
 void MapStream::advance(Point& p,Point movement) {
@@ -148,21 +155,33 @@ void MapStream::advance(Point& p,Point movement) {
         Point stride=delta*(run>0?run/hypotf(run,rise):0);
         if(canEnter(p+Point{stride.x,0})) p.x+=stride.x;
         if(canEnter(p+Point{0,stride.z})) p.z+=stride.z;
-        auto key=locate(p);
-        if(key!=current) {
-            p=p-offset(key);
-            current=key;
-            trim();
-        }
+        recenter(p);
     }
 }
 
-void MapStream::update(Point player,double now,bool paused) {
+void MapStream::recenter(Point& p) {
+    auto key=locate(p);
+    if(key!=current && loaded.count(key)) {
+        p=p-offset(key);
+        current=key;
+        trim();
+    }
+}
+
+void MapStream::update(Point player,double now,bool paused,const vector<Point>& teammates) {
     status.clear();
+    // The survival host needs collision data near each teammate, even when
+    // that section no longer borders the host's own rendering window.
+    vector<Section> centres;
+    for(Point p:teammates) centres.push_back(locate(p));
+    if(centres!=teamSections) {
+        teamSections=move(centres);
+        trim();
+    }
     if(task.valid() && task.wait_for(chrono::seconds(0))==future_status::ready) {
         try {
             World world=task.get();
-            if(!*cancel && adjacent(current,pending)) {
+            if(!*cancel && retain(pending)) {
                 loaded.emplace(pending,move(world));
                 retry.erase(pending);
             }
@@ -170,7 +189,7 @@ void MapStream::update(Point player,double now,bool paused) {
             if(!*cancel) {
                 auto& failure=retry[pending];
                 failure.until=now+failure.delay;
-                failure.delay=min(120,failure.delay*2);
+                failure.delay=min(60,failure.delay*2);
             }
         }
     }
@@ -180,18 +199,23 @@ void MapStream::update(Point player,double now,bool paused) {
     // the closest unfinished section and keep at most one request in flight.
     float best=1e6f;
     Section target{};
-    for(int x=-1;x<=1;x++) for(int z=-1;z<=1;z++) {
-        Section key{current.first+x,current.second+z};
-        if(loaded.count(key)) continue;
-        float dx=x?limit-x*player.x:0,dz=z?limit-z*player.z:0;
-        if(max(dx,dz)>175) continue;
-        if(auto it=retry.find(key);it!=retry.end() && now<it->second.until) {
-            status="Section unavailable. Retrying in "+to_string(int(ceil(it->second.until-now)))+" s";
-            continue;
+    auto consider=[&](Point p,Section centre) {
+        Point local=p-offset(centre);
+        for(int x=-1;x<=1;x++) for(int z=-1;z<=1;z++) {
+            Section key{centre.first+x,centre.second+z};
+            if(loaded.count(key)) continue;
+            float dx=x?limit-x*local.x:0,dz=z?limit-z*local.z:0;
+            if(max(dx,dz)>200) continue;
+            if(auto it=retry.find(key);it!=retry.end() && now<it->second.until) {
+                status="Section unavailable. Retrying in "+to_string(int(ceil(it->second.until-now)))+" s";
+                continue;
+            }
+            float distance=(x || z)?hypotf(dx,dz):-1.f;
+            if(distance<best) { best=distance; target=key; }
         }
-        float distance=hypotf(dx,dz);
-        if(distance<best) { best=distance; target=key; }
-    }
+    };
+    consider(player,current);
+    for(size_t i=0;i<teammates.size();++i) consider(teammates[i],teamSections[i]);
     if(best==1e6f) return;
     if(task.valid() || now<nextRequest) {
         if(status.empty()) status="Loading nearby map...";
@@ -223,13 +247,13 @@ void MapStream::update(Point player,double now,bool paused) {
 }
 
 namespace {
-void settle(MapStream& stream,Point p,double now) {
-    stream.update(p,now);
+void settle(MapStream& stream,Point p,double now,const vector<Point>& team={}) {
+    stream.update(p,now,false,team);
     auto deadline=chrono::steady_clock::now()+chrono::seconds(110);
     while(stream.busy()) {
         if(chrono::steady_clock::now()>deadline) throw runtime_error("Section load timed out");
         this_thread::sleep_for(chrono::milliseconds(2));
-        stream.update(p,now,true);
+        stream.update(p,now,true,team);
     }
 }
 }
@@ -273,6 +297,10 @@ void testStream() {
     stream.reset(demo());
     settle(stream,{},13);
     if(stream.sections().size()!=1) throw runtime_error("Stale section after reset");
+    settle(stream,{},14,{{1500,0}});
+    if(!stream.contains({1500,0})) throw runtime_error("Missing distant teammate section");
+    settle(stream,{},15);
+    if(stream.sections().size()!=1) throw runtime_error("Departed teammate section retained");
 }
 
 void checkStream(double lat,double lon) {

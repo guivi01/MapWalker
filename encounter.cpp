@@ -84,7 +84,7 @@ void Encounter::reset() {
     drops.clear();
 }
 
-const Footprints& Encounter::trackSnow(Point player,Point origin,float depth,float freshSnow) {
+const Footprints& Encounter::trackSnow(Point player,Point origin,float depth,float freshSnow,bool riding) {
     if(depth<=0) {
         if(!footprints.marks.empty()) footprints={};
         playerStride={};
@@ -97,9 +97,9 @@ const Footprints& Encounter::trackSnow(Point player,Point origin,float depth,flo
         if(active) footprints.walk(stride,p+origin,depth,zombie);
         else stride={};
     };
-    step(playerStride,player,!dead(),false);
+    step(playerStride,player,!dead() && !riding,false);
     for(size_t i=0;i<allies.size();++i)
-        step(allyStrides[i],allies[i].position,allies[i].present,false);
+        step(allyStrides[i],allies[i].position,allies[i].present && !allies[i].walker.vehicle.mounted,false);
     for(size_t i=0;i<enemies.size();++i) {
         auto& e=enemies[i];
         step(enemyStrides[i],e.p,e.hp>0 && !e.crawling,true);
@@ -735,6 +735,7 @@ void Encounter::drawShots(const MapStream& map,Camera camera) const {
     rlDrawRenderBatchActive();
     rlDisableDepthMask();
     for(const auto& shot:shots) {
+        if(!map.contains(shot.start) && !map.contains(shot.end)) continue;
         Vector3 a{shot.start.x,map.height(shot.start)+shot.height,shot.start.z};
         Vector3 b{shot.end.x,map.height(shot.end)+shot.endHeight,shot.end.z};
         float age=shot.age,impact=age-shot.flight;
@@ -923,7 +924,13 @@ void Encounter::prepare(Point player,float radius) {
         auto& e=enemies[i];
         // Advance AI and clip clocks independently. Only skin meshes that a
         // render pass can use, sampling the current pose on re-entry.
-        if(!e.visible() || distance(e.p-player)>radius+5) {
+        // The host also needs hit meshes for first-person shots fired by
+        // teammates outside the host's own draw distance.
+        bool needed=distance(e.p-player)<=radius+5;
+        if(team && !guest && !needed)
+            for(const auto& ally:allies)
+                if(ally.present && distance(e.p-ally.position)<=50) { needed=true; break; }
+        if(!e.visible() || !needed) {
             e.posed=false;
             continue;
         }
@@ -964,7 +971,7 @@ int Encounter::hover(const MapStream& map,Ray ray,float* hitDistance) const {
     float nearest=1e9f;
     for(int i=0;i<capacity;i++) {
         auto& e=enemies[i];
-        if(!e.hp || !e.posed) continue;
+        if(!e.hp || !e.posed || !map.contains(e.p)) continue;
         auto pose=placement(map,e);
         auto hit=rigs[i]->pick(ray,pose.position,e.yaw,pose.tilt);
         if(hit.hit && hit.distance<nearest &&
@@ -1144,11 +1151,11 @@ void Encounter::drawBlood(const MapStream& map,Point player,float radius) const 
 }
 
 void Encounter::draw(const MapStream& map,Point player,float radius,bool shadowPass) const {
-    for(auto& ally:allies) if(ally.present) ally.walker.draw(shadowPass);
+    for(auto& ally:allies) if(ally.present && distance(ally.position-player)<=radius+5) ally.walker.draw(shadowPass);
     ViewBounds view;
     for(int i=0;i<int(packs.size());i++) {
         auto p=packs[i].position;
-        if(p && distance(*p-player)<=radius+1) {
+        if(p && distance(*p-player)<=radius+1 && map.contains(*p)) {
             Vector3 base{p->x,map.height(*p),p->z};
             if(packs[i].weapon!=Weapon::None) Walker::drawPickup(packs[i].weapon,base);
             else drawPack(Supply(i),base);
@@ -1156,7 +1163,7 @@ void Encounter::draw(const MapStream& map,Point player,float radius,bool shadowP
     }
     for(int i=0;i<capacity;i++) {
         auto& e=enemies[i];
-        if(!e.posed || !e.visible() || distance(e.p-player)>radius+5) continue;
+        if(!e.posed || !e.visible() || distance(e.p-player)>radius+5 || !map.contains(e.p)) continue;
         auto pose=placement(map,e);
         if(!view.visible(e.p,pose.position.y,2.5f,2.5f,2.5f)) continue;
         Vector2 grade{};

@@ -141,7 +141,7 @@ public:
     void reload(const Walker& walker) { requestReload(walker,localSeat); }
     void updateReload(Walker& walker,float dt) { advanceReload(walker,localSeat,dt); }
     void setupProjectilePreview();
-    const Footprints& trackSnow(Point player,Point origin,float depth,float freshSnow);
+    const Footprints& trackSnow(Point player,Point origin,float depth,float freshSnow,bool riding=false);
     Point setupAmmoPreview(Point player,Walker& walker);
     explicit Encounter(unsigned seed=std::random_device{}()):rng(seed) {}
     void reset();

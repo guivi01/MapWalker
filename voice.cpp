@@ -18,6 +18,14 @@
 using namespace std;
 namespace {
 constexpr int rate=16000, block=320;
+static_assert(Voice::shouldTransmit(Voice::Open,100,true,false,false));
+static_assert(Voice::shouldTransmit(Voice::Open,100,true,true,true));
+static_assert(!Voice::shouldTransmit(Voice::Open,0,true,false,false));
+static_assert(!Voice::shouldTransmit(Voice::Open,100,false,false,false));
+static_assert(!Voice::shouldTransmit(Voice::Muted,100,true,true,false));
+static_assert(!Voice::shouldTransmit(Voice::Push,100,true,false,false));
+static_assert(!Voice::shouldTransmit(Voice::Push,100,true,true,true));
+static_assert(Voice::shouldTransmit(Voice::Push,100,true,true,false));
 constexpr float attenuation(float metres) {
     if(!(metres<25)) return 0;
     return min(1.f,(25-metres)/(23*max(1.f,metres/2)));

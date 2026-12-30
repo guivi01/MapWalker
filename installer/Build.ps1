@@ -52,7 +52,7 @@ Copy-Item -LiteralPath "$raylib/LICENSE" -Destination "$payload/licenses/raylib.
 Copy-Item -LiteralPath "$release/LICENSE" -Destination "$payload/licenses/ONNX-Runtime.txt"
 Copy-Item -LiteralPath "$release/ThirdPartyNotices.txt","$release/CLIP-LICENSE" -Destination "$payload/licenses"
 New-Item -ItemType Directory -Path "$payload/CharacterKit" | Out-Null
-foreach ($file in 'Flux.blend','export_character.py','CharacterKit.txt') {
+foreach ($file in 'Flux.blend','export_character.py','CharacterKit.txt','AGENT.md') {
     Copy-Item -LiteralPath "$release/CharacterKit/$file" -Destination "$payload/CharacterKit"
 }
 Copy-Item -LiteralPath "$PSScriptRoot/QuickStart.txt","$PSScriptRoot/../README.md" -Destination $payload

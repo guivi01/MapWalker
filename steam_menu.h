@@ -1,6 +1,7 @@
 #pragma once
 #include "menu_ui.h"
 #include "steam_library.h"
+#include "voice.h"
 #include <algorithm>
 #include <fstream>
 #include <future>
@@ -9,19 +10,19 @@
 
 namespace steam {
 struct History {
-    std::set<uint32_t> favourites;
-    std::vector<uint32_t> recent;
+    std::set<uint64_t> favourites;
+    std::vector<uint64_t> recent;
     std::filesystem::path path;
     explicit History(std::filesystem::path file):path(std::move(file)) {
         std::ifstream in(path);
         char group;
-        uint32_t id;
+        uint64_t id;
         while(in>>group>>id) {
             if(group=='F') favourites.insert(id);
             if(group=='R' && recent.size()<24) recent.push_back(id);
         }
     }
-    void remember(uint32_t id) {
+    void remember(uint64_t id) {
         recent.erase(std::remove(recent.begin(),recent.end(),id),recent.end());
         recent.insert(recent.begin(),id);
         if(recent.size()>24) recent.pop_back();
@@ -38,21 +39,23 @@ struct History {
 // A successful protocol dispatch is not proof the player started the game.
 // Restore automatically only after Steam reported a running -> stopped transition.
 struct Session {
-    uint32_t app=0;
+    uint64_t app=0;
     bool seenRunning=false,armed=false;
     double checkAt=0;
     bool active() const { return app!=0; }
     bool ended(double now) {
         if(now<checkAt) return false;
         checkAt=now+1;
-        if(running(app)) seenRunning=true;
+        if(app>UINT32_MAX) return false; // Battle.net players restore from the taskbar.
+        if(running(uint32_t(app))) seenRunning=true;
         else if(seenRunning) return true;
         return false;
     }
-    bool transmit(bool held,bool connected,bool muted) {
-        if(!held) armed=true;
-        if(!connected || muted) armed=false;
-        return armed && held;
+    bool transmit(Voice::Mode mode,int gain,bool connected,bool held) {
+        // A held F10 must be released after launch or a channel change.
+        if(!connected || mode!=Voice::Push || gain<=0) armed=false;
+        else if(!held) armed=true;
+        return Voice::shouldTransmit(mode,gain,connected,held,!armed);
     }
 };
 
@@ -65,8 +68,9 @@ struct Browser {
     std::future<Catalog> loading;
     enum Filter { Installed,Favourites,Recent } filter=Installed;
     int page=0,detail=-1;
+    int provider=0;
     bool scanned=false;
-    std::map<uint32_t,Texture2D> textures;
+    std::map<uint64_t,Texture2D> textures;
     explicit Browser(const std::filesystem::path& file):history(file) {}
     void clearArt() {
         for(auto& item:textures) if(item.second.id) UnloadTexture(item.second);
@@ -78,7 +82,7 @@ struct Browser {
         detail=-1;
         page=0;
         status.clear();
-        loading=std::async(std::launch::async,[]{return scan();});
+        loading=std::async(std::launch::async,[]{return installed();});
         scanned=true;
     }
     void open() {
@@ -107,7 +111,7 @@ struct Browser {
                            {float(x),float(y),float(w),float(h)},{},0,WHITE);
         } else {
             DrawRectangleGradientH(x,y,w,h,{24,93,124,255},{23,45,78,255});
-            menuui::label("STEAM",x+15,y+h/2-11,22,menuui::white);
+            menuui::label(game.battle()?"BATTLE.NET":"STEAM",x+15,y+h/2-11,22,menuui::white);
         }
     }
     std::vector<int> matches() const {
@@ -116,6 +120,7 @@ struct Browser {
         auto rank=[&](int i){return std::find(history.recent.begin(),history.recent.end(),catalog.games[i].id);};
         for(int i=0;i<int(catalog.games.size());++i) {
             const auto& game=catalog.games[i];
+            if(provider && provider!=(game.battle()?2:1)) continue;
             if(filter==Favourites && !history.favourites.count(game.id)) continue;
             if(filter==Recent && rank(i)==history.recent.end()) continue;
             if(!needle.empty() && folded(game.name).find(needle)==std::string::npos) continue;
@@ -128,11 +133,22 @@ struct Browser {
         using namespace menuui;
         int x=(GetScreenWidth()-714)/2,y=(GetScreenHeight()-554)/2;
         panel(x-23,y,760);
-        label("Steam games",x,y+19,28,white);
+        label("PC games",x,y+19,28,white);
+        if(detail<0) {
+            const char* platforms[]={"All","Steam","Battle.net"};
+            int left=x+150;
+            for(int i=0;i<3;i++) {
+                int w=62+i*26;
+                if(button(left,y+14,w,platforms[i],provider==i?Style::Primary:Style::Normal)) {
+                    provider=i; page=0;
+                }
+                left+=w+6;
+            }
+        }
         if(button(x+574,y+14,140,detail<0?"Back    [Esc]":"All games")) { back(); return; }
         if(loading.valid() && loading.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             try { catalog=loading.get(); }
-            catch(const std::exception&) { catalog={{},"Could not read the Steam library. Try refreshing."}; }
+            catch(const std::exception&) { catalog={{},"Could not read installed games. Try refreshing."}; }
         }
         if(detail<0) {
             if(button(x+446,y+14,118,"Refresh")) refresh();
@@ -152,7 +168,7 @@ struct Browser {
             page=std::clamp(page+step,0,pages-1);
             if(loading.valid() || list.empty()) {
                 label(loading.valid()?"Looking for installed games...":!catalog.error.empty()?catalog.error.c_str():
-                      !query.empty()?"No matches. Try another title.":filter==Recent?"Games launched here will appear in Recent.":
+                      !query.empty()?"No matches. Try another title.":provider && filter==Installed?"No games found for this launcher. Check the installation and refresh.":filter==Recent?"Games launched here will appear in Recent.":
                       "Choose a game and add it to Favourites.",x,y+242,19,muted);
             } else for(int slot=0;slot<6 && page*6+slot<int(list.size());slot++) {
                 int index=list[page*6+slot];
@@ -181,11 +197,11 @@ struct Browser {
             BeginScissorMode(x+394,y+110,320,40);
             label(game.name.c_str(),x+394,y+112,size,white,true);
             EndScissorMode();
-            if(button(x+394,y+159,320,"Play on Steam",Style::Primary) && !preview) {
-                if(!launch(game.id)) status="Steam could not open. Start Steam, then try again.";
+            if(button(x+394,y+159,320,game.battle()?"Play on Battle.net":"Play on Steam",Style::Primary) && !preview) {
+                if(!launch(game.id)) status=game.battle()?"Battle.net could not open. Check the launcher and refresh.":"Steam could not open. Start Steam, then try again.";
                 else {
                     history.remember(game.id);
-                    status=history.save()?"Launch requested. Steam handles updates and sign-in.":"Could not save launch history.";
+                    status=history.save()?"Launch requested. Your launcher handles updates and sign-in.":"Could not save launch history.";
                     session={game.id};
                     SetWindowState(FLAG_WINDOW_ALWAYS_RUN);
                     MinimizeWindow();
@@ -197,8 +213,8 @@ struct Browser {
             }
             label("While you play",x,y+282,22,white);
             label("MapWalker minimises. Return from the taskbar at any time.",x,y+320,18,muted);
-            label("Each player launches their own copy and joins the match inside Steam.",x,y+352,18,muted);
-            label("Your library stays on this PC. Steam checks access to the game.",x,y+384,17,muted);
+            label("Each player launches their own copy and joins the match in the game.",x,y+352,18,muted);
+            label("Your library stays on this PC. Your launcher checks game access.",x,y+384,17,muted);
             label(status.c_str(),x,y+431,16,accent);
         }
         label(voice,x,y+501,16,accent,true);

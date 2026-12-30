@@ -4,6 +4,7 @@
 #include <raymath.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace {
 constexpr int resolution=3072;
@@ -755,12 +756,23 @@ void drawLand(const World& world,bool shadowPass,const ViewBounds& view) {
     };
     submit(world.baseCount);
     if(!shadowPass) {
-        // Preserve terrain depth for trees, foundations and the player.
+        // Test decals against the terrain, including nearer ridges. Keep the
+        // base depth intact so intersecting decals still follow paint order.
         rlDrawRenderBatchActive();
-        rlDisableDepthTest();
+        rlDisableDepthMask();
+        // Drape clips each decal to the same planes as the ground. In first
+        // person the combined view/projection translation can be hundreds of
+        // metres, even for a pixel at our feet. Bias the constant term by two
+        // float steps at 256 m. After division by w this shrinks with distance.
+        const Matrix projection=rlGetMatrixProjection();
+        Matrix biased=projection;
+        constexpr float epsilon=std::numeric_limits<float>::epsilon();
+        biased.m14-=projection.m11!=0 ? 512.f*epsilon : .00000048f;
+        rlSetMatrixProjection(biased);
         submit(world.land.size());
         rlDrawRenderBatchActive();
-        rlEnableDepthTest();
+        rlSetMatrixProjection(projection);
+        rlEnableDepthMask();
     }
     rlNormal3f(0,1,0);
     rlTexCoord2f(0,0);

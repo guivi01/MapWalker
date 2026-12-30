@@ -5,29 +5,55 @@ or click the arcade cabinet to open your library. Zombie Survival is
 included. Press Esc while loading for the offline district. If the relay
 is unavailable, you can still play solo from the local lobby.
 
-Press L and choose Steam games to browse installed games. Select a title
-and choose Play on Steam. Refresh after installing or removing games.
+Live weather is automatic on geographic maps. The upper-left display
+shows the weather and provider. Map coordinates go to Open-Meteo
+(open-meteo.com, CC BY 4.0) for estimated snow depth and weather.
+If you supply an OpenWeather key, both services receive coordinates.
+Existing snow appears with the first depth report, even on clear days.
+Snow depth is shown in centimetres.
 
-For party chat, choose Invite lobby to voice in Steam games. Anyone in
+Press L and choose PC games to browse installed games. Select a title
+and choose Play on Steam or Play on Battle.net. Use Refresh after installing
+or removing games.
+
+For party chat, choose Invite lobby to voice in PC games. Anyone in
 the public lobby can join. Friends press L and choose Join P1 voice party
 (the player number varies). Everyone launches their own game and joins
-the match separately. Hold F10 to talk while playing. F8 in MapWalker
+the match separately. Open mic stays on while MapWalker is minimised for
+Steam or Battle.net. For push-to-talk, hold F10. F8 in MapWalker
 opens sound settings. Keep MapWalker running. Use the taskbar to return
-if Steam does not report the game closing.
+after playing on Battle.net or if Steam does not report the game closing.
 
-Press L and choose Locations. Select a result to enter the map locally.
+In a lobby, press 1 for the hatchback or 2 for the trail bike on open
+ground. Use W/S to drive or reverse, A/D to steer and Space to brake.
+Stop and press F to park. Press F nearby to get back in. V changes the
+driving view. Other players can see you driving. Parking is local.
+
+Walk towards a map edge to load the next section automatically in public
+or private social lobbies, local exploration and solo play. If the next
+section is unavailable, MapWalker retries while you stay nearby.
+
+Press L in a public lobby or M in a private social lobby. Choose Locations
+to travel without leaving the room. Other players stay where they are.
+Pick the same destination to meet. Lobby map returns you to the start.
+The relay and room members receive your destination coordinates.
+Cancel loading keeps the previous map and your search results.
 Press L and choose Play solo to start Zombie Survival on that map.
 To change your starting lobby, press L and open Locations again
 and select Save current map and join. Reset to La Laguna restores the default.
 Joining sends your selected map centre to the relay.
 
-Press L in the lobby and choose Character to change your survivor.
+In the public or local lobby, press F2 or click Character below Game library.
 Drop one .mwc file onto the Character screen to preview a custom survivor.
 Press Enter to remember the selection next time. Esc cancels the preview.
 Your selected .mwc is shared with everyone in your public lobby, party or private room.
-See CharacterKit/CharacterKit.txt beside the game for Blender instructions.
+In Character, choose Creator Kit / Import. Save Creator Kit copies the
+Blender template, exporter, guide and AGENT.md into a fresh folder.
+Open Creation Guide shows the instructions. Copy AGENT.md copies them
+for an AI assistant. Use Import Character to preview a finished .mwc.
 
-Before joining the lobby, MapWalker checks for updates. Choose
+Before joining the lobby, MapWalker checks the selected server for signed
+updates. The prompt shows the download source. Choose
 Download & install to open Windows Setup after verification, or Later
 to continue until the next launch. Reopen the game after installation.
 
@@ -37,9 +63,9 @@ weapons. Press V to switch between overhead and first-person views.
 In overhead view use Q and E to rotate and the wheel to zoom.
 Press M or Esc for the menu. Close the window to quit.
 
-In private co-op hold T to speak to nearby players. Voices fade to silence at
+Open mic is on by default in MapWalker, including public lobbies. Voices fade at
 25 metres. Press F8 to select devices, test your microphone and speakers
-or switch to muted or open mic. Use headphones to avoid echo.
+or choose Muted, Hold T to talk or Open mic. Use headphones to avoid echo.
 
 Start with fists and look for the BB gun and bat. Gold rings mark new
 weapons on the radar. Missed weapons return in later levels. The pistol
@@ -54,15 +80,15 @@ PUBLIC PLAZA
 
 Press L and choose Invite lobby to play. Other players select Join
 beside your player number. Choose Start survival when everyone joins.
-Hold T for voice. Nearby lobby chat switches to party chat when someone
-joins your game. Release T and press it again after a channel change.
+Nearby lobby chat switches to party chat when someone
+joins your game. In push-to-talk mode, release T and press it again.
 Party members can talk while waiting and playing at any distance.
 Press M to return to the public lobby. The leader leaving ends the game.
 
 PRIVATE SOCIAL LOBBY
 
 Choose Private rooms, Create social lobby, Copy invite and Enter lobby. Up to four
-players can walk and talk without zombies. Hold T to speak. Press F8
+players can walk and talk without zombies. Press F8
 for sound settings. Friends use Join room with the same invite.
 The initial lobby is Catedral de La Laguna. Load another map and choose
 Private rooms, Use current map to save it as your default lobby.
@@ -71,7 +97,13 @@ or end a match and return everyone to the lobby with the same invite.
 
 ONLINE CO-OP
 
-Online uses mapwalker.guivi.one by default. To join a friend, paste
+Multiplayer and updates share a server. To use a trusted custom server,
+press L, choose Server, enter its hostname and select Save & join.
+Choose Use default and Save & join to switch back. MAPWALKER_SERVER
+overrides the saved choice at startup. Changing servers takes effect for
+updates at the next launch. Private invites do not change update settings.
+
+To join a friend, paste
 their full invite or code under Join a friend and click Join room. The host
 clicks Start match when everyone is ready. No player needs to open ports.
 
@@ -79,8 +111,10 @@ To host, choose your character and map, press M and select Private rooms.
 Click Create survival game, then Copy invite.
 The host shares the map location with the relay and the other players.
 Use a trusted relay and share the invite privately. A match supports
-four players within one 500 m district, with shared health, weapons
-and spare ammo. Each player loads their own guns. All players need matching 1.9.2 clients.
+four players with shared health, weapons
+and spare ammo. Each player loads their own guns. New map sections load as you walk,
+even when the team splits up. Joining mid-match places you near the host.
+All players need matching 1.9.12 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map

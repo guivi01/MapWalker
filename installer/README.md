@@ -15,7 +15,7 @@ in the local package cache. Pass `-Packages` for a non-default cache.
 From the repository root, run the following for the next release.
 
 ```powershell
-./installer/Build.ps1 -Version 1.9.2
+./installer/Build.ps1 -Version 1.9.12
 ```
 
 Increase the three-part version in `version.h` for each release. Keep the UpgradeCode
@@ -27,10 +27,67 @@ in `build/dist`. The script does not sign it.
 
 Run Publish.ps1 under the Windows account that holds the CNG key
 `MapWalker.UpdateSigning.v1`. The matching public key is embedded in
-update.cpp. Keep access to that account and machine. Losing the key
+distribution.h. Keep access to that account and machine. Losing the key
 requires a manual client upgrade to trust a replacement. The signature
 covers the release manifest. Windows may still show an unknown publisher
 for the MSI. Publish each version once and keep prior downloads available.
+
+To save the SSH destination locally, put one line such as
+`user@play.example.org` in `installer/secrets.ssh-target.txt`. Git ignores
+this file. An explicit `-Target` overrides it. Keep the private key outside
+the repository and continue passing its path with `-Key`.
+
+## Publishing an independent fork
+
+The saved server supplies both the lobby and the Windows update feed. A
+server can mirror unchanged signed releases. To distribute your own code,
+give players your first build manually through a trusted channel. Only
+clients built with your public key accept your signed updates.
+
+1. Deploy the [relay](../server/README.md#public-deployment) under
+   `~/mapwalker` and set `MAPWALKER_DOMAIN=play.example.org` in its
+   `.env`, replacing the example with your own hostname.
+2. On your Windows signing machine, create a persistent key **once** in
+   PowerShell 7. Choose a unique key name and keep using it for this fork.
+
+```powershell
+$name = 'MyFork.UpdateSigning.v1'
+$key = [Security.Cryptography.CngKey]::Create([Security.Cryptography.CngAlgorithm]::ECDsaP256, $name)
+try {
+    [Convert]::ToHexString($key.Export([Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob))
+} finally { $key.Dispose() }
+```
+
+3. In [distribution.h](../distribution.h), set `MAPWALKER_DEFAULT_SERVER`
+   to your hostname without a scheme or path. Set `MAPWALKER_UPDATE_PUBLIC_KEY`
+   to the printed public hex string. Keep the private key on the signing
+   machine. For a separate Windows product, assign your own WiX UpgradeCode,
+   shortcut component GUID, install folder, Start menu and registry names
+   before the first release. Otherwise the MSI can replace MapWalker.
+4. Set a three-part version in `version.h`. Build and publish from the
+   repository root. The SSH identity and update signing key are separate.
+
+```powershell
+./installer/Build.ps1
+$options = @{
+    Target = 'ubuntu@play.example.org'
+    Key = "$HOME/.ssh/my-server"
+    SigningKeyName = 'MyFork.UpdateSigning.v1'
+}
+./installer/Publish.ps1 @options -CheckOnly
+./installer/Publish.ps1 @options
+```
+
+5. With the built client, select your server or set `MAPWALKER_SERVER`
+   for the test process. Run `build/Release/MapWalker.exe --test-update-feed`
+   to verify the matching manifest and MSI without installing. To test
+   locally with a signed MSI and its `.msi.txt` in `build/dist`, stop any
+   relay on port 8787 and run `python -B installer/test_feed.py`.
+
+Keep the same signing key and product identity for later releases. Increase
+the version each time. A previously saved server or environment override
+takes precedence over the compiled default. Use **L > Server > Use default**
+and **Save & join** to reset a saved server.
 
 ## Test a package
 

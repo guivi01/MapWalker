@@ -1,5 +1,6 @@
 #pragma once
 #include "character.h"
+#include "creator_kit.h"
 #include "menu_ui.h"
 #include <algorithm>
 #include <array>
@@ -14,6 +15,54 @@ class SurvivorPicker {
     Walker model;
     CharacterFile imported;
     std::string error;
+    std::string notice;
+    void previewFile(const char* path) {
+        imported=loadCharacter(path);
+        custom=true;
+        error.clear();
+        creatorOpen=false;
+    }
+    void creatorMenu() {
+        int x=GetScreenWidth()/2-322,y=GetScreenHeight()/2-226;
+        BeginDrawing();
+        ClearBackground(backdrop);
+        menuui::panel(x-24,y,692,452);
+        menuui::label("Create your own character",x,y+25,26,text,true);
+        bool back=menuui::button(x+510,y+18,134,"Back   [Esc]") || IsKeyPressed(KEY_ESCAPE);
+        menuui::label("Start with Flux in Blender",x,y+85,20,accent,true);
+        menuui::label("Save a new folder with the model, exporter, creation guide and AGENT.md.",x,y+118,16,muted);
+        bool save=menuui::button(x,y+153,307,"Save Creator Kit",menuui::Style::Primary);
+        bool guide=menuui::button(x+321,y+153,323,"Open Creation Guide");
+        bool copy=menuui::button(x,y+208,215,"Copy AGENT.md");
+        menuui::label("Copy instructions to paste into an AI assistant.",x+231,y+220,16,muted);
+        DrawRectangle(x,y+271,644,1,menuui::line);
+        menuui::label("Already have a character?",x,y+298,20,text,true);
+        menuui::label("Preview an .mwc file before selecting it.",x,y+331,16,muted);
+        bool load=menuui::button(x+413,y+301,231,"Import Character");
+        menuui::label("Your selected model is shared with players in your room.",x,y+364,16,muted);
+        menuui::label(error.empty()?notice.c_str():error.c_str(),x,y+407,16,error.empty()?accent:Color{255,155,128,255});
+        EndDrawing();
+        if(back) { creatorOpen=false; error.clear(); return; }
+        if(!save && !guide && !copy && !load) return;
+        error.clear();
+        notice.clear();
+        try {
+            if(guide) {
+                if(!creator::showGuide()) error="Cannot open CharacterKit.txt. Save the kit to read the guide.";
+            } else if(copy) {
+                auto instructions=creator::instructions();
+                SetClipboardText(instructions.c_str());
+                notice="AGENT.md copied to the clipboard.";
+            } else {
+                auto path=creator::choose(GetWindowHandle(),save);
+                if(path.empty()) return;
+                if(load) previewFile(path.u8string().c_str());
+                else notice="Saved "+creator::saveKit(path).filename().u8string()+" in the selected folder.";
+            }
+        } catch(const std::filesystem::filesystem_error&) {
+            error="Cannot access that location. Check permissions or choose another folder.";
+        } catch(const std::exception& e) { error=e.what(); }
+    }
     bool custom=false;
     int choice=0;
     float angle=.32f;
@@ -40,8 +89,11 @@ class SurvivorPicker {
     }
 public:
     bool active=false;
+    bool creatorOpen=false;
     void open(Survivor current,CharacterFile selected={}) {
         active=true;
+        creatorOpen=false;
+        notice.clear();
         error.clear();
         custom=bool(selected);
         if(selected) imported=selected;
@@ -88,6 +140,15 @@ public:
         UnloadRenderTexture(stage);
     }
     bool frame(Walker& player) {
+        if(IsFileDropped()) {
+            auto files=LoadDroppedFiles();
+            try {
+                if(files.count!=1) throw std::runtime_error("Drop one .mwc file at a time");
+                previewFile(files.paths[0]);
+            } catch(const std::exception& e) { error=e.what(); }
+            UnloadDroppedFiles(files);
+        }
+        if(creatorOpen) { creatorMenu(); return false; }
         prepare();
         int w=GetScreenWidth(),h=GetScreenHeight();
         int cell=std::min({(h-138)/4,(w-72)/6,184});
@@ -103,19 +164,7 @@ public:
         int step=IsKeyPressed(KEY_RIGHT)-IsKeyPressed(KEY_LEFT)+4*(IsKeyPressed(KEY_DOWN)-IsKeyPressed(KEY_UP));
         if(step) custom=false;
         choice=(choice+step+count)%count;
-        Rectangle slot{float(x+cell*2),float(y-52),float(cell*2-8),36};
-        bool overSlot=CheckCollisionPointRec(GetMousePosition(),slot);
-        if(imported && (IsKeyPressed(KEY_TAB) || (click && overSlot))) custom=!custom;
-        if(IsFileDropped()) {
-            auto files=LoadDroppedFiles();
-            try {
-                if(files.count!=1) throw std::runtime_error("Drop one .mwc file at a time");
-                imported=loadCharacter(files.paths[0]);
-                custom=true;
-                error.clear();
-            } catch(const std::exception& e) { error=e.what(); }
-            UnloadDroppedFiles(files);
-        }
+        if(imported && IsKeyPressed(KEY_TAB)) custom=!custom;
         if(IsKeyPressed(KEY_SPACE)) walking=!walking;
         float dt=std::min(.05f,GetFrameTime());
         angle+=dt*2.3f*(IsKeyDown(KEY_E)-IsKeyDown(KEY_Q));
@@ -128,8 +177,11 @@ public:
         BeginDrawing();
         ClearBackground(backdrop);
         menuui::label("Choose a character",x,y-49,cell<135?21:26,text,true);
-        DrawRectangleRounded(slot,.25f,6,custom?accent:overSlot?muted:tile);
-        centered(imported?"Custom  [Tab]":"Drop .mwc here",x+cell*3-4,y-43,16,custom?backdrop:text);
+        if(menuui::button(x+cell*2,y-55,cell*2-8,"Creator Kit  /  Import")) {
+            error.clear();
+            notice.clear();
+            creatorOpen=true;
+        }
         int size=cell<135?16:19;
         for(int i=0;i<count;i++) {
             auto r=rect(i);
@@ -150,8 +202,11 @@ public:
         centered(walking?"Space stop / Shift run":"Walk    [Space]",cx,int(walkToggle.y+4),16,hoverWalk?accent:muted);
         bool apply=menuui::button(cx-cell+10,y+cell*4-49,2*cell-20,"Select    [Enter]",menuui::Style::Primary);
         bool back=menuui::button(cx-cell+10,y+cell*4+4,2*cell-20,"Back    [Esc]");
-        if(custom) menuui::label("Saved and shared with players in your room.",x,y+cell*4+31,15,accent);
-        if(error.empty()) menuui::label("Arrows to browse     Q / E to rotate     Drop .mwc to import",x,y+cell*4+9,16,muted);
+        if(error.empty() && imported) {
+            if(menuui::button(x,y+cell*4+4,140,custom?"Roster   [Tab]":"Custom   [Tab]")) custom=!custom;
+            menuui::label("Q / E to rotate     Drop .mwc to import",x+152,y+cell*4+6,15,muted);
+            if(custom) menuui::label("Shared with your room when selected.",x+152,y+cell*4+27,15,accent);
+        } else if(error.empty()) menuui::label("Arrows to browse     Q / E to rotate     Drop .mwc to import",x,y+cell*4+9,16,muted);
         else menuui::label(error.c_str(),x,y+cell*4+9,16,{255,155,128,255});
         bool confirmed=apply || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
         if(confirmed) {

@@ -48,14 +48,19 @@ Tile getTile(int zoom,int x,int y) {
     curl_easy_setopt(c.get(),CURLOPT_URL,url.c_str());
     curl_easy_setopt(c.get(),CURLOPT_USERAGENT,"MapWalker/0.2 (C++ terrain explorer)");
     curl_easy_setopt(c.get(),CURLOPT_TIMEOUT,6L);
+    if(streamCancel) {
+        auto cancelled=+[](void*,curl_off_t,curl_off_t,curl_off_t,curl_off_t)->int {
+            return streamCancel && streamCancel->load();
+        };
+        curl_easy_setopt(c.get(),CURLOPT_NOPROGRESS,0L);
+        curl_easy_setopt(c.get(),CURLOPT_XFERINFOFUNCTION,cancelled);
+    }
     curl_easy_setopt(c.get(),CURLOPT_FAILONERROR,1L);
     curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,receiveTile);
     curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&data);
     if(curl_easy_perform(c.get())!=CURLE_OK || !decode(data,tile))
         throw runtime_error("Terrain tile unavailable");
-    error_code ec;
-    filesystem::create_directories("maps",ec);
-    ofstream(path,ios::binary)<<data;
+    cacheMapResponse(path,data);
     return tile;
 }
 

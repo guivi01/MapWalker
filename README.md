@@ -1,45 +1,322 @@
-# MapWalker 1.9.2
+# MapWalker 1.9.12
 
-[Play online](#public-plaza) · [Architecture](#how-multiplayer-works) · [Deploy the relay](#deploy-the-linux-relay) · [Publish the MSI](#build-and-publish-the-windows-client)
+MapWalker lets you walk or drive through real places, meet friends, talk while playing other PC games, and start a game of Zombie Survival. You can change it with an AI assistant even if you've never written a program. **Start with one small change on your own PC.** You can do that without a website, a cloud account, an API key or a public server.
 
-MapWalker opens in a shared, zombie-free lobby at **Catedral de La Laguna**. Press **L** anywhere or click the arcade cabinet near spawn to open the game library. **Zombie Survival** is included. Play solo or invite other visitors. The lobby remains available to everyone who stays behind.
+| I want to… | Start here |
+| --- | --- |
+| Play a copy I already have | [First walk](#first-walk) · [Controls](#playing-mapwalker) · [Vehicles](#lobby-vehicles) · [Steam and Battle.net](#installed-steam-and-battlenet-games-on-windows) |
+| Make a character | [Creator Kit and Blender](#custom-blender-characters). You can skip all the programming tools. |
+| Change the game with my favourite AI | [Get a working copy](#get-a-working-copy) → [Brief your AI](#brief-your-ai) → [Build and check](#build-and-check) → [First change](#make-your-first-change) |
+| Fix something that went wrong | [Troubleshooting](#troubleshooting) · [Save or undo a change](#save-or-undo-a-change) |
+| Work on multiplayer | [Test on one PC](#test-multiplayer-on-one-pc) · [How it works](#how-multiplayer-works) · [Run a public server](#deploy-the-linux-relay) |
+| Share my own version | [Fork and release checklist](#fork-and-release-checklist) · [Windows publishing](#build-and-publish-the-windows-client) |
+| Understand the existing game | [Project map](#project-map) · [Maps](#loading-a-map) · [Weather](#live-weather) · [Survival](#surviving-encounters) · [Graphics and data credits](#map-data) |
+
+## First walk
+
+If you have a trusted MapWalker Windows installer (a file ending in `.msi`), open it, follow Setup and launch **MapWalker** from Start. A download of the source code contains the editable project. To turn it into a playable program, [start below](#get-a-working-copy).
+
+On a normal launch MapWalker checks for updates, loads your saved home and tries to join a public plaza. **The microphone defaults to open.** Mute your headset before joining if you prefer, then press **F8** and select **Muted** or **Hold T to talk**. Nearby players can hear you, and the relay receives your map coordinates and any shared character. Use a public landmark when testing.
+
+- **W A S D** move, **Shift** runs and **V** switches camera. Press **L** for the library, **Locations** to travel or **Play solo** for survival. **Esc** backs out of menus. Close the window to quit.
+- Press **Esc** while the starting map loads to explore the offline district. This skips the map load. It does not disable every network request. For a controlled first test, use the [local preview](#run-a-local-preview).
+- To join friends on a different server, use **L → Server → Save & join**. [Read how this affects updates](#windows-updates) before switching.
+
+## Get a working copy
+
+**Already have the project folder?** Open the folder containing `CMakeLists.txt`, `main.cpp`, `assets` and `server`. This is the **project root**, the starting point for commands in this guide. Keep any unfinished work. Check `git status --short` with your assistant before changing files.
+
+**Starting from GitHub?** A repository is the project and its change history. A fork is your own copy on GitHub. A clone is a working copy on your computer.
+
+1. Open the project page you received. To publish your own changes later, use **Fork** and open your fork. For local experiments you can clone the original.
+2. Install [Git for Windows](https://git-scm.com/downloads/win). On your chosen repository page use **Code → HTTPS** and copy the address. In File Explorer open a folder where you keep projects, right-click in the folder and select **Open in Terminal**. Use PowerShell, the Windows app for typing commands. Run these lines one at a time.
+
+```powershell
+$repo = Read-Host 'Paste the HTTPS address from Code and press Enter'
+git clone $repo MapWalker
+Set-Location MapWalker
+Get-ChildItem -Name
+git status --short
+```
+
+3. Look for `CMakeLists.txt`, `AGENTS.md`, `distribution.h`, `vehicle.cpp`, `creator_kit.cpp` and `assets/AGENT.md`. If files are missing, check the selected branch and whether the author has shared their latest work. An empty `git status --short` is normal after cloning.
+4. Open this same folder in your editor or AI coding app. When you reopen PowerShell later, open it in this folder. `Get-Location` shows where you are. A ZIP download also works after **Extract All**, but has no Git history. Keep an untouched copy, or switch to a clone before following the Git steps.
+
+## Brief your AI
+
+Use any provider that can read text and help with C++ and Python. No AI account or API key is required by the game for development. The optional scenery model runs on the PC. Your coding assistant is a separate tool.
+
+- **An assistant with folder access** can inspect files, edit them and sometimes run commands. Open only this project and ask it to explain proposed changes before applying them.
+- **A chat-only assistant** needs context from you. Start with [AGENTS.md](AGENTS.md), the relevant section of this guide and the source files in the [project map](#project-map). Ask for one edit at a time with an exact file name, text to find and replacement. Save the file, run the check yourself and paste back the first error. A hosted Linux workspace cannot confirm what the Windows game looks or sounds like on your PC.
+- **Keep private data local.** Share only the files needed. Exclude `.env`, `*.key`, `installer/secrets.*`, credentials, room invites, private chat history, `maps/`, `build/` and personal character files. Review screenshots and logs for addresses, usernames and locations. A Git ignore rule does not prevent an assistant from reading a file.
+
+Copy this into a new conversation and replace the words in brackets.
+
+> I'm new to programming. Help me change MapWalker on Windows. My goal is [what the player should see or do]. I will know it works when [two observable results]. Keep [existing behaviour] working.
+>
+> Read README.md and the root AGENTS.md. If you cannot access them, ask me for the relevant text. Check the current folder, Git status and installed tools first. Explain the existing behaviour and which files control it. Give me a short plan in plain English. Preserve my other edits. Start with a working baseline and make the smallest change that meets the goal.
+>
+> Tell me which window to use for each command, what it does and what success looks like. Build the game and run the relevant checks if you can. Distinguish tests you ran from checks I still need to do. Do not upload files, spend money, change a live server, commit, push, tag or publish unless I explicitly ask. Finish with a summary I can give another assistant.
+
+## Build and check
+
+A **build** converts the editable C++ files into `MapWalker.exe`. **CMake** organises that work, the **compiler** translates the code, and **vcpkg** installs libraries the game needs. This walkthrough targets **64-bit Windows on Intel or AMD**. Keep these tools installed for future builds. Blender, Docker and installer tools can wait.
+
+### Install the tools once
+
+1. Install [Visual Studio](https://visualstudio.microsoft.com/downloads/) or its Build Tools. In Visual Studio Installer choose **Desktop development with C++**, with MSVC x64/x86 tools, a Windows SDK and C++ CMake tools. Visual Studio Code alone is an editor. This project uses C++17 and CMake 3.20 or newer.
+2. Install [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows), [CMake](https://cmake.org/download/) if needed, and [Python 3](https://www.python.org/downloads/windows/) for tests and the local relay. Choose the installers' PATH options when offered so a terminal can find the programs. Open a **new** PowerShell window in the project root.
+3. Run these checks. Expect a version for each program. If `py -3 --version` works instead of `python --version`, substitute `py -3` for `python` in the Windows commands.
+
+```powershell
+git --version
+cmake --version
+ctest --version
+python --version
+Test-Path .\CMakeLists.txt
+```
+
+The last line should say `True`. Run the following setup in the same window. **Stop at the first error.** The first installation needs internet access and may take a while. The examples use a folder named `mw-deps` in your Windows home folder, outside the repository.
+
+```powershell
+$deps = "$HOME/mw-deps"
+New-Item -ItemType Directory -Force -Path $deps
+git clone https://github.com/microsoft/vcpkg.git "$deps/vcpkg"
+& "$deps/vcpkg/bootstrap-vcpkg.bat"
+& "$deps/vcpkg/vcpkg.exe" install curl:x64-windows libpng:x64-windows libjpeg-turbo:x64-windows boost-property-tree:x64-windows pugixml:x64-windows
+```
+
+If you already have [vcpkg](https://learn.microsoft.com/en-us/vcpkg/get_started/get-started-msbuild), reuse it by adjusting the vcpkg paths. Use the dynamic `x64-windows` packages. The game needs libjpeg-turbo 3 with TurboJPEG. Keep the vcpkg folder in place after installation.
+
+Download **raylib-6.0_win64_msvc16.zip** from the [raylib 6.0 release assets](https://github.com/raysan5/raylib/releases/tag/6.0). Extract it into `mw-deps`. These three checks should all say `True`. If you have two nested raylib folders, use the folder directly containing `include` and `lib` for `$ray` in both blocks below.
+
+```powershell
+$ray = "$deps/raylib-6.0_win64_msvc16"
+Test-Path "$deps/vcpkg/scripts/buildsystems/vcpkg.cmake"
+Test-Path "$ray/include/raylib.h"
+Test-Path "$ray/lib/raylib.lib"
+```
+
+### Build the first playable copy
+
+For a **fresh project** start with local image classification switched off. This avoids downloading the extra model during setup. The game keeps its mapped and generated scenery. If this folder already has a configured `build` directory, [use the existing configuration](#rebuild-after-an-edit) unless you intend to change it.
+
+```powershell
+$deps = "$HOME/mw-deps"
+$ray = "$deps/raylib-6.0_win64_msvc16"
+cmake -S . -B build -A x64 "-DCMAKE_TOOLCHAIN_FILE=$deps/vcpkg/scripts/buildsystems/vcpkg.cmake" "-DCMAKE_PREFIX_PATH=$ray" -DVCPKG_TARGET_TRIPLET=x64-windows -DMAPWALKER_VISION=OFF
+```
+
+Look for `Build files have been written to`. This step prepares the build. Run the next block to create and test the program.
+
+### Rebuild after an edit
+
+Close the development game first. Run this block from the root after each C++ change.
+
+```powershell
+cmake --build build --config Release --target MapWalker
+ctest --test-dir build -C Release --output-on-failure
+Test-Path .\build\Release\MapWalker.exe
+```
+
+Expect `100% tests passed` and `True`. A failed build can leave yesterday's executable in place. Only test the new behaviour after a successful build. Keep the executable beside its DLLs, models and Creator Kit.
+
+### Run a local preview
+
+A **smoke test** opens a short automated preview and saves pictures. Run it in a spare folder so it won't overwrite your images. This menu preview needs working graphics and skips the normal public lobby and update check.
+
+```powershell
+$game = (Resolve-Path .\build\Release\MapWalker.exe).Path
+New-Item -ItemType Directory -Force -Path .\build\preview
+Push-Location .\build\preview
+try { & $game --smoke menus-small } finally { Pop-Location }
+Get-ChildItem .\build\preview\*.png
+```
+
+Open `build/preview/library.png` and `server.png`. The smallest menu should be readable at 800 × 600. To play the development build, run `.\build\Release\MapWalker.exe` from the root. The Start menu shortcut launches the installed copy. Choose **Later** if an update is offered while testing. To keep multiplayer and update checks on your PC, [start a local relay](#test-multiplayer-on-one-pc) first. Real map, weather and imagery requests are separate.
+
+For the full Windows scenery build and MSI packaging, run `cmake -S . -B build -DMAPWALKER_VISION=ON` after configuring once, then rebuild and retest. See [local vision](#building-with-local-vision) for downloads and offline options. Other desktops with the dependencies installed can try `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release` and `cmake --build build`. The tested path here is Windows x64.
+
+## Make your first change
+
+Try a change you can see in one screenshot. Start on a clean clone and run `git switch -c clearer-server-button` to create a **branch**, a named line of work you can compare with the original. If you already have changes, ask the assistant to identify them first. Creating a branch carries those edits along.
+
+> In the library, change the button text “Server” to “Game server”. Leave the button's position, click behaviour, saved address, networking and other labels unchanged. Find the button in RoomMenu in main.cpp. Show me the proposed difference. After applying it, rebuild, run CTest and capture the menus-small preview. Check at 800 × 600 that the new text fits and the adjacent buttons are readable. Tell me how to undo just this edit.
+
+1. Compare `library.png` before and after. Keep a copy of the first picture under another name. The new label should fit in the same button.
+2. Launch the built game. Press **L**, open the renamed button, then **Esc**. Confirm you return to the library and your server hasn't changed. A still picture alone can't check a click.
+3. Run `git diff -- main.cpp`. Expect one label to change. Ask about any other difference before keeping it. This is an exercise, so you can change the text back and rebuild.
+
+For a bug, give your assistant a report it can use to repeat the problem.
+
+> I ran [installed or build/Release copy, version] on [Windows version]. Starting in [offline, public, private or survival], I pressed [exact steps]. I expected [result] but saw [result]. It happened [how often] in [camera view]. Here is the first error or a cropped screenshot. Reproduce it locally, explain the cause and add a check for it. Keep the other modes working.
+
+## Project map
+
+[AGENTS.md](AGENTS.md) describes how to preserve the game while editing it. [assets/AGENT.md](assets/AGENT.md) is a different file for Blender creators. Give an assistant the guide that matches your goal. A `.cpp` file usually contains the working code, a `.h` file describes shared parts and sometimes contains code too. `main.cpp` connects the different parts.
+
+| What you want to change | Where to look first | Check afterwards |
+| --- | --- | --- |
+| Menus, keyboard shortcuts, saved choices | [main.cpp](main.cpp), [menu_ui.h](menu_ui.h), [survivor_picker.h](survivor_picker.h) | Small screen, mouse, keyboard, Back, Esc and relaunch |
+| Travel, map loading, slopes, buildings | [world.cpp](world.cpp), [streaming.cpp](streaming.cpp), [terrain.cpp](terrain.cpp), [architecture.cpp](architecture.cpp) | `python test_download.py build/Release/MapWalker.exe`, cross a section boundary both ways in both views |
+| Weather, snow, lighting, scenery | [weather.cpp](weather.cpp), [lighting.cpp](lighting.cpp), [vision.cpp](vision.cpp), [facades.cpp](facades.cpp) | `--smoke snow`, `--check-lighting` and [graphics checks](#graphics-and-performance-checks) |
+| Driving, bikes and player movement | [vehicle.cpp](vehicle.cpp), [character.cpp](character.cpp), [main.cpp](main.cpp) | `--smoke vehicles`, enter and leave each vehicle, check another player's view |
+| Blender character import and sharing | [creator_kit.cpp](creator_kit.cpp), [export_character.py](assets/export_character.py), [character.cpp](character.cpp) | [Export and import](#custom-blender-characters), cancel, confirm, restart, test a late join |
+| Lobby, voice and parties | [online.cpp](online.cpp), [voice.cpp](voice.cpp), [relay.cpp](relay.cpp), [relay.py](server/relay.py) | [Local multiplayer](#test-multiplayer-on-one-pc), mute, travel and return from survival |
+| Library, Steam and Battle.net | [game_library.h](game_library.h), [steam_library.cpp](steam_library.cpp), [steam_menu.h](steam_menu.h) | `--check-games` and `python assets/test_steam.py build/Release/MapWalker.exe`. Test launching separately with a game you own. |
+| Survival, enemies and equipment | [encounter.cpp](encounter.cpp), [zombies.cpp](zombies.cpp), [online.cpp](online.cpp) | Solo and co-op, shared pickups, waves and return to a peaceful lobby |
+| Build, server defaults and updates | [CMakeLists.txt](CMakeLists.txt), [distribution.h](distribution.h), [update.cpp](update.cpp), [installer](installer/README.md) | Rebuild, check [the signed feed](#fork-and-release-checklist) and test a clean install separately |
+
+An option beginning with `--` goes after the program name, for example `.\build\Release\MapWalker.exe --check-games`. Use the preview folder for commands that create images. The map download test deliberately simulates some 404, 503 and 504 responses. Check `$LASTEXITCODE` immediately afterwards. Zero means success.
+
+## Test multiplayer on one PC
+
+The **client** is the game on each computer. The **relay** is a small program that passes messages between them. The host player's game runs survival. The relay has no graphics or map collection. You can test it with two PowerShell windows in the project root using Python 3.12 and the standard library.
+
+**Window 1** checks the relay, then starts it. Expect `OK` from the tests and a listening message. Leave this window running.
+
+```powershell
+python -B server/test_relay.py
+python -B server/relay.py
+```
+
+**Window 2** checks the client. The address `127.0.0.1` means this computer only. The number `8787` identifies the listening program. This is the only address where MapWalker accepts plain HTTP.
+
+```powershell
+.\build\Release\MapWalker.exe --test-online
+$LASTEXITCODE
+```
+
+Look for the checks marked `passed` and a final `0`. To include a custom model, first [export a test character](#custom-blender-characters), then run `.\build\Release\MapWalker.exe --test-online build/Flux.mwc`. To exercise two game windows, use [test_clients.py](server/test_clients.py) from a scratch directory with the absolute path to the executable. Automatic checks do not confirm that your physical headset works.
+
+For a manual session, run the following in **Window 2**. This environment variable is a temporary setting inherited by programs launched from that terminal. It overrides the saved server for multiplayer and updates. The Python relay alone has no download feed. The game can still request real-world data.
+
+```powershell
+$env:MAPWALKER_SERVER = 'http://127.0.0.1:8787'
+.\build\Release\MapWalker.exe
+```
+
+To join twice, repeat those two lines in a third window. Use headphones or mute one client. Have one create a private room, copy its invite and join from the other. Check both players can move, see each other, leave and rejoin. Close the game windows and their test terminals to discard the override. Press **Ctrl+C** in Window 1 to stop the relay. A friend on a different PC needs a reachable HTTPS server. Never give them the loopback address.
+
+## Save or undo a change
+
+Git records **commits**, named snapshots on your computer. A **push** sends commits to a remote repository. A **tag** names a particular commit. Publishing a playable installer or restarting a server is a separate action.
+
+For the single-file exercise, inspect the changes and select the file only if all its edits belong to this task.
+
+```powershell
+git status --short
+git diff
+git diff --check
+git add -- main.cpp
+git diff --cached
+```
+
+Read the staged difference. If it looks right, `git commit -m "Clarify the game server button"` saves it locally. If Git needs an author, configure `git config user.name "Your chosen name"` and `git config user.email "Your chosen address"` for this repository. These appear in commits. Use a no-reply email address from your Git hosting service if you prefer.
+
+- **Before committing**, `git restore --staged -- main.cpp` removes the file from the proposed snapshot and keeps your work. For the example, change the label back in the editor. Ask for a reverse edit if the same file contains other work.
+- **After committing**, use `git log -5 --oneline` to identify the change. With a clean working copy, `git revert COMMIT_ID` makes a new commit undoing that one. Replace `COMMIT_ID` with the actual short ID. Stop and ask for help if Git reports a conflict. Rebuild and repeat the checks.
+- **To share source**, check `git remote -v` privately and confirm `origin` is your own intended repository. If you used the example branch, `git push -u origin clearer-server-button` uploads its commits. Review on GitHub before merging. Untracked files marked `??` are absent from a clone until you add and commit them. Review new source files and assets individually. Avoid bulk staging, forced pushes, hard resets and commands that delete untracked files.
+
+**To continue in another AI chat**, paste the following request before leaving the current one. Save its answer privately alongside your notes.
+
+> Write a handover for someone who cannot see this conversation. Include the goal, current branch and last commit, changed and untracked files, which edits were already present, decisions, exact build and test commands, observed results, unresolved issues and the next small step. Exclude private paths, credentials, server access details and personal locations. State whether anything was committed, pushed or deployed.
+
+## Troubleshooting
+
+| What you see | First thing to try |
+| --- | --- |
+| A command is unknown, or CMake cannot find a compiler | Open a new terminal after installing tools. Check the versions above. In Visual Studio Installer verify the C++ workload and Windows SDK. Try Developer PowerShell for Visual Studio. |
+| CMake cannot find a library or the toolchain | Check the three paths in [setup](#install-the-tools-once) and run `& "$deps/vcpkg/vcpkg.exe" list`. Check that the packages say `x64-windows`. |
+| Wrong generator, moved folder or stale build paths | Configure into `build/second-try` instead of `build`. Use that new folder in every subsequent build, test and executable path. Leave the old folder intact until the replacement works. |
+| A model download fails | Use `-DMAPWALKER_VISION=OFF` for development. For production, solve the network or file issue and keep the hash checks enabled. |
+| Build cannot write the EXE or changes seem missing | Close running development copies, rebuild and check the first error. Start the exact EXE you just built. Keep the files beside it together. |
+| The game starts offline or a search fails | Check the [offline district](#loading-a-map) first. A working relay does not guarantee the third-party map or weather services are available. Run the local download test before changing code. |
+| Wrong server, missing update or private room not found | Check the saved address, the terminal override and the full invite. Match client versions. A relay can work without an update feed. See [Windows updates](#windows-updates). |
+| Port 8787 is already in use | Check for a relay you started in another terminal. Stop that instance with Ctrl+C before running the update feed test. |
+| No audio or no other players | Start with **F8 → Test mic** and **Test speakers**. Verify the same room, location, microphone mode and [voice range](#proximity-voice-on-windows). |
+
+**Protect saves while experimenting.** The installed game and development build can share preferences. Close both before copying files. In File Explorer enter `%LOCALAPPDATA%` and back up the relevant `MapWalker-` files to a private folder. The suffixes are `character.dat`, `plaza.txt`, `lobby.txt`, `server.txt`, `voice.txt` and `steam.txt`. To restore a choice, copy its backup back while the game is closed. Keep your editable Blender projects separately. The `maps/` cache in the working directory may reveal searched locations.
+
+If you get stuck, tell your assistant which step failed, the command, the first error and what you already tried. Ask for a diagnosis before reinstalling tools or clearing files.
+
+## Fork and release checklist
+
+Choose how far you want to go. Each row adds work only if you need it.
+
+| Goal | What you need |
+| --- | --- |
+| Experiment on one computer | A successful local build and a test branch |
+| Invite others to review code | A reviewed commit in your own repository and a link to the branch |
+| Play privately with friends | Matching builds and a private invite on a shared relay. You can use the existing public service. |
+| Operate your own community | A domain and a [public HTTPS relay](#deploy-the-linux-relay). Players choose it under **L → Server**. |
+| Publish independent game updates | Your own build identity, Windows installer, signing key and download service. Follow [Publishing an independent fork](installer/README.md#publishing-an-independent-fork). |
+
+Before sharing a repository, review its history and files for credentials, private data, machine-specific paths and missing assets. Check permissions for code, artwork, data and third-party services. Preserve attribution and include the relevant notices. Test a new clone in a separate folder so ignored local files cannot hide missing dependencies. **A GitHub release alone does not update installed games.**
+
+An independent build needs a **one-time manual installation** from a trusted source. Set the project's default server and public verification key in [distribution.h](distribution.h). Keep the private signing key on your signing machine. Give the fork its own installer identity before distributing it so it cannot accidentally replace the original game. Review shared settings paths if both editions will run on the same PC. Selecting a server changes where a client looks for updates. It does not grant trust to a new signing key.
+
+Before a public rollout, test an upgrade on a separate Windows account or VM with the previous fork build installed. Check **Later**, verify the source shown, install the next version, reopen and check saved choices, lobby, voice and a private match. Keep the previous working code, installer and server configuration. If an update fails, pause distribution and investigate. A corrected client needs a higher version to reach players who already upgraded.
+
+## Playing MapWalker
+
+On first launch MapWalker tries to open a shared, zombie-free lobby at **Catedral de La Laguna**. Press **L** anywhere or click the arcade cabinet near spawn to open the game library. **Zombie Survival** is included. Play solo or invite other visitors. The lobby remains available to everyone who stays behind.
 
 In the default overhead view, your character faces the mouse cursor while you move independently. **W** moves up the screen, **A** left, **S** down and **D** right, even when you rotate the camera. Hold **Shift** to run. In Zombie Survival, **left-click** to attack. The green dot turns red over a zombie, even outside attack range.
 
 Press **V** during play to switch to first person. Move the mouse to turn and look up or down. **W/S** move forward and back, **A/D** strafe, and **Shift** runs. Aim with the centre crosshair and left-click to attack. You can move while firing. **F** collects supplies and **1–9** select weapons. **Esc** or **M** opens the menu and releases the mouse. Press **V** again to restore the previous overhead angle and zoom.
 
-In overhead view, rotate with Q/E and zoom with the wheel. Press C to toggle a close-up of Flux. Use Q/E to see the outfit from different angles. The clock above the radar follows local time when live daylight data is available. Press either bracket key to switch to manual time and F9 to return to local time. The offline clock starts at 09:00. In manual or offline mode one real second advances one game minute during active play. Tap `[` to rewind 15 minutes or `]` to advance 15 minutes. Hold either key to move three game hours per second after a short delay. The accelerated clock pauses in the menu, while the game is unfocused and after victory or defeat. Changing the time affects lighting and leaves combat speed unchanged. Press M to open the menu and Escape to toggle it. Close the window to quit. Closing the game waits for pending requests. A map request can take 40 seconds, plus one lighter retry after HTTP 502 or 504.
+In overhead view, rotate with Q/E and zoom with the wheel. Press C to toggle a close-up of Flux. Use Q/E to see the outfit from different angles. The clock above the radar follows local time when live daylight data is available. Press either bracket key to switch to manual time and F9 to return to local time. The offline clock starts at 09:00. In manual or offline mode one real second advances one game minute during active play. Tap `[` to rewind 15 minutes or `]` to advance 15 minutes. Hold either key to move three game hours per second after a short delay. The accelerated clock pauses in the menu, while the game is unfocused and after victory or defeat. Changing the time affects lighting and leaves combat speed unchanged. Press M to open the menu and Escape to toggle it. Close the window to quit. Closing the game waits for pending requests. A map request can take 40 seconds, plus one lighter retry after a temporary network failure or incomplete response.
 
 In third person, foreground buildings automatically disappear when they block the area around your character. Zooming out widens the clear area to a maximum of six metres on each side. Slate-grey footprints mark the ground where hidden buildings still block movement. Walkable passages stay clear. Hidden buildings still block shots and cast shadows. Run `MapWalker --smoke alley` to preview the effect in a narrow gap.
 
-## Installed Steam games on Windows
+## Lobby vehicles
 
-Press **L**, then **Steam games**. Search by title, scroll between pages or choose **Favourites** or **Recent**. Select a card and choose **Play on Steam**. Steam handles account access, updates and launch prompts. Refresh after installing or removing games.
+In a local, public or private social lobby, stand on open ground and press **1** for a compact hatchback or **2** for a vintage trail bike. You start in the vehicle. If the area is too narrow, move into the street and try again.
 
-MapWalker reads local Steam manifests across library folders and uses cached covers when available. Installed titles can include tools and games associated with another account. The list, covers and launch history stay on your PC. Favourites and recent launch requests are saved in `%LOCALAPPDATA%\MapWalker-steam.txt`.
+| Control | Action |
+| --- | --- |
+| W / S | Accelerate or brake and reverse |
+| A / D | Steer left or right |
+| Space | Brake to a stop |
+| F | Park and get out, or get back in beside your parked vehicle |
+| V | Switch between close and wide driving views |
+| Q / E and mouse wheel | Orbit and zoom |
+
+Each player has one personal vehicle. Selecting another replaces the parked one. Lobby players see occupied vehicles. Parked vehicles stay local and clear on location or mode changes. The map streams as you drive. If terrain ahead has not loaded, stop at the boundary until it is available. Leaving the vehicle restores your walking view. Zombie Survival keeps its weapon controls and remains on foot.
+
+Use `MapWalker --smoke vehicles` in a scratch folder to inspect the models and rider pose.
+
+## Installed Steam and Battle.net games on Windows
+
+Press **L**, then **PC games**. Filter by Steam or Battle.net, search by title, scroll between pages or choose **Favourites** or **Recent**. Select a card and choose **Play on Steam** or **Play on Battle.net**. The selected launcher handles account access, updates and launch prompts. Refresh after installing or removing games.
+
+MapWalker reads local Steam manifests across library folders and uses cached covers when available. For Battle.net it checks Windows installation records and local game files. Only recognised product codes are offered. Installed titles can include tools and games associated with another account. The list, covers and launch history stay on your PC. Favourites and recent launch requests are saved in `%LOCALAPPDATA%\MapWalker-steam.txt`.
 
 **Talk while playing**
 
-1. In a public lobby, open **Steam games** and select **Invite lobby to voice**. Anyone in the lobby can join. Other players on v1.9.0 or later press **L** and choose **Join P1 voice party** (the player number varies).
+1. In a public lobby, open **PC games** and select **Invite lobby to voice**. Anyone in the lobby can join. Other players on v1.9.0 or later press **L** and choose **Join P1 voice party** (the player number varies).
 2. Each player launches their own game. Join the same match using the game's own multiplayer controls. A voice invitation never starts another player's game.
-3. Hold **F10** in the Steam library or while MapWalker is minimised to talk. Release it to stop. **F8** in MapWalker opens sound settings. Mic mute still applies. Public proximity chat is disabled while playing externally. In a private social lobby, the usual 25 metre range applies.
-4. MapWalker stops rendering while minimised. It restores when Steam reports the game has stopped. Use the taskbar to return manually if launch is cancelled or exit detection is unavailable. The host can choose **End voice party**.
+3. **Open mic** keeps transmitting while MapWalker is minimised for Steam or Battle.net, including while waiting for the game to open. With **Hold T to talk** selected, hold **F10** in PC games and during external play. Press **F8** in MapWalker to change modes or mute yourself. Public proximity chat is disabled while playing externally. In a private social lobby, the usual 25 metre range applies.
+4. MapWalker stops rendering while minimised. It restores when Steam reports the game has stopped. For Battle.net, return using the taskbar. You can also return manually if launch is cancelled or exit detection is unavailable. The host can choose **End voice party**.
 
-For a local scan without launching anything, run `MapWalker.exe --check-steam`. Run `python assets/test_steam.py build/Release/MapWalker.exe` for synthetic multi-drive tests.
+For a local scan without launching anything, run `MapWalker.exe --check-games` for both launchers or `MapWalker.exe --check-steam` for Steam alone. Run `python assets/test_steam.py build/Release/MapWalker.exe` for synthetic multi-drive tests.
 
 ## Windows updates
 
-Install 1.9.2 manually if you have a version older than 1.6.0. While the starting map loads, MapWalker checks `https://mapwalker.guivi.one/downloads/latest.txt` in the background, even with a custom multiplayer relay. If a newer release is available, MapWalker asks before joining the lobby. Choose **Download & install** to start the download or **Later** (Esc) to continue and check again on the next launch. On v1.9.0, open **L** then **Locations** to see the update prompt. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
+Install 1.9.12 manually if you have a version older than 1.6.0. While the starting map loads, MapWalker checks `/downloads/latest.txt` on the startup multiplayer server (default `https://mapwalker.guivi.one`). It downloads the installer from that same server. The prompt shows the source. A missing or invalid feed skips the update without switching servers. If a newer release is available, MapWalker asks before joining the lobby. Choose **Download & install** to start the download or **Later** (Esc) to continue and check again on the next launch. On v1.9.0, open **L** then **Locations** to see the update prompt. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
 
 ## Public plaza
 
 MapWalker loads your public home and joins automatically. No invite or account is required. Each four-person plaza groups players who chose the same map centre on the same relay. Full plazas get another instance. Press **Esc** during startup loading for a local district. If the relay is unavailable, the local lobby still supports the library and solo play.
 
-**Change your public home.** Press **L**, choose **Locations**, and select a preset, search result or coordinates. Choosing Locations leaves the current plaza. You enter the selected district locally as soon as it loads. Press **L** and choose **Play solo** to start Zombie Survival there. To make it your public home, reopen **L** then **Locations** and choose **Save current map and join**. **Reset to La Laguna** restores the original home. The Windows preference is stored in `%LOCALAPPDATA%\MapWalker-plaza.txt`. Your selected map centre is sent to the relay when joining. Private lobby preferences are separate.
+**Travel together or independently.** In a public lobby press **L**. In a private social lobby press **M**. Choose **Locations** and select a preset, search result or coordinates. You keep your seat, invitations and saved home. Other players stay on their maps. Choose the same destination to meet and use proximity voice within 25 metres. Party voice works across destinations. Your destination coordinates are shared with the relay and room members. **Lobby map** returns you to the original meeting point. Cancelling or failing to load keeps the previous map.
 
-**Play together.** Press **L** or **M** to open the library and choose **Invite lobby to play**. Other visitors select **Join player 1**, for example, to join that player's party. The organizer chooses **Start survival** when everyone has joined. The game starts in the lobby district. Press **M** during the game to return to the public lobby. Leaving as party leader closes the match. Players rejoin the available public lobby at their saved location. They may enter different instances if one is full.
+**Change your public home.** Travelling does not change where MapWalker starts. Press **L** and choose **Play solo** to start Zombie Survival there. To make it your public home, reopen **L** then **Locations** and choose **Save current map and join**. **Reset to La Laguna** restores the original home. The Windows preference is stored in `%LOCALAPPDATA%\MapWalker-plaza.txt`. Your selected map centre is sent to the relay when joining. Private lobby preferences are separate.
 
-**Talk.** Hold **T** for proximity voice within 25 metres. The organizer switches to party voice when the first player joins. Party members can talk in the waiting room, library and game regardless of distance. Release and press **T** again when changing voice channels. A muted microphone stays muted. Public sessions use push-to-talk even if your private setting is open mic. Use **F8** to test devices. Your selected .mwc file is shared with everyone in your public lobby and any party you join.
+**Play together.** Press **L** or **M** to open the library and choose **Invite lobby to play**. Other visitors select **Join player 1**, for example, to join that player's party. The organizer chooses **Start survival** when everyone has joined. The game starts on the organizer's map, including after travel. Press **M** during the game to return to the public lobby. Leaving as party leader closes the match. Players rejoin the available public lobby at their saved location. They may enter different instances if one is full.
+
+**Talk.** Open mic is the default. Players within 25 metres can hear you in the public lobby. The organizer switches to party voice when the first player joins. Party members can talk in the waiting room, library and game regardless of distance. If you choose push-to-talk, release and press **T** again after switching channels. A muted microphone stays muted. Use **F8** to test devices. Your selected .mwc file is shared with everyone in your public lobby and any party you join.
 
 Use the [updated relay](server/README.md#upgrading-an-existing-relay-for-the-public-plaza). Anyone in a plaza can hear nearby speech and join an advertised party. Use private invites for friends.
 
@@ -49,24 +326,24 @@ Press **L** and choose **Private rooms**, then **Create social lobby**. Opening 
 
 The first private lobby opens at **Catedral de La Laguna**. To change your default, load a district, press **M**, open **Private rooms** and select **Use current map**. **Reset to La Laguna** restores the cathedral. The preference is stored in `%LOCALAPPDATA%\MapWalker-lobby.txt` on Windows. Joining someone else's room uses their map without changing yours. The saved preference is a location. Each new room has its own invite.
 
-Walk around with **WASD**, switch views with **V**, and hold **T** to talk with nearby players using the default voice settings. **F8** opens sound controls. The lobby has no zombies, weapons, pickups or combat. Press **M** to reopen the room menu. The host can choose **Start zombie survival here** and later **End match and return to social lobby**. Switching resets the match and moves everyone to the spawn area in the same district. The invite stays valid until the host closes the room.
+Walk around with **WASD**, switch views with **V**, and speak hands-free with nearby players by default. **F8** opens sound controls. The lobby has no zombies, weapons, pickups or combat. Press **M** to reopen the room menu. The host can choose **Start zombie survival here** and later **End match and return to social lobby**. Switching resets the match and moves everyone to the spawn area in the same district. The invite stays valid until the host closes the room.
 
 ## Online co-op
 
-Use matching MapWalker 1.9.2 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
+Use matching MapWalker 1.9.12 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
 
 1. Choose a character. The host chooses a location, then presses **M** and selects **Private rooms**. The default host location is Catedral de La Laguna. Choose Offline district for a match without geographic data.
-2. The host clicks **Create survival game**, then **Copy invite**. This starts a fresh team game on the current district and shares its location with the relay and guests. The default relay is `mapwalker.guivi.one`. Change **Relay server** or set `MAPWALKER_SERVER` to use another relay.
+2. The host clicks **Create survival game**, then **Copy invite**. This starts a fresh team game on the current district and shares its location with the relay and guests. The default relay is `mapwalker.guivi.one`. Edit **Relay server** for this session or use **L** > **Server** to save a different default.
 3. Friends paste the full invite into the **Join a friend** field and click **Join room**. A ten-character code alone works when both players use the same relay.
 4. Once the lobby shows everyone ready, the host selects **Start match**. Up to four survivors share team HP, weapon unlocks, ammunition, supplies and zombie waves. The host controls time and can press **R** to restart after defeat or victory.
 
-The match stays within one 500 m district. Press **M** to return to the room, copy the invite or leave. The match continues while the menu is open. The host must stay connected. Leaving returns you to a local lobby. Public visitors can form groups through the separate plaza.
+You can walk beyond the starting district together or split up. Players joining a match in progress start near the host. Press **M** to return to the room, copy the invite or leave. The match continues while the menu is open. The host must stay connected. Leaving returns you to a local lobby. Public visitors can form groups through the separate plaza.
 
 ## Proximity voice on Windows
 
-Hold **T** in a social lobby or co-op match to speak. Nearby players hear full volume within
+Open mic transmits without a key in MapWalker lobbies and co-op games by default. Saved microphone choices are preserved. Select **Hold T to talk** in **F8** sound settings for push-to-talk. Nearby players hear full volume within
 two metres. Voices get quieter as you move apart and fall silent at 25 metres.
-The HUD shows your mic status. The library and party menus support push-to-talk. Sound settings and loss of game focus pause transmission.
+The HUD shows your mic status. The public library and party menus also use your selected microphone mode. PC games use the same mode, with **F10** for push-to-talk. Sound settings pause transmission. Losing focus pauses it outside an active external game session.
 
 Open **Sound** from the map or room menu, or press **F8**. Use the arrows to
 choose a microphone and speakers. Speak while adjusting input gain and watch
@@ -81,6 +358,10 @@ Both players need voice-capable clients and a [voice relay](server/README.md).
 The relay can read audio. Public lobbies and private invite rooms use proximity voice. Library parties use group voice. Use a trusted relay.
 
 ## How multiplayer works
+
+To [host your own relay](server/README.md#public-deployment), deploy the `server/` directory. Each player can press **L**, choose **Server**, enter the same HTTPS hostname (for example `play.example.org` or `play.example.org:8443`) and select **Save & join**. This checks the relay before saving the choice and joining its public lobby. End any active party first. Choose **Use default** then **Save & join** to return to `mapwalker.guivi.one`.
+
+On startup, a nonempty `MAPWALKER_SERVER` environment variable takes precedence over the saved hostname in `%LOCALAPPDATA%\MapWalker-server.txt` (under `$HOME` on other platforms). Private invites don't change that file. A failed connection leaves you offline. The next startup uses this same selection for Windows updates. Changing servers preserves the installed build's trusted signing key. For independent releases, see [publishing a fork](installer/README.md#publishing-an-independent-fork).
 
 The host's Windows game runs the match. The Ubuntu VM on Oracle Cloud runs a Python relay and Caddy in Docker Compose. The VM needs no game assets, graphics hardware or database. The one.com DNS A record for `mapwalker.guivi.one` points to the VM's public IPv4 address. Players make outbound HTTPS requests, so nobody needs to forward ports at home.
 
@@ -126,48 +407,53 @@ Each ticket includes the ten-character room code, a seat number and a private 32
 
 ## Deploy the Linux relay
 
-The current installation uses Ubuntu 24.04 on an Oracle AMD E2 Micro VM. The following steps reproduce it on a fresh VM. For an existing installation, see [Updating the relay](#updating-the-relay).
+You can skip this whole section for local development and ordinary play. A **VPS** or **VM** is a rented computer that stays online. A **domain** gives it a memorable address. **DNS** points the name at the computer. **SSH** lets you type commands on it, and **SCP** copies files. **Docker Compose** runs the Python relay and Caddy. Caddy handles HTTPS and sends game traffic to the relay.
 
-1. Use a public subnet with a public IPv4 address and a `0.0.0.0/0` route to the internet gateway. Allow inbound TCP 80 and 443 for Caddy. Limit SSH on TCP 22 to the administrator's public IP where possible. Keep 8787 private.
-2. In one.com DNS, point the `mapwalker` A record at that public IP. Check it with `nslookup mapwalker.guivi.one`. Update DNS if the VM address changes.
-3. From the repository root in Windows PowerShell, set the variables below for your VM. Use the actual path to your private key. Keep the key outside the repository. Verify the SSH host fingerprint on first connection.
+**Use a fresh Ubuntu 24.04 server you control.** A domain, server and traffic may cost money. Decide who pays, maintains backups and handles outages before creating them. For a running service, go to [Updating the relay](#updating-the-relay). The fresh installation steps can overwrite an existing configuration.
+
+1. In your hosting provider's dashboard create an Ubuntu 24.04 x64 VM with a public IPv4 address. Note its IP, login username and the provider's SSH host fingerprint. Use the provider's SSH key setup. If you need a new pair, run `ssh-keygen -t ed25519 -f "$HOME/.ssh/mapwalker"` on Windows with an existing `.ssh` directory and a new filename. Choose a passphrase. Give the provider only the `.pub` file. Keep the other file private. Use `$HOME/.ssh/mapwalker` as the key path below if you made this pair.
+2. In the provider's network settings and Ubuntu's firewall, allow incoming TCP 80 and 443 for web traffic. Restrict SSH on TCP 22 to your administrator IP where possible. Keep 8787 private. Confirm SSH access before tightening rules. Check the public subnet has a route to the internet.
+3. At your DNS provider create an **A record** for a name like `play` pointing at the VM's IPv4 address. Replace `play.example.org` throughout with the real hostname. Run `nslookup play.example.org` in Windows and check the IP matches. Remove any incorrect IPv6 record for that hostname or configure IPv6 correctly.
+4. Open PowerShell in the project root. Check `ssh -V` and `Get-Command scp`. If missing, install the Windows OpenSSH Client optional feature. Substitute your username, domain and private key path below. Compare the host fingerprint with the provider's record before accepting the first connection. If you cannot verify it, stop and ask the provider.
 
 ```powershell
-$Target = 'ubuntu@mapwalker.guivi.one'
-$Key = "$HOME\.ssh\mapwalker.key"
+$Target = 'ubuntu@play.example.org'
+$Key = "$HOME/.ssh/mapwalker"
 ssh -i $Key $Target 'mkdir -p ~/mapwalker'
 scp -i $Key server/relay.py server/Dockerfile server/Caddyfile server/compose.yaml server/test_relay.py "$($Target):mapwalker/"
 ssh -i $Key $Target
 ```
 
-Run these commands in the Ubuntu session. Replace the domain if hosting your own relay.
+The final SSH command opens a terminal on the remote computer. Run the following block there. It uses Ubuntu packages on a fresh VM. If Docker is already installed, check `sudo docker compose version` first and skip installation when it works. Avoid mixing package sources. The [Docker Ubuntu guide](https://docs.docker.com/engine/install/ubuntu/) describes an alternative installation.
 
 ```bash
 sudo apt update
-sudo apt install -y docker.io docker-compose-v2
+sudo apt install -y python3 docker.io docker-compose-v2
 sudo systemctl enable --now docker
 cd ~/mapwalker
 python3 -B test_relay.py
-printf 'MAPWALKER_DOMAIN=%s\n' mapwalker.guivi.one > .env
+printf 'MAPWALKER_DOMAIN=%s\n' play.example.org > .env
 sudo docker compose config --quiet
 sudo docker compose up --build -d
 sudo docker compose ps
 sudo docker compose logs --tail=30 https relay
 ```
 
+Expect the tests to say `OK` and both services to show as running. Use `exit` to return to Windows. To inspect problems later, reconnect with `ssh -i $Key $Target`, run `cd ~/mapwalker` and repeat the last two commands.
+
 Caddy requests and renews the HTTPS certificate. Keep its named volumes across deployments. If certificate validation times out, check DNS, the subnet's security list and the internet gateway. Both containers can be running while public access is blocked.
 
 From Windows, verify the public relay with an intentionally invalid room code.
 
 ```powershell
-curl.exe -i --data-binary '0000000000' https://mapwalker.guivi.one/v1/join
+curl.exe -i --data-binary '0000000000' https://play.example.org/v1/join
 ```
 
-Expect HTTP 404 with an empty body and the `X-MapWalker-Relay: 1.8.0` response header. For an end-to-end check, create a private room, join from a second client and start a match. See [relay checks](server/README.md#checks) for local automated tests.
+Expect HTTP 404 with an empty body and the `X-MapWalker-Relay: 1.8.0` response header. The relay version is separate from the game version. In **L → Server**, enter your domain and choose **Save & join**. For an end-to-end check, create a private room, join from a second client and start a match. See [relay checks](server/README.md#checks) for local automated tests.
 
 ### Updating the relay
 
-Schedule relay restarts between matches. For character sharing, merge the separate
+Back up the running configuration, relay files and downloads privately. Note the known working revision. Schedule relay restarts between matches. For character sharing, merge the separate
 `/v1/character` proxy route (65588 bytes) and the relay memory and process limits
 from [compose.yaml](server/compose.yaml) before rebuilding. See the
 [relay upgrade notes](server/README.md) for capacity and verification. For the voice upgrade, first merge
@@ -179,45 +465,86 @@ scp -i $Key server/relay.py server/Dockerfile server/test_relay.py "$($Target):m
 ssh -i $Key $Target 'cd ~/mapwalker && python3 -B test_relay.py && sudo docker compose up -d --build --no-deps relay && sudo docker compose ps'
 ```
 
-Preserve `.env`, `downloads/` and `compose.override.yaml`. Merge any proxy changes into the deployed `Caddyfile` so the download route survives. Publishing a client alone requires no relay rebuild.
+Preserve `.env`, `downloads/` and `compose.override.yaml`. Merge any proxy changes into the deployed `Caddyfile` so the download route survives. Publishing a client alone requires no relay rebuild. If a relay-only change fails, restore the backed-up relay files, repeat the relay tests and rebuild just that service. Check the HTTP probe and join a room again.
 
 ## Build and publish the Windows client
 
-Follow the [Windows build prerequisites](installer/README.md#rebuild). From the repository root in PowerShell 7, use the same `$Key` and `$Target` as above. The publisher requires a trusted SSH host entry and a remote user with noninteractive sudo access to Docker.
+This procedure is for an authorised release maintainer. For your own edition first follow the [fork setup](installer/README.md#publishing-an-independent-fork), including its custom signing key name. For a local test installer stop after Build. The next step contacts the remote server even with `-CheckOnly`. The final step changes the public download.
+
+### Prepare the installer tools
+
+Follow the [Windows build prerequisites](installer/README.md#rebuild). If you have only built the local preview, enable vision and rebuild first. **WiX** creates the Windows installer. **NuGet** supplies its tools. If you already have the two files checked below, skip the restore. Otherwise install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and open PowerShell 7 in the project root. Paste this whole block together. The small project under `build` only downloads the two tools.
 
 ```powershell
-$Version = '1.9.2'
+@'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <PackageDownload Include="WixToolset.Sdk" Version="[6.0.1]" />
+    <PackageDownload Include="WixToolset.UI.wixext" Version="[6.0.0]" />
+  </ItemGroup>
+</Project>
+'@ | Set-Content -Encoding utf8 .\build\wix-tools.csproj
+dotnet restore .\build\wix-tools.csproj
+Test-Path "$HOME/.nuget/packages/wixtoolset.sdk/6.0.1/tools/net472/x64/wix.exe"
+Test-Path "$HOME/.nuget/packages/wixtoolset.ui.wixext/6.0.0/wixext6/WixToolset.UI.wixext.dll"
+```
+
+Expect both paths to return `True`. If your NuGet cache is elsewhere, check that location and pass its path with `-Packages` to Build.ps1.
+
+### Create a local installer
+
+The sample shows this checkout’s version. Set a new version in `version.h` before publishing and update the example to match. Building again with the same version replaces the local MSI for that version. Keep published packages and manifests in a separate archive.
+
+```powershell
+$Version = '1.9.12'
 ./installer/Build.ps1 -Version $Version
+```
+
+### Publish to your server
+
+The publisher requires a trusted SSH host entry and a remote user with noninteractive sudo access to Docker. Use the same `$Key` and `$Target` as in the server setup. Confirm the address matches your deployment. The commands below use the original signing key name. **For a fork**, add `-SigningKeyName 'MyFork.UpdateSigning.v1'` to both Publish.ps1 calls, substituting your own key name. Run the preflight in the same PowerShell window.
+
+```powershell
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target -CheckOnly
+```
+
+Only run the next command when you intend to publish to that server.
+
+```powershell
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
 ```
 
-1. **Build** creates `build/dist/MapWalker-1.9.2-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
-2. **CheckOnly** signs the version, byte count and SHA-256 with the Windows user key `MapWalker.UpdateSigning.v1`, verifies them with the built client and confirms the local file and remote configuration without uploading. The publisher targets the MapWalker deployment and verifies downloads on `mapwalker.guivi.one` even when SSH uses an IP address.
+1. **Build** creates `build/dist/MapWalker-1.9.12-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
+2. **CheckOnly** signs the version, byte count and SHA-256 with the Windows user key `MapWalker.UpdateSigning.v1`, verifies them with the built client and confirms the local file and remote configuration without uploading. The publisher checks the server's configured domain against `distribution.h` and uses that hostname for HTTPS verification, even when SSH uses an IP address.
 3. **Publish** uploads the MSI to a temporary file over SCP and checks its SHA-256 on the VM. The first run backs up the Caddyfile, adds a download route and mounts `$HOME/mapwalker/downloads` read-only in Caddy. Run the first publish between games because Caddy may briefly restart. The script stops for manual review if a Compose override already exists before setup.
 4. **Verify and share** only after the script prints `Verified download`. It downloads the public MSI over HTTPS and compares its SHA-256 with the local build. Anyone with the URL can download it. Older versions remain available under their own filenames.
 
-The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.9.2-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Test with `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
+The URL for this version after publishing is `https://mapwalker.guivi.one/downloads/MapWalker-1.9.12-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Select the published server or set `MAPWALKER_SERVER`, then run `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
 
 ## Loading a map
 
-The animated route appears while MapWalker loads Catedral de La Laguna from the cache or downloads the map. Press **Esc** during startup to skip to the offline district. MapWalker also falls back to that district if the map fails to load. After you choose a location, the menu shows its name, elapsed time and current loading stage. The moving dot indicates activity. It can repeat while a download is pending. Press **Esc** or choose **Explore while loading** to keep playing on the current map while the new one loads. A smaller indicator stays visible until the game switches maps or reports an error.
+The animated route appears while MapWalker loads Catedral de La Laguna from the cache or downloads the map. Press **Esc** during startup to skip to the offline district. MapWalker also falls back to that district if the map fails to load. After you choose a location, the menu shows its name, elapsed time and current loading stage. The moving dot indicates activity. It can repeat while a download is pending. Press **Esc** or choose **Explore while loading** to keep playing on the current map while the new one loads. A smaller indicator stays visible until the game switches maps or reports an error. Choose **Cancel loading** in Locations to keep the previous map and search results. Temporary connection failures and incomplete downloads get one automatic retry. Validated maps, elevations and search results are saved using temporary files to protect existing cache entries.
 
 Run `MapWalker --smoke default` to preview the default starting view. Run `MapWalker --smoke loading` in an empty directory to capture startup, loading and entry into the offline district as `startup.png`, `loading.png` and `loaded.png`.
 
 ## Live weather
 
-Set `OPENWEATHERMAP_API_KEY` before starting MapWalker or put the key alone on the first line of `openweathermap.key` in the working directory. The environment variable takes priority. Git ignores the project root copy. Keep the key out of distributed builds. Restart after changing the key.
+Live weather is on by default for geographic maps. [Open-Meteo](https://open-meteo.com/) provides current model estimates without a personal key. MapWalker converts these into local lighting and precipitation effects. Data is attributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The default free endpoint is for [non-commercial use within service limits](https://open-meteo.com/en/terms).
 
-On geographic maps the upper-left panel shows current conditions and Celsius temperature from [OpenWeather](https://openweathermap.org/api/current). The game sends the player's map coordinates over HTTPS when play starts, then every ten real minutes or after moving two kilometres from the last lookup. Cloud cover changes the sky, direct light and shadows. Wind carries clouds, rain and snow. Reduced visibility adds distance fog. Rain darkens surfaces. Snow builds up in patches on ground and roofs, with less settling on steep slopes. Moderate snowfall at or below freezing covers level ground in about two minutes of play. Snow remains after the flakes stop and melts above 0 C, faster on roofs and in warm rain. Full ground cover melts in about three minutes at 4 C. This visual layer follows the player across streamed map sections and resets when loading a district or restarting the application. Run `MapWalker --smoke snow` in a scratch folder to capture six stages from fresh snowfall through thaw. Changing the game clock does not fetch historical weather. Without a key the game omits the weather display and makes no weather requests.
+To use OpenWeather instead, set `OPENWEATHERMAP_API_KEY` before starting MapWalker or put the key alone on the first line of `openweathermap.key` in the working directory. The environment variable takes priority. Git ignores the project root copy. Keep the key out of distributed builds. Restart after changing the key.
 
-Players and upright zombies leave alternating footprints in snow. Zombies take shorter, wider steps. Tracks remain while the snow is undisturbed. Moderate snowfall fills a fresh print in about 30 seconds, even at full ground cover. Melting snow reveals the underlying ground. The game retains up to 2,048 prints per encounter and draws nearby tracks. Run `MapWalker --smoke footprints` in a scratch folder to capture fresh, partly covered and buried tracks.
+On geographic maps the upper-left panel shows current conditions and Celsius temperature with the active provider name. The game sends the player's map coordinates over HTTPS when play starts, then every ten real minutes or after moving two kilometres from the last lookup. Cloud cover changes the sky, direct light and shadows. Wind carries clouds, rain and snow. Reduced visibility adds distance fog. Rain darkens surfaces. Snow builds up in patches on ground and roofs, with less settling on steep slopes. On arrival, the first live report sets existing ground cover even under clear skies. The panel shows estimated snow depth in centimetres when present. Open-Meteo provides modelled snow depth, including when OpenWeather supplies current conditions. With an OpenWeather key, both services receive the location. Snow depth can differ from local conditions. If depth is missing, existing cover persists and the game estimates changes from precipitation and temperature. Accumulation and thaw run in real time between reports. Roof coverage is estimated and melts faster. Later reports adjust cover gradually across streamed sections. Run `MapWalker --smoke snow` in a scratch folder to capture six stages from existing cover through snowfall and thaw. Changing the game clock does not fetch historical weather.
+
+Players and upright zombies leave alternating footprints in snow. Zombies take shorter, wider steps. Tracks remain while the snow is undisturbed. About one centimetre of fresh snow fills a print, even at full ground cover. Melting snow reveals the underlying ground. The game retains up to 2,048 prints per encounter and draws nearby tracks. Run `MapWalker --smoke footprints` in a scratch folder to capture fresh, partly covered and buried tracks.
 
 From the project root, run `./build/Release/MapWalker.exe --weather 28.488871 -16.316197` to test La Laguna without opening the game. If the HUD says "Check API key", verify that the key is active and has access to Current Weather Data. Temporary connection errors show "Unavailable" and retry after two minutes.
 
 ## Custom Blender characters
 
-Open **Character** and drag a single .mwc file onto the window. **Space** toggles walking, **left Shift** previews running while walking, and **Tab** switches between the import and the roster. Confirm with **Enter** or cancel with **Esc**. Confirming a custom character saves a local copy of the model and its animations. Moving the original export will not affect the saved copy. To update the model, import the new export and confirm again. In public lobbies, library parties and private co-op the selected .mwc is shared automatically with all room members, including late joiners. The original Blender project and filename stay local. Other players see Flux until their game has validated the character, or if their game or relay lacks character sharing. Only use models you are comfortable sharing.
+Open **Character** and choose **Creator Kit / Import**. **Save Creator Kit** makes a new folder in the location you select, even offline. It includes Flux.blend, export_character.py, CharacterKit.txt and [AGENT.md](assets/AGENT.md). **Open Creation Guide** opens the Blender instructions. **Copy AGENT.md** copies the instructions for an AI assistant to the clipboard. Give your assistant the saved kit folder as well.
+
+Choose **Import Character** to preview an .mwc file or drag one onto the character roster. **Space** toggles walking, **left Shift** previews running while walking, and **Tab** switches between the import and the roster. Confirm with **Enter** or cancel with **Esc**. Confirming a custom character saves a local copy of the model and its animations. Moving the original export will not affect the saved copy. To update the model, import the new export and confirm again. In public lobbies, library parties and private co-op the selected .mwc is shared automatically with all room members, including late joiners. The original Blender project and filename stay local. Other players see Flux until their game has validated the character, or if their game or relay lacks character sharing. Only use models you are comfortable sharing.
 
 Use the **CharacterKit** folder beside the executable or [follow the creator guide](assets/CharacterKit.txt). Save a copy of [Flux.blend](assets/Flux.blend), edit the meshes and animate the joints. Run [export_character.py](assets/export_character.py) in Blender to create the shareable file. Both the exporter and the game check the standing model and every animation frame. The standing height range is 1.60-2.20 m. The game uses custom cycles for forward unarmed movement in third person and its own rig for combat and other poses.
 
@@ -228,7 +555,7 @@ For a regression check, run these commands from the repository root with Blender
 
 ## Choose a character
 
-Press **L** in the lobby and choose **Character** at the top of the game library. You can also open it from **Locations**. Click a portrait or use the arrow keys. Hold **Q/E** to turn the preview and press **Space** to toggle walking. Click **Select** or press **Enter** to confirm. **Esc** cancels. Resume the game or choose a location.
+In the public or local lobby, click **Character** below **Game library** or press **F2** in either camera view. You can also select **Character** at the top of the game library or in **Locations**. Click a portrait or use the arrow keys. Hold **Q/E** to turn the preview and press **Space** to toggle walking. Click **Select** or press **Enter** to confirm. **Esc** cancels. Resume the game or choose a location.
 
 Flux is the default. Cinder, Vex, Quartz, Zephyr, Onyx, Ember, Sable, Drift, Summit, Helix, Glint, Slate, Prism, Flint and Volt share the same movement, combat and health rules. Switching preserves your current gear, health and progress. MapWalker restores your last confirmed selection at startup. Selecting a roster character replaces any saved custom model. The selection is stored in `%LOCALAPPDATA%\MapWalker-character.dat` on Windows and `~/MapWalker-character.dat` elsewhere. A missing or invalid save defaults to Flux.
 
@@ -322,12 +649,12 @@ You start with fists. Collect weapons with **F** to keep them for the run. Each 
 | 2 | Pistol | 1 | 10 | +5% |
 | 3 | Machete | 1 | 10 + 20 | +10% |
 | 4 | Shotgun | 1 | 10 + 20 | +15% |
-| 5 | � | 2 | 20 + 30 | +20% |
+| 5 | — | 2 | 20 + 30 | +20% |
 | 6 | Lewis gun | 2 | 20 + 30 | +25% |
-| 7 | � | 2 | 30 + 40 | +30% |
+| 7 | — | 2 | 30 + 40 | +30% |
 | 8 | M249 Minimi | 3 | 30 + 40 | +35% |
 | 9 | Grenade launcher | 3 | 40 + 50 | +40% |
-| 10 | � | 3 | 30 + 40 + 50 | +45% |
+| 10 | — | 3 | 30 + 40 + 50 | +45% |
 
 Each level adds 5% of base ranged damage. The game applies the bonus after range or blast falloff and rounds to the nearest whole point. Melee damage stays constant. The host controls drops and damage for everyone in co-op.
 
@@ -335,9 +662,11 @@ Run `MapWalker --smoke packs` or `MapWalker --smoke level` in an empty directory
 
 ## Continuous walking
 
-Walk towards any edge to load the next 500 m section. Within 175 m of an edge, the game checks disk and prepares the neighbour in the background. Corners also trigger a diagonal request. The HUD shows your current coordinates. You can cross a loaded edge without respawning or reopening the menu. The offline district repeats without network requests.
+Continuous walking works in public plazas, private social lobbies, local exploration and both solo and multiplayer survival. Players, enemies, pickups and projectiles share one coordinate system across section boundaries. Use matching clients when exploring together. The relay receives player positions relative to the starting point so proximity voice works across section boundaries.
 
-The game keeps the current section and up to eight neighbours in memory. A single background worker fetches nearby sections, including elevation tiles where needed. A slow download can temporarily stop movement at the edge. You can still walk elsewhere. Failed requests retry after 15 seconds while you remain nearby, doubling the delay up to two minutes. Selecting another destination discards obsolete results. Cached files remain on disk until manually removed.
+Walk towards any edge to load the next 500 m section. Within 200 m of an edge, the game checks disk and prepares the neighbour in the background. Corners also trigger a diagonal request. The HUD shows your current coordinates. You can cross a loaded edge without respawning or reopening the menu. The offline district repeats without network requests.
+
+The game keeps the current section and up to eight neighbours in memory. In multiplayer survival the host also keeps sections around each teammate for combat and collision checks. A single background worker fetches nearby sections, including elevation tiles where needed. A slow download can temporarily stop movement at the edge. You can still walk elsewhere. Failed sections retry after five seconds while you remain nearby, doubling the delay up to one minute. Selecting another destination discards obsolete results. Cached files remain on disk until manually removed.
 
 The grid uses a local projection anchored at the chosen latitude. For very long north/south journeys, scale accuracy gradually decreases. The existing polar and date-line restrictions still apply. Neighbouring downloads include a 20 m margin on each side to pick up features crossing the join. Shared terrain edges use matching elevations, but differences in map coverage can still affect buildings, trees and shorelines.
 
@@ -395,7 +724,7 @@ For a real location the game checks maps/ for cached elevation tiles. Missing ti
 
 Elevation is approximate. The game interpolates source pixels onto a 10 m grid with no vertical exaggeration. The terrain, player, roads and parks use the same triangle heights. Movement speed follows distance along the slope. Building floors stay horizontal and foundations extend downhill. Ponds use the average shoreline elevation with a transition around the banks. Coastal water uses sea level across map sections. The reflection pass uses one visible water level per frame. Steep slopes, retaining walls and individual steps may differ from the real street.
 
-Elevation credits are listed in [Mapzen terrain attributions](https://github.com/tilezen/joerd/blob/master/docs/attribution.md). US terrain uses USGS 3DEP, with global GMTED2010 and SRTM courtesy of the U.S. Geological Survey. European terrain uses EU-DEM layers produced using Copernicus data and information funded by the European Union. UK terrain data � Environment Agency copyright and/or database right 2015. All rights reserved.
+Elevation credits are listed in [Mapzen terrain attributions](https://github.com/tilezen/joerd/blob/master/docs/attribution.md). US terrain uses USGS 3DEP, with global GMTED2010 and SRTM courtesy of the U.S. Geological Survey. European terrain uses EU-DEM layers produced using Copernicus data and information funded by the European Union. UK terrain data © Environment Agency copyright and/or database right 2015. All rights reserved.
 
 ## Building generation
 
@@ -431,25 +760,11 @@ Visible water uses a half-resolution mirrored view of nearby geometry, animated 
 
 Run `MapWalker --smoke pond` for a hidden offline garden screenshot or `MapWalker --check-water` for a GPU reflection and animation check.
 
-## Build and check
-
-Install raylib 6, libcurl, libpng, libjpeg-turbo 3 (TurboJPEG), Boost.PropertyTree headers and pugixml. Use CMake 3.20+ and a C++17 compiler. On this Windows machine the Release build uses these PowerShell commands from the project root.
-
-```powershell
-cmake -S . -B build -A x64 -DCMAKE_TOOLCHAIN_FILE=E:/Development/Libraries/vcpkg/scripts/buildsystems/vcpkg.cmake -DCMAKE_PREFIX_PATH=E:/Development/Libraries/raylib-6.0_win64_msvc16
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-python test_download.py build/Release/MapWalker.exe
-.\build\Release\MapWalker.exe
-```
-
-On other desktops with the CMake packages installed use `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release` and `cmake --build build`. Only Windows x64 has been tested. Python is optional and runs the local HTTP and cache test. Use `--smoke` for a hidden graphics check that writes smoke.png, or `--fetch 51.5115 -0.128` to fetch or read a cached location without opening a window.
-
-
+## Graphics and performance checks
 
 Run `MapWalker --benchmark` in an empty directory to measure uncapped frame times in the offline street, pond and overview scenes. Each view warms up for six frames and measures 36 frames at 1280 by 800, then saves a screenshot. The reported render and shadow times measure CPU submission, including any driver waits. They are not GPU timer queries. The benchmark excludes live encounters and network downloads. Normal play retains the 60 FPS limit.
 
-Run `MapWalker --check-layers` with a graphics context available to check road and footpath pixels across 24 camera positions, angles and zoom settings. For visual inspection, `MapWalker --smoke 48.853 2.3499 0.58 115` captures Paris with yaw in radians and an orthographic view height in metres.
+Run `MapWalker --check-layers` with a graphics context available to check road and footpath pixels across 24 overhead views and check that first-person roads disappear behind ridges while remaining visible on open slopes. The same test samples asphalt during six first-person walks near tile edges, including distant road surfaces, to catch flashes of underlying paving. Run `MapWalker --smoke 44.2704946 -71.3033045 0.58 firstperson -0.32` to inspect terrain from the New Hampshire summit with yaw and pitch in radians. For visual inspection, `MapWalker --smoke 48.853 2.3499 0.58 115` captures Paris with yaw in radians and an orthographic view height in metres.
 
 Run `MapWalker --check-lighting` to verify opposing sunlight directions, shadow contrast and a textured stone wall on the GPU. An optional final argument to `--smoke` sets the sun angle in radians. For example, `MapWalker --smoke 48.853 2.3499 -1.05 180 -2.15` shows a wide view of the cathedral.
 

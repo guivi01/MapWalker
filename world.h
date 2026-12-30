@@ -130,6 +130,7 @@ void loadTerrain(World& world,double lat,double lon,const std::vector<Border>& b
 World loadSection(double lat,double lon,double scale,const std::vector<Border>& borders,
                   const std::atomic<bool>& cancel);
 extern thread_local const std::atomic<bool>* streamCancel;
+bool cacheMapResponse(const std::string& file,const std::string& body);
 void buildLand(World& world);
 void testTerrain();
 World demo();

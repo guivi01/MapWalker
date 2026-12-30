@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from relay import Relay, TIMEOUT, VERSION, CHUNK, MAX_CHARACTER
+from relay import Relay, TIMEOUT, VERSION, CHUNK, MAX_CHARACTER, nearby
 
 
 class TestRooms(unittest.TestCase):
@@ -132,6 +132,14 @@ class TestRooms(unittest.TestCase):
         self.post("leave", first)
         self.post("sync", replacement, 410)
         self.post("join", first[:10], 404)
+
+    def test_lobby_destinations(self):
+        prefix = struct.pack("<IIffffBBB", 0x4d570003, 1, 0, 0, 0, 1, 0, 0, 0)
+        trip = prefix + struct.pack("<III", 1, 2, 100_000_000)
+        self.assertTrue(nearby(trip, trip))
+        self.assertFalse(nearby(trip, prefix + struct.pack("<III", 1, 3, 100_000_000)))
+        self.assertFalse(nearby(trip, prefix + bytes(12)))
+        self.assertTrue(nearby(prefix + bytes(12), prefix + struct.pack("<III", 5, 9, 2)))
 
     def test_proximity_voice(self):
         host = self.post("create")

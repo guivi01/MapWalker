@@ -6,7 +6,10 @@
 
 struct Voice {
     enum Mode { Muted, Push, Open };
-    Mode mode=Push;
+    Mode mode=Open;
+    static constexpr bool shouldTransmit(Mode mode,int gain,bool enabled,bool held,bool requireRelease) {
+        return enabled && gain>0 && (mode==Open || (mode==Push && held && !requireRelease));
+    }
     int gain=100,volume=80;
     float peak=0;
     bool transmitting=false;

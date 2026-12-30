@@ -6,9 +6,10 @@
 
 namespace steam {
 struct Game {
-    uint32_t id;
+    uint64_t id;
     std::string name;
     std::filesystem::path cover;
+    bool battle() const { return id>UINT32_MAX; }
 };
 struct Catalog {
     std::vector<Game> games;
@@ -16,7 +17,10 @@ struct Catalog {
 };
 Catalog scan(std::filesystem::path root={});
 std::string uri(uint32_t id);
-bool launch(uint32_t id);
+Catalog installed();
+std::string battleArgs(uint64_t id);
+bool launch(uint64_t id);
+void testBattle();
 bool running(uint32_t id);
 bool talkHeld();
 struct Artwork {

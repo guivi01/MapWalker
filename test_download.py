@@ -32,6 +32,10 @@ class MapHandler(BaseHTTPRequestHandler):
         params = parse_qs(urlsplit(self.path).query)
         assert params["limit"] == ["4"]
         query = params["q"][0]
+        if query == "12 A & B, London" and not getattr(self.server, "search_retried", False):
+            self.server.search_retried = True
+            self.send_error(503)
+            return
         results = []
         if query == "12 A & B, London":
             results = [
@@ -52,6 +56,17 @@ class MapHandler(BaseHTTPRequestHandler):
         assert "way[natural=coastline]" in query
         bounds = re.search(r"way\[building\]\(([^)]+)\)", query)
         south, west, north, east = map(float, bounds[1].split(","))
+        if self.path == "/missing":
+            self.server.missing = getattr(self.server, "missing", 0) + 1
+            self.send_error(404)
+            return
+        if self.path in ("/truncated", "/incomplete") and "node[entrance]" in query:
+            self.send_response(200)
+            if self.path == "/truncated":
+                self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b'<osm><remark>runtime error: timeout</remark></osm>')
+            return
         if west > 0:
             assert abs((west+east)*.5*111320-500) < .1 and abs(north+south) < 1e-6
             self.server.neighbours = getattr(self.server, "neighbours", 0) + 1
@@ -94,6 +109,20 @@ with TemporaryDirectory() as directory:
         traverse = [command[0], "--check-stream", "0", "0"]
         assert b"round trip passed" in subprocess.check_output(traverse, cwd=directory, env=env)
         assert server.neighbours == 2
+        cached_map = Path(directory, "maps", "0.000000, 0.000000.v2.xml")
+        for scenario in ("truncated", "incomplete", "missing"):
+            cached_map.write_bytes(b"<osm><way")
+            env["MAPWALKER_OVERPASS"] = f"http://127.0.0.1:{server.server_port}/{scenario}"
+            result = subprocess.run(command, cwd=directory, env=env, capture_output=True, timeout=10)
+            if scenario == "missing":
+                assert result.returncode != 0 and b"404" in result.stderr and server.missing == 1
+                assert cached_map.read_bytes() == b"<osm><way"
+            else:
+                assert result.returncode == 0 and b"LIVE" in result.stdout
+                assert b"highway" in cached_map.read_bytes()
+                assert not list(cached_map.parent.glob("*.part"))
+                valid = cached_map.read_bytes()
+        cached_map.write_bytes(valid)
         server.shutdown()
     assert b"round trip passed" in subprocess.check_output(traverse, cwd=directory, env=env)
     cached = subprocess.check_output(command, cwd=directory, env=env)
@@ -108,6 +137,7 @@ with TemporaryDirectory() as directory:
                                   env=env, capture_output=True, text=True, timeout=5)
 
         found = search("12 A & B, London")
+        assert server.search_retried
         assert found.returncode == 0 and found.stdout.splitlines() == [
             "12 A & B | London | 51.500000, -0.250000",
             "Second match | Canada | 43.000000, -81.000000"

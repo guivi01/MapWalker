@@ -16,7 +16,7 @@ if(NOT TARGET raylib)
   endif()
 endif()
 add_executable(MapWalker main.cpp facades.cpp vision.cpp navigation.cpp encounter.cpp character.cpp zombies.cpp world.cpp architecture.cpp laguna.cpp plaza.cpp lighting.cpp landscape.cpp terrain.cpp streaming.cpp)
-target_sources(MapWalker PRIVATE relay.cpp voice.cpp online.cpp weather.cpp steam_library.cpp)
+target_sources(MapWalker PRIVATE relay.cpp voice.cpp online.cpp weather.cpp steam_library.cpp creator_kit.cpp vehicle.cpp)
 target_include_directories(MapWalker PRIVATE "${BOOST_INCLUDE_DIR}")
 target_compile_features(MapWalker PRIVATE cxx_std_17)
 target_link_libraries(MapWalker PRIVATE raylib PNG::PNG CURL::libcurl pugixml::pugixml
@@ -46,6 +46,7 @@ add_custom_target(CharacterKit
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/Flux.blend"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/export_character.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/CharacterKit.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/AGENT.md"
     "$<TARGET_FILE_DIR:MapWalker>/CharacterKit"
   VERBATIM)
 add_dependencies(MapWalker CharacterKit)
@@ -53,7 +54,7 @@ add_dependencies(MapWalker ZombieModels)
 
 if(WIN32)
   target_sources(MapWalker PRIVATE update.cpp)
-  target_link_libraries(MapWalker PRIVATE bcrypt winmm advapi32 shell32 user32)
+  target_link_libraries(MapWalker PRIVATE bcrypt winmm advapi32 shell32 user32 ole32 uuid)
   file(GENERATE OUTPUT "$<TARGET_FILE_DIR:MapWalker>/ZombieGallery.cmd"
        CONTENT [=[@echo off
 "%~dp0MapWalker.exe" --zombies

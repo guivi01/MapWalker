@@ -10,6 +10,8 @@
 class Relay {
 public:
     enum class Access { Private,Plaza,PlazaGame };
+    static std::string url(std::string address);
+    static void check(std::string address);
 private:
     std::mutex lock;
     std::string outgoing,incoming,code,error;

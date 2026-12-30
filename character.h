@@ -3,6 +3,7 @@
 #include <vector>
 #include "character_file.h"
 #include "world.h"
+#include "vehicle.h"
 
 class MapStream;
 
@@ -61,6 +62,7 @@ class Walker {
     Section tails[2][4];
     std::vector<Vector3> pose, normals;
 public:
+    Vehicle vehicle;
     Survivor survivor() const { return identity; }
     void select(Survivor id) { identity=id; custom.reset(); }
     void select(CharacterFile file) { identity=Survivor::Flux; custom=file; }

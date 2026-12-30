@@ -376,6 +376,8 @@ void PhotoLayer::update(const MapStream& stream) {
     if(state->expanded) state->credits.clear();
     set<uint64_t> active;
     for(auto& entry:stream.sections()) {
+        auto shift=stream.offset(entry.first);
+        if(abs(shift.x)>2*limit || abs(shift.z)>2*limit) continue;
         auto& world=entry.second;
         if(state->expanded) for(auto& credit:world.photoCredits) state->credits.push_back(credit);
         for(auto& p:world.photos) {

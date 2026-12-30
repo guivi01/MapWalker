@@ -1,5 +1,7 @@
 #include "update.h"
 #include "version.h"
+#include "distribution.h"
+#include "relay.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -18,9 +20,8 @@ namespace updates {
 namespace {
 using namespace std;
 namespace fs=std::filesystem;
-constexpr char base[]="https://mapwalker.guivi.one/downloads/";
-// Windows CNG ECDSA P-256 public blob. The private key never goes on the relay.
-constexpr char publisher[]="4543533120000000090C7633E06DF9FF7F3AF9F71EF7CE5DF85479953B9B04D0BD7B747E635C2922D09CE67966B1EF3E702021DFB3F962403142117470B0243567A89677116E4CA8";
+constexpr char publisher[]=MAPWALKER_UPDATE_PUBLIC_KEY;
+static_assert(sizeof(publisher)==145,"Expected a 72-byte CNG public key in hex");
 constexpr size_t maxPackage=256*1024*1024;
 void require(bool ok) {
     if(!ok) throw runtime_error("Update verification failed.");
@@ -92,12 +93,13 @@ size_t receive(char* data,size_t size,size_t count,void* context) {
 int stopped(void* context,curl_off_t,curl_off_t,curl_off_t,curl_off_t) {
     return static_cast<Transfer*>(context)->cancel?1:0;
 }
-string fetch(const string& name,Transfer t) {
+string fetch(const string& origin,const string& name,Transfer t) {
     unique_ptr<CURL,decltype(&curl_easy_cleanup)> request(curl_easy_init(),curl_easy_cleanup);
     auto c=request.get();
     if(!c) throw runtime_error("Update service unavailable.");
     t.data.reserve(t.limit);
-    curl_easy_setopt(c,CURLOPT_URL,(base+name).c_str());
+    curl_easy_setopt(c,CURLOPT_URL,(origin+"/downloads/"+name).c_str());
+    if(origin=="http://127.0.0.1:8787") curl_easy_setopt(c,CURLOPT_NOPROXY,"*");
     curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,4L);
     curl_easy_setopt(c,CURLOPT_TIMEOUT,t.received?300L:6L);
@@ -127,12 +129,16 @@ string read(const char* file,size_t limit) {
 }
 }
 
-static Release latest(atomic<bool>& cancel) {
-    return parse(fetch("latest.txt",{512,cancel,nullptr,{}}));
+static Release latest(const string& server,atomic<bool>& cancel) {
+    auto origin=Relay::url(server);
+    auto release=parse(fetch(origin,"latest.txt",{512,cancel,nullptr,{}}));
+    // Keep the installer and retries on the exact origin that supplied the offer.
+    release.origin=move(origin);
+    return release;
 }
 
-Release check(atomic<bool>& cancel) {
-    auto release=latest(cancel);
+Release check(const string& server,atomic<bool>& cancel) {
+    auto release=latest(server,cancel);
     return version(release.version)>version(MAPWALKER_VERSION)?release:Release{};
 }
 
@@ -141,15 +147,15 @@ static string filename(const Release& release) {
 }
 
 static string download(const Release& release,atomic<bool>& cancel,atomic<size_t>& received) {
-    auto data=fetch(filename(release),{release.bytes,cancel,&received,{}});
+    auto data=fetch(release.origin,filename(release),{release.bytes,cancel,&received,{}});
     validate(release,data);
     return data;
 }
 
-void testFeed() {
+void testFeed(const string& server) {
     atomic<bool> cancel{false};
     atomic<size_t> received{0};
-    auto release=latest(cancel);
+    auto release=latest(server,cancel);
     require(release.version==MAPWALKER_VERSION);
     download(release,cancel,received);
     require(received==release.bytes);
