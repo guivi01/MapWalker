@@ -123,7 +123,9 @@ class Encounter {
     void advanceBlood(const MapStream& map,float dt);
     float random(float lo,float hi);
     bool spawn(Enemy& e,const MapStream& map,Point player,int index);
-    void radar(Camera camera,Point player,int minutes) const;
+    inline static constexpr int radarRanges[]={25,55,100,250,500,750};
+    int radarZoom=1;
+    bool zoomPressed=false;
     Enemy* target(const MapStream& map,Point player,Point facing,int posture,const WeaponAttack* weapon);
     void pursue(Walker& walker,Enemy& e,int index,const MapStream& map,Point player,float dt);
     friend void testEncounter();
@@ -163,6 +165,9 @@ public:
     void draw(const MapStream& map,Point player,float radius,bool shadowPass) const;
     void drawShots(const MapStream& map,Camera camera) const;
     void drawBlood(const MapStream& map,Point player,float radius) const;
-    void hud(const MapStream& map,Camera camera,Point player,bool fallen,int minutes) const;
+    void zoomRadar(int steps);
+    bool radarInput(bool cursor);
+    void radar(const MapStream& map,Camera camera,Point player,Point facing,int minutes,bool lobby) const;
+    void hud(const MapStream& map,Camera camera,Point player,bool fallen) const;
 };
 void testEncounter();

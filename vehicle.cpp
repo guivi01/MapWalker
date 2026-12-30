@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <chrono>
+#include <thread>
 
 using namespace std;
 namespace {
@@ -18,16 +20,16 @@ float approach(float a,float b,float step) { return a+clamp(b-a,-step,step); }
 
 Point Vehicle::forward() const { return heading(yaw); }
 bool Vehicle::nearby(Point p) const {
-    return !mounted && kind!=Ride::Foot && norm(centre-p)<(car()?3.1f:2.f);
+    return !mounted && kind!=Ride::Foot && norm(centre-p)<(plane()?3.5f:car()?3.1f:2.f);
 }
 bool Vehicle::blocks(Point p) const {
     auto d=p-centre,f=forward();
-    return !mounted && kind!=Ride::Foot && abs(dot(d,f))<(car()?2.32f:1.26f) &&
-           abs(dot(d,lateral(f)))<(car()?1.13f:.63f);
+    return !mounted && kind!=Ride::Foot && abs(dot(d,f))<(plane()?5.f:car()?2.32f:1.26f) &&
+           abs(dot(d,lateral(f)))<(plane()?1.34f:car()?1.13f:.63f);
 }
 bool Vehicle::fits(const MapStream& map,Point p,float angle,optional<Point> cabinet) const {
     auto f=heading(angle),s=lateral(f);
-    float half=car()?1.98f:.97f,width=car()?.88f:.34f;
+    float half=plane()?5.f:car()?1.98f:.97f,width=plane()?5.6f:car()?.88f:.34f;
     if(cabinet && abs(dot(*cabinet-p,f))<half+.55f && abs(dot(*cabinet-p,s))<width+.55f) return false;
     if(!map.canEnter(p)) return false;
     if(abs(map.height(p+s*width)-map.height(p-s*width))>width) return false;
@@ -36,10 +38,16 @@ bool Vehicle::fits(const MapStream& map,Point p,float angle,optional<Point> cabi
         if(!map.canEnter(a) || !map.canEnter(b) || !map.clearPath(a,b,.3f)) return false;
         if(abs(map.height(a)-map.height(b))>half*1.1f) return false;
     }
+    if(plane()) {
+        for(float z:{-4.f,0.f,1.f}) {
+            Point mid=p+f*z,wing=s*(z<0?2.f:width);
+            if(!map.clearPath(mid-wing,mid+wing,.35f)) return false;
+        }
+    }
     return true;
 }
 bool Vehicle::mount(Ride type,const MapStream& map,Point& p,Point direction,optional<Point> cabinet) {
-    if(mounted || type==Ride::Foot) return false;
+    if(mounted || type==Ride::Foot || type==Ride::Plane) return false;
     Vehicle next;
     next.kind=type;
     float angle=atan2f(direction.x,direction.z);
@@ -60,10 +68,10 @@ bool Vehicle::mount(Ride type,const MapStream& map,Point& p,Point direction,opti
     return false;
 }
 bool Vehicle::park(const MapStream& map,Point& p,optional<Point> cabinet) {
-    if(!mounted || abs(speed)>.55f) return false;
+    if(!mounted || altitude>0 || abs(speed)>.55f) return false;
     auto f=forward(),s=lateral(f);
     for(float z:{0.f,-.7f,.7f}) for(float side:{1.f,-1.f}) {
-        Point q=centre+s*(side*(car()?1.47f:.95f))+f*z;
+        Point q=centre+s*(side*(plane()?1.8f:car()?1.47f:.95f))+f*z;
         if(!map.canEnter(q) || !map.clearPath(centre,q,.38f) || (cabinet && norm(*cabinet-q)<.9f)) continue;
         mounted=braking=false;
         speed=turn=lean=0;
@@ -73,16 +81,131 @@ bool Vehicle::park(const MapStream& map,Point& p,optional<Point> cabinet) {
     return false;
 }
 void Vehicle::ground(const MapStream& map,Point p) {
+    altitude=0;
     centre=p;
     auto f=forward(),s=lateral(f);
-    float axle=car()?1.27f:.62f,track=car()?.73f:.12f;
+    float axle=plane()?1.6f:car()?1.27f:.62f,track=plane()?1.f:car()?.73f:.12f;
     float nose=map.height(p+f*axle),tail=map.height(p-f*axle);
     height=(nose+tail)*.5f;
     pitch=-atan2f(nose-tail,2*axle);
     bank=atan2f(map.height(p+s*track)-map.height(p-s*track),2*track);
 }
+optional<Vehicle> airportPlane(const MapStream& map) {
+    const World& world=map.active();
+    Vehicle plane;
+    plane.kind=Ride::Plane;
+    optional<Vehicle> best;
+    auto consider=[&](Point p,Point direction) {
+        if(abs(p.x)>limit-9 || abs(p.z)>limit-9 || norm(p-world.spawn)<9 ||
+           (best && norm(p-world.spawn)>=norm(best->centre-world.spawn))) return;
+        // From rest the takeoff roll is about 33 m. Leave space around
+        // the spawn circle for the library cabinet in public/local play.
+        for(Point f:{direction,direction*(-1)}) {
+            plane.yaw=atan2f(f.x,f.z);
+            Point nearest=p+f*clamp(dot(world.spawn-p,f),0.f,40.f);
+            if(norm(nearest-world.spawn)<9) continue;
+            bool clear=true;
+            for(int metres=0;metres<=40;metres+=5) {
+                Point q=p+f*float(metres);
+                if(!plane.fits(map,q,plane.yaw,{})) { clear=false; break; }
+            }
+            if(!clear) continue;
+            plane.ground(map,p);
+            if(abs(plane.pitch)<.12f && abs(plane.bank)<.12f) best=plane;
+            return;
+        }
+    };
+    // Prefer the nearest clear runway, then a taxiway or an airport point.
+    for(bool runway:{true,false}) {
+        for(auto& road:world.roads) {
+            if(!(runway?road.runway:road.taxiway)) continue;
+            for(size_t i=1;i<road.path.size();i++) {
+                Point a=road.path[i-1],d=road.path[i]-a;
+                float len=norm(d);
+                if(len<.1f) continue;
+                Point f=d*(1/len);
+                float t=dot(world.spawn-a,f);
+                for(float offset:{0.f,10.f,-10.f,25.f,-25.f,60.f,-60.f}) {
+                    float along=clamp(t+offset,0.f,len);
+                    consider(a+f*along,along>len/2?f*(-1):f);
+                }
+            }
+        }
+        if(best) return best;
+    }
+    for(Point p:world.aerodromes) for(int i=0;i<8;i++) {
+        Point f=heading(i*PI/4);
+        consider(p+f*10,f);
+    }
+    return best;
+}
+
+void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float elevator,bool brake,
+                  float dt,optional<Point> cabinet) {
+    if(!mounted || !plane() || dt<=0) return;
+    dt=min(dt,.05f);
+    bool flying=altitude>0;
+    braking=brake && !flying;
+    float target=braking?0.f:throttle>0?35.f:throttle<0?(flying?14.f:-3.f):flying?max(speed,18.f):0.f;
+    speed=approach(speed,target,dt*(braking?12.f:throttle?5.f:2.f));
+    turn=approach(turn,steering,dt*3);
+    float rate=turn*(flying?.48f:clamp(speed*.17f,-.78f,.78f));
+    float angle=remainderf(yaw+rate*dt,2*PI);
+    Point q=p+heading(angle)*(speed*dt);
+    spin=remainderf(spin+dt*(6+abs(speed)*1.5f),2*PI);
+    // Hold at an unloaded boundary. Keep airspeed for the next section.
+    for(float x:{-6.f,6.f}) for(float z:{-6.f,6.f})
+        if(!map.contains(q+Point{x,z})) {
+            if(!flying) speed=0;
+            else yaw=angle;
+            return;
+        }
+    float floor=map.height(q);
+    float climb=elevator*(elevator>0?8.f:6.f);
+    if(speed<18) climb=flying?-3.f:0;
+    float above=flying?height+dt*climb-floor:max(0.f,dt*climb);
+    // Use the mapped surface, including lakes above sea level. Crossing
+    // water in flight is safe until the wheels actually touch the surface.
+    if(auto water=map.waterLevel(q); water && floor+above<=max(floor,*water)+.001f) {
+        map.returnToStart(p);
+        *this={};
+        return;
+    }
+    if(above<=0 && fits(map,q,angle,cabinet)) {
+        yaw=angle;
+        p=q;
+        map.recenter(p);
+        ground(map,p);
+        return;
+    }
+    if(!flying && above<=0) { speed=0; return; }
+
+    // Assisted flight keeps the wings clear of roofs and trees and prevents
+    // touchdown on obstructed ground. Terrain datum changes at seams.
+    float clearance=above<=0?1.f:0.f;
+    if(cabinet && norm(*cabinet-q)<6) clearance=3;
+    for(auto& [key,w]:map.sections()) {
+        Point local=q-map.offset(key);
+        float dy=w.terrain.seaLevelOffset-map.active().terrain.seaLevelOffset;
+        for(auto& b:w.blocks)
+            if(local.x>b.lo.x-6 && local.x<b.hi.x+6 && local.z>b.lo.z-6 && local.z<b.hi.z+6)
+                clearance=max(clearance,b.ground+b.height+2+dy-floor);
+        for(auto& tree:w.trees)
+            if(norm(tree.p-local)<7)
+                clearance=max(clearance,w.terrain.at(tree.p)+tree.height+2+dy-floor);
+    }
+    altitude=min(ceiling,max(clearance,above));
+    yaw=angle;
+    p=q;
+    map.recenter(p);
+    centre=p;
+    height=map.height(p)+altitude;
+    pitch=approach(pitch,-atan2f(climb,speed)*.65f,dt*.7f);
+    bank=approach(bank,-turn*min(.55f,altitude*.12f),dt*1.3f);
+}
+
 void Vehicle::drive(MapStream& map,Point& p,float throttle,float steering,bool brake,float dt,optional<Point> cabinet) {
-    if(!mounted || dt<=0) return;
+    if(!mounted || plane() || dt<=0) return;
     dt=min(dt,.05f);
     braking=brake || speed*throttle<0;
     float target=throttle>0?(car()?21.f:15.f):throttle<0?-4.f:0;
@@ -167,6 +290,47 @@ void shell(Ring bottom,Ring top,Color paint) {
     }
     rlTexCoord2f(0,0);
     rlEnd();
+}
+void lightPlane(const Vehicle& v) {
+    constexpr Color white{243,241,224,255},blue{26,78,133,255},gold{245,163,36,255};
+    // Cockpit, engine cowling and tapered tail boom.
+    shell({.68f,.47f,-1.2f,2.15f,.21f},{1.32f,.66f,-1.45f,2.33f,.21f},white);
+    shell({1.32f,.66f,-1.45f,2.33f,.21f},{1.43f,.63f,-1.43f,2.28f,.2f},blue);
+    shell({1.43f,.63f,-1.43f,1.26f,.16f},{2.07f,.56f,-.88f,.71f,.13f},glass);
+    DrawCylinderEx({0,1.18f,-.84f},{0,1.49f,-5.3f},.64f,.14f,16,white);
+    box(0,1.48f,-4.83f,3.85f,.105f,.82f,white);
+    rlPushMatrix();
+    rlTranslatef(0,2.05f,-4.96f);
+    rlRotatef(-23,1,0,0);
+    box(0,0,0,.14f,1.58f,.89f,blue);
+    box(0,.54f,0,.15f,.13f,.91f,gold);
+    rlPopMatrix();
+    box(0,2.12f,0,10.8f,.16f,1.48f,white);
+    rod({-5.4f,2.11f,.73f},{5.4f,2.11f,.73f},.09f,white);
+    for(float s:{-1.f,1.f}) {
+        box(s*5.31f,2.12f,0,.34f,.17f,1.49f,blue);
+        box(s*4.97f,2.12f,0,.12f,.17f,1.49f,gold);
+        box(s*5.49f,2.12f,.48f,.06f,.11f,.18f,s>0?red:Color{40,220,111,255});
+        box(s*3.1f,2.1f,-.75f,4.1f,.07f,.14f,chrome);
+        rod({s*.49f,.83f,.4f},{s*3.59f,2.07f,.2f},.048f,white);
+        rod({s*.62f,1.4f,1.11f},{s*.54f,2.08f,.59f},.043f,white);
+        rod({s*.64f,1.4f,-.27f},{s*.56f,2.1f,-.27f},.04f,white);
+        rod({s*.64f,1.24f,2.05f},{s*.65f,1.24f,-1.22f},.042f,gold);
+        rod({s*.61f,1.34f,-1.2f},{s*.14f,1.52f,-5.16f},.063f,blue);
+    }
+    for(float x:{-1.12f,0.f,1.12f}) {
+        float z=x?-.55f:1.86f;
+        rod({x*.36f,.86f,z},{x,.24f,z},.064f,chrome);
+        rod({x-.09f,.24f,z},{x+.09f,.24f,z},.24f,rubber,18);
+        rod({x-.1f,.24f,z},{x+.1f,.24f,z},.11f,chrome);
+    }
+    rlPushMatrix();
+    rlTranslatef(0,1.13f,2.43f);
+    rlRotatef(v.spin*RAD2DEG,0,0,1);
+    box(0,0,0,.12f,1.98f,.06f,rubber);
+    for(float y:{-.91f,.91f}) box(0,y,0,.13f,.11f,.07f,gold);
+    DrawCylinderEx({0,0,-.14f},{0,0,.29f},.21f,.03f,16,blue);
+    rlPopMatrix();
 }
 void hatch(const Vehicle& v) {
     constexpr Color paint{26,146,159,255},trim{15,97,115,255};
@@ -260,11 +424,68 @@ void Vehicle::beginDraw() const {
     rlRotatef(yaw*RAD2DEG,0,1,0);
     rlRotatef(pitch*RAD2DEG,1,0,0);
     rlRotatef((bank-lean)*RAD2DEG,0,0,1);
-    if(car()) hatch(*this);
+    if(plane()) lightPlane(*this);
+    else if(car()) hatch(*this);
     else trail(*this);
 }
 
 void testVehicles() {
+    {
+        auto check=[](bool ok){ if(!ok) throw runtime_error("Airport flight regression"); };
+        World strip;
+        strip.roads.push_back({{{0,-250},{0,250}},30,Finish::Asphalt,true});
+        MapStream field(move(strip));
+        auto parked=airportPlane(field);
+        check(parked && parked->plane() && parked->nearby(parked->centre+Point{2,0}));
+        Vehicle v=*parked;
+        Point p=v.centre;
+        v.mounted=true;
+        Point cabinet{3.1f,1.3f};
+        for(int i=0;i<60;i++) v.fly(field,p,1,0,1,false,.05f,cabinet);
+        check(v.altitude==0 && v.speed>14);
+        for(int i=0;i<40;i++) v.fly(field,p,1,0,1,false,.05f,cabinet);
+        check(v.altitude>10 && !v.park(field,p,{}));
+        v.fly(field,p,0,1,0,false,.05f,{});
+        check(v.yaw>0 && v.bank<0);
+        for(int i=0;i<45;i++) v.fly(field,p,0,0,-1,false,.05f,{});
+        check(v.altitude==0 && !v.park(field,p,{}));
+        for(int i=0;i<45;i++) v.fly(field,p,0,0,0,true,.05f,{});
+        check(v.park(field,p,{}) && v.nearby(p) && !v.blocks(p));
+        v.mounted=true;
+        v.altitude=v.height=Vehicle::ceiling-.1f;
+        v.speed=30;
+        v.fly(field,p,0,0,1,false,.05f,{});
+        check(v.altitude==Vehicle::ceiling);
+        v.altitude=v.height=60;
+        v.speed=30;
+        v.yaw=PI/2;
+        p={243,0};
+        v.fly(field,p,0,0,0,false,.05f,{});
+        check(p.x==243 && v.speed==30);
+        field.update(p,1);
+        while(field.busy()) {
+            this_thread::sleep_for(chrono::milliseconds(2));
+            field.update(p,1,true);
+        }
+        for(int i=0;i<8;i++) v.fly(field,p,0,0,0,false,.05f,{});
+        check(field.origin().x==500 && p.x<0 && v.altitude==60);
+        v.yaw=-PI/2;
+        for(int i=0;i<8;i++) v.fly(field,p,0,0,0,false,.05f,{});
+        check(field.origin().x==0 && abs(p.x-243)<.01f && v.altitude==60);
+        World lake;
+        lake.spawn={40,12};
+        Area water;
+        water.lo={-20,-20}; water.hi={20,20};
+        water.triangles.push_back({water.lo,{20,-20},{0,20}});
+        lake.water.push_back(water);
+        field.reset(move(lake));
+        p={};
+        v.altitude=v.height=.5f;
+        v.fly(field,p,0,0,-1,false,.05f,{});
+        check(v.mounted && v.altitude>0);
+        v.fly(field,p,0,0,-1,false,.05f,{});
+        check(!v.mounted && v.kind==Ride::Foot && p.x==40 && p.z==12);
+    }
     MapStream map(demo());
     for(auto type:{Ride::Hatchback,Ride::Trail}) {
         auto check=[](bool ok){ if(!ok) throw runtime_error("Lobby vehicle regression"); };

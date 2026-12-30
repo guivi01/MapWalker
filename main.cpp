@@ -106,9 +106,19 @@ struct LandBuilder {
                     finish=r.surface;
                     if(finish==Finish::Paving) color={173,168,158,255};
                     if(finish==Finish::Asphalt) color={101,118,125,255};
+                    if(finish==Finish::Grass) color={123,153,94,255};
                     if(finish==Finish::Gravel) color={205,181,139,255};
                 }
                 for(size_t i=1;i<r.path.size();i++) {
+                    if(r.runway && layer==Marking) {
+                        Point a=r.path[i-1],d=r.path[i]-a;
+                        float len=length(d);
+                        if(len<.01f) continue;
+                        Point f=d*(1/len),side=Point{f.z,-f.x}*(r.width*.5f-.7f);
+                        for(float s:{-1.f,1.f}) slab(a+side*s,a+d+side*s,.25f,WHITE,finish);
+                        for(float t=0;t<len;t+=18) slab(a+f*t,a+f*min(t+9,len),.52f,WHITE,finish);
+                        continue;
+                    }
                     slab(r.path[i-1],r.path[i],width,color,finish);
                     if(i+1<r.path.size()) joinBend(r.path[i-1],r.path[i],r.path[i+1],width,color,finish);
                 }
@@ -397,7 +407,26 @@ static void drawFootprint(const MapStream& stream,const Building& b,Point offset
     }
 }
 
+static float flightAngle(float altitude) {
+    return atanf(.46f)+.72f*clamp(altitude/1800,0.f,1.f);
+}
+
+static void dragOrbit(float& angle,float& tilt,Vector2 delta,float zoom,float altitude=-1) {
+    angle=remainderf(angle-delta.x*.005f,2*PI);
+    float base=altitude>=0?flightAngle(altitude):atanf(slopeFor(zoom));
+    float low=altitude>=0?-min(.85f,altitude/45):.18f;
+    tilt=clamp(base+tilt+delta.y*.004f,low,1.46f)-base;
+    if(abs(tilt)<.00001f) tilt=0;
+}
+
 static void testCutaway() {
+    for(float height:{-1.f,0.f,5000.f}) {
+        float yaw=0,tilt=0;
+        dragOrbit(yaw,tilt,{70,40},20,height);
+        if(yaw>=0 || tilt<=0) throw runtime_error("Middle mouse orbit axes");
+        dragOrbit(yaw,tilt,{-70,-40},20,height);
+        if(abs(yaw)>.001f || tilt!=0) throw runtime_error("Middle mouse orbit reversal");
+    }
     auto check=[](float x,float z,float size,float height,float base,float zoom,bool expected,Point back=Point{0,1}) {
         World w;
         demoBuilding(w,{{x,z},{x+size,z},{x+size,z+size},{x,z+size}},height);
@@ -422,12 +451,15 @@ static float drawRadius(float zoom) {
     return .5f*zoom*hypotf(float(GetScreenWidth())/GetScreenHeight(),hypotf(1,1/slopeFor(zoom)));
 }
 
-static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,const PhotoLayer& photos,float zoom,bool shadowPass,bool reflection=false,const FirstPersonView* eyes=nullptr) {
-    float cameraSlope=slopeFor(zoom)-plazaBlend(stream.active(),p,zoom)*160/300;
+static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,const PhotoLayer& photos,const Vehicle* stand,float zoom,float cameraSlope,bool shadowPass,bool reflection=false,const FirstPersonView* eyes=nullptr) {
     bool visible=!shadowPass && !reflection;
     float y=stream.height(p);
-    float radius=eyes?180.f:drawRadius(zoom);
+    bool flying=walker.vehicle.plane() && walker.vehicle.mounted;
+    float radius=flying?1100.f:eyes?180.f:
+        .5f*zoom*hypotf(float(GetScreenWidth())/GetScreenHeight(),hypotf(1,1/cameraSlope));
     auto& active=stream.active();
+    if(flying && visible) drawFlightTerrain(stream,p);
+    float altitude=flying?walker.vehicle.altitude:0;
     unordered_map<int64_t,const World*> owners;
     // Complete all ground layers before drawing objects that cross a seam.
     for(int pass=reflection?1:0;pass<2;pass++) for(auto& [key,w]:stream.sections()) {
@@ -439,10 +471,11 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
         ViewBounds view(offset,dy);
         rlPushMatrix();
         rlTranslatef(offset.x,dy,offset.z);
-        if(pass==0) drawLand(w,shadowPass,view);
+        if(pass==0) drawLand(w,shadowPass,view,flying?walker.vehicle.altitude:0.f);
         else {
-            drawTrees(w,local,back,radius,visible && !eyes,zoom,view,cameraSlope);
-            drawBanks(w,local,radius,view);
+            if(altitude<650)
+                drawTrees(w,local,back,flying?240.f:radius,visible && !eyes && !flying,zoom,view,cameraSlope);
+            if(altitude<100) drawBanks(w,local,flying?150.f:radius,view);
             for(auto& b:w.blocks) {
                 if(w.geographic && b.id) {
                     auto owner=owners.emplace(b.id,&w).first;
@@ -461,17 +494,19 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
                 float reach=radius+(abs(diff)+b.height)/cameraSlope+2;
                 if(local.x<b.lo.x-reach || local.x>b.hi.x+reach ||
                    local.z<b.lo.z-reach || local.z>b.hi.z+reach) continue;
-                if(visible && !eyes && blocksPlayerView(b,local,back,y-dy,cameraSlope,zoom)) {
+                if(visible && !eyes && !flying && blocksPlayerView(b,local,back,y-dy,cameraSlope,zoom)) {
                     drawFootprint(stream,b,offset,w.terrain);
                     continue;
                 }
-                drawBuilding(b,false,visible && zoom<85,&photos);
+                float range=flying?hypotf(length(half-local),altitude):0;
+                if(range>220) drawBuilding(b,false,false,nullptr,true);
+                else drawBuilding(b,false,visible && zoom<85 && range<90,&photos);
             }
         }
         rlPopMatrix();
     }
     if(visible) encounter.drawBlood(stream,p,radius);
-    if(visible && !eyes && !encounter.dead() && zoom>14) {
+    if(visible && !eyes && !flying && !encounter.dead() && zoom>14) {
         auto disc=[&](float radius,float lift,Color color) {
             Point prev=p+Point{radius,0};
             for(int i=1;i<=32;i++) {
@@ -486,6 +521,10 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
         disc(.96f,.13f,mint);
     }
     encounter.draw(stream,p,radius,shadowPass);
+    if(stand && length(stand->centre-p)<radius+6) {
+        stand->beginDraw();
+        rlPopMatrix();
+    }
     const auto& parked=walker.vehicle;
     if(!parked.mounted && parked.kind!=Ride::Foot && length(parked.centre-p)<radius+3 &&
        stream.contains(parked.centre)) {
@@ -1132,7 +1171,13 @@ struct RoomMenu {
 
 // Frame the whole cathedral on arrival. Blend back to the usual player-centred
 // view as the player walks away, turns the camera or zooms in.
-static Camera3D streetCamera(const World& world,Point player,Point back,float zoom,float elevation) {
+static Camera3D streetCamera(const World& world,Point player,Point back,float zoom,float elevation,float tilt=0) {
+    if(tilt!=0) {
+        float angle=clamp(atanf(slopeFor(zoom))+tilt,.18f,1.46f);
+        auto cam=cameraAt(player,back,zoom,elevation);
+        cam.position=at(player+back*(460*cosf(angle)),elevation+1+460*sinf(angle));
+        return cam;
+    }
     if(world.concepcionView || world.santaCruzView) {
         float blend=plazaBlend(world,player,zoom);
         player=player-back*((world.santaCruzView?43:12)*blend);
@@ -1296,6 +1341,14 @@ static int run(int argc,char** argv) {
     }
     if(argc==2 && string(argv[1])=="--test") { multiplayer::test(); testVehicles(); testSteam(); testLobbyPlace(); testWeather(); testCutaway(); testClock(); testFacades(); testWorld(); testStream(); testWalker(); testEncounter(); testNavigation(); return 0; }
     if(argc==4 && string(argv[1])=="--weather") return checkWeather(stod(argv[2]),stod(argv[3]));
+    if(argc==4 && string(argv[1])=="--check-flight-terrain") {
+        double lat=stod(argv[2]),lon=stod(argv[3]);
+        atomic<bool> cancel{false};
+        auto grid=loadFlightTerrain(lat,lon,cos(lat*DEG2RAD),{},cancel);
+        auto bounds=minmax_element(grid.metres.begin(),grid.metres.end());
+        cout<<"Regional elevations "<<*bounds.first<<" to "<<*bounds.second<<endl;
+        return 0;
+    }
     if(argc==4 && string(argv[1])=="--check-stream") { checkStream(stod(argv[2]),stod(argv[3])); return 0; }
     if(argc==4 && string(argv[1])=="--fetch") {
         auto w=loadWorld(stod(argv[2]),stod(argv[3]));
@@ -1484,8 +1537,11 @@ static int run(int argc,char** argv) {
     bool weatherPreview=preview=="weather" || snowPreview || tracksPreview;
     bool harbourPreview=preview=="harbour";
     bool firstPerson=eyePreview || reloadEyes,captured=false;
-    bool vehiclePreview=preview=="vehicles";
-    float rideZoom=10,orbit=0;
+    bool planePreview=preview=="plane";
+    bool vehiclePreview=preview=="vehicles" || planePreview;
+    float rideZoom=10,orbit=0,walkTilt=0,rideTilt=0;
+    float peekYaw=0,peekTilt=0;
+    bool dragging=false;
     string rideNotice;
     double rideNoticeUntil=0;
     MouseLook mouse;
@@ -1608,6 +1664,12 @@ static int run(int argc,char** argv) {
         zoom=37;
         menu=false;
     } else if(vehiclePreview) {
+        if(planePreview) {
+            world={};
+            world.roads.push_back({{{0,-250},{0,250}},28,Finish::Asphalt,true});
+            addArea(world.water,{{22,-250},{250,-250},{250,250},{86,250},{25,100},{45,40}});
+            buildLand(world);
+        }
         menu=false;
         player={};
     } else if(defaultPreview) {
@@ -1707,6 +1769,7 @@ static int run(int argc,char** argv) {
         matches.push_back({field,"",stod(argv[3]),stod(argv[4])});
     }
     auto cabinet=library::cabinet(stream);
+    auto airfield=airportPlane(stream);
     if(!smoke || libraryPreview) {
         online.lobby=true;
         if(stream.active().geographic) room.visit(online);
@@ -1805,6 +1868,7 @@ static int run(int argc,char** argv) {
                 if(cancelLoad) throw runtime_error("Cancelled");
                 stream.reset(move(next));
                 cabinet=library::cabinet(stream);
+                airfield=airportPlane(stream);
                 snowpack={};
                 air={};
                 restart();
@@ -1986,7 +2050,19 @@ static int run(int argc,char** argv) {
         auto& ride=walker.vehicle;
         bool vehiclesAllowed=online.lobby && online.canStream() && !online.plazaGame;
         auto obstacle=online.plaza || !online.busy()?cabinet:optional<Point>{};
-        if(vehiclePreview) {
+        if(planePreview) {
+            if(!airfield) throw runtime_error("No plane on test runway");
+            ride=*airfield;
+            ride.mounted=true;
+            player=ride.centre;
+            rideZoom=frames<2?11.f:24.f;
+            orbit=frames==0?2.35f:frames==1?.7f:0;
+            if(frames>=2) for(int i=0;i<110;i++) ride.fly(stream,player,1,0,1,false,.05f,{});
+            if(frames==3) {
+                ride.height=ride.altitude=Vehicle::ceiling;
+                encounter.zoomRadar(3);
+            }
+        } else if(vehiclePreview) {
             ride={};
             player={};
             if(!ride.mount(frames<2?Ride::Hatchback:Ride::Trail,stream,player,{0,1},{}))
@@ -1994,14 +2070,23 @@ static int run(int argc,char** argv) {
             orbit=frames%2?.69f:2.04f;
             rideZoom=ride.car()?4.8f:3.15f;
         }
+        bool wasMounted=ride.mounted;
         if(playing && vehiclesAllowed) {
             Point previousOrigin=stream.origin();
             auto note=[&](const char* text){ rideNotice=text; rideNoticeUntil=GetTime()+2; };
             if(IsKeyPressed(KEY_F)) {
                 if(ride.mounted) {
-                    if(abs(ride.speed)>.55f) note("Brake before getting out");
+                    if(ride.plane() && ride.altitude>0) note("Land before getting out");
+                    else if(abs(ride.speed)>.55f) note("Brake before getting out");
                     else if(!ride.park(stream,player,obstacle)) note("Find room beside the vehicle");
                     else if(firstPerson) mouse.face(ride.forward());
+                } else if(!ride.plane() && airfield && airfield->nearby(player) &&
+                          stream.clearPath(player,airfield->centre)) {
+                    ride=*airfield;
+                    player=ride.centre;
+                    ride.mounted=true;
+                    orbit=0;
+                    rideZoom=19;
                 } else if(ride.nearby(player) && stream.clearPath(player,ride.centre)) {
                     player=ride.centre;
                     ride.mounted=true;
@@ -2022,26 +2107,40 @@ static int run(int argc,char** argv) {
                 online.crossSection(shift,encounter);
                 encounter.rebase(shift);
                 cabinet=library::cabinet(stream);
+                airfield=airportPlane(stream);
                 if(online.plaza || !online.busy()) obstacle=cabinet;
             }
         }
+        if(!wasMounted && ride.mounted) rideTilt=0;
         if(playing && ride.mounted && IsKeyPressed(KEY_V)) {
-            rideZoom=rideZoom>14?(ride.car()?10.f:7.f):23.f;
+            rideTilt=0;
+            rideZoom=ride.plane()?(rideZoom>22?16.f:31.f):rideZoom>14?(ride.car()?10.f:7.f):23.f;
             orbit=0;
         } else if(playing && IsKeyPressed(KEY_V)) {
             firstPerson=!firstPerson;
             if(firstPerson) mouse.face(walker.facing());
         }
-        bool eyesActive=firstPerson && !ride.mounted && !encounter.dead() && !encounter.won();
-        bool capture=playing && eyesActive;
+        bool radarCursor=firstPerson && !ride.mounted && IsKeyDown(KEY_LEFT_ALT);
+        bool drag=playing && !radarCursor && IsMouseButtonDown(MOUSE_BUTTON_MIDDLE);
+        bool peek=drag && firstPerson && !ride.mounted;
+        bool eyesActive=firstPerson && !ride.mounted && !peek && !encounter.dead() && !encounter.won();
+        bool capture=drag || (playing && eyesActive && !radarCursor);
+        if(peek && !dragging) { peekYaw=mouse.yaw; peekTilt=0; }
         if(capture!=captured) {
             if(capture) DisableCursor();
             else EnableCursor();
             captured=capture;
-        } else if(captured) mouse.turn(GetMouseDelta());
+        } else if(drag && dragging) {
+            float& angle=ride.mounted?orbit:peek?peekYaw:yaw;
+            float& tilt=ride.mounted?rideTilt:peek?peekTilt:walkTilt;
+            dragOrbit(angle,tilt,GetMouseDelta(),ride.mounted?rideZoom:zoom,
+                      ride.mounted && ride.plane()?ride.altitude:-1.f);
+        } else if(captured && !drag && !dragging) mouse.turn(GetMouseDelta());
+        dragging=drag;
+        float cameraTilt=ride.mounted?rideTilt:peek?peekTilt:walkTilt;
         if(playing && ride.mounted) {
             orbit+=(IsKeyDown(KEY_E)-IsKeyDown(KEY_Q))*dt*1.8f;
-            rideZoom=clamp(rideZoom*powf(.88f,GetMouseWheelMove()),ride.car()?4.5f:3.f,36.f);
+            rideZoom=clamp(rideZoom*powf(.88f,GetMouseWheelMove()),ride.plane()?10.f:ride.car()?4.5f:3.f,36.f);
         } else if(!menu && !eyesActive && !ride.mounted) {
             yaw+=(IsKeyDown(KEY_E)-IsKeyDown(KEY_Q))*dt*1.8f;
             if(IsKeyPressed(KEY_C)) {
@@ -2050,7 +2149,7 @@ static int run(int argc,char** argv) {
             }
             zoom=clamp(zoom*powf(.88f,GetMouseWheelMove()),2.8f,180.f);
         }
-        Point back=eyesActive?mouse.back():Point{sin(yaw),cos(yaw)};
+        Point back=eyesActive?mouse.back():peek?Point{sinf(peekYaw),cosf(peekYaw)}:Point{sin(yaw),cos(yaw)};
         if(playing) {
             int forward=IsKeyPressed(KEY_RIGHT_BRACKET) || IsKeyDown(KEY_RIGHT_BRACKET);
             int backward=IsKeyPressed(KEY_LEFT_BRACKET) || IsKeyDown(KEY_LEFT_BRACKET);
@@ -2074,6 +2173,7 @@ static int run(int argc,char** argv) {
         }
         if(gunPreview) walker.equip(Weapon(int(Weapon::Pistol)+frames));
         Vector2 pixel=GetMousePosition();
+        bool radarHover=playing && encounter.radarInput(!captured && IsCursorOnScreen());
         Point look{};
         int hovered=-1;
         if(eyesActive) {
@@ -2082,8 +2182,8 @@ static int run(int argc,char** argv) {
                 auto sight=mouse.view(player,stream.height(player),walker.stature()).sight;
                 hovered=encounter.hover(stream,sight);
             }
-        } else if(playing && !ride.mounted) {
-            Ray ray=GetScreenToWorldRay(pixel,streetCamera(stream.active(),player,back,zoom,stream.height(player)));
+        } else if(playing && !ride.mounted && !drag && !radarHover) {
+            Ray ray=GetScreenToWorldRay(pixel,streetCamera(stream.active(),player,back,zoom,stream.height(player),cameraTilt));
             hovered=encounter.hover(stream,ray);
             auto goal=pickGround(stream,ray);
             if(hovered>=0) goal=encounter.position(hovered);
@@ -2141,7 +2241,7 @@ static int run(int argc,char** argv) {
             lastMove=frames/moveFrames;
             yaw=lastMove%2?-1.07f:1.07f;
             if(frames%moveFrames==2) walker.attack(Strike(lastMove));
-        } else if((playing && !online.lobby && (captured || IsCursorOnScreen()) && !walker.attacking() &&
+        } else if((playing && !online.lobby && !drag && !radarHover && !radarCursor && (captured || IsCursorOnScreen()) && !walker.attacking() &&
                    !encounter.empty(walker.weapon()) && !encounter.reloading() &&
                    (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) ||
                     (walker.automatic() && IsMouseButtonDown(MOUSE_BUTTON_LEFT)))) ||
@@ -2154,19 +2254,31 @@ static int run(int argc,char** argv) {
         Point moved{};
         if(ride.mounted) {
             Point origin=stream.origin();
-            if(playing && vehiclesAllowed) {
-                ride.drive(stream,player,float(IsKeyDown(KEY_W)-IsKeyDown(KEY_S)),
-                    float(IsKeyDown(KEY_A)-IsKeyDown(KEY_D)),IsKeyDown(KEY_SPACE),dt,obstacle);
-            } else { ride.speed=ride.lean=ride.turn=0; ride.braking=false; }
+            bool wasMounted=ride.mounted;
+        if(playing && vehiclesAllowed) {
+                float throttle=float(IsKeyDown(KEY_W)-IsKeyDown(KEY_S));
+                float steering=float(IsKeyDown(KEY_A)-IsKeyDown(KEY_D));
+                if(ride.plane()) {
+                    ride.fly(stream,player,throttle,steering,
+                        float(IsKeyDown(KEY_UP)-IsKeyDown(KEY_DOWN)),IsKeyDown(KEY_SPACE),dt,obstacle);
+                    if(!ride.mounted) {
+                        rideNotice="Water landing: back at start";
+                        rideNoticeUntil=GetTime()+3;
+                        orbit=0;
+                    }
+                }
+                else ride.drive(stream,player,throttle,steering,IsKeyDown(KEY_SPACE),dt,obstacle);
+            } else if(!ride.plane()) { ride.speed=ride.lean=ride.turn=0; ride.braking=false; }
             Point shift=origin-stream.origin();
             if(shift.x || shift.z) {
                 online.crossSection(shift,encounter);
                 cabinet=library::cabinet(stream);
+                airfield=airportPlane(stream);
                 encounter.rebase(shift);
             }
-            back=Point{-sinf(ride.yaw+orbit),-cosf(ride.yaw+orbit)};
+            if(ride.mounted) back=Point{-sinf(ride.yaw+orbit),-cosf(ride.yaw+orbit)};
         } else if((playing || gait) && (!walker.attacking() || (eyesActive && walker.ranged()))) {
-            Point d=movementStep(back,float(IsKeyDown(KEY_D)-IsKeyDown(KEY_A)),
+            Point d=movementStep(peek?mouse.back():back,float(IsKeyDown(KEY_D)-IsKeyDown(KEY_A)),
                                  float(IsKeyDown(KEY_W)-IsKeyDown(KEY_S)),
                                  IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT),dt);
             if(gait) {
@@ -2182,20 +2294,22 @@ static int run(int argc,char** argv) {
                 Point before=player,origin=stream.origin();
                 bool cabinetBlocks=online.lobby && (online.plaza || !online.busy()) && cabinet &&
                     length(player+d-*cabinet)<.84f && length(player+d-*cabinet)<length(player-*cabinet);
-                if(!cabinetBlocks && !ride.blocks(player+d) && !encounter.blocked(player,player+d)) stream.advance(player,d);
+                bool planeBlocks=vehiclesAllowed && !ride.plane() && airfield && airfield->blocks(player+d);
+                if(!cabinetBlocks && !planeBlocks && !ride.blocks(player+d) && !encounter.blocked(player,player+d)) stream.advance(player,d);
                 Point shift=origin-stream.origin();
                 if(shift.x || shift.z) {
                     ride.centre=ride.centre+shift;
                     if(ride.kind!=Ride::Foot && stream.contains(ride.centre)) ride.ground(stream,ride.centre);
                     online.crossSection(shift,encounter);
                     cabinet=library::cabinet(stream);
+                    airfield=airportPlane(stream);
                 }
                 encounter.rebase(shift);
                 moved=player-before-shift;
             }
         }
         stream.update(player,GetTime(),(menu && !online.running) || job.valid() || !online.canStream() || harbourPreview,
-                      online.combatTeammates());
+                      online.combatTeammates(),ride.mounted && ride.plane()?optional<Point>{ride.forward()}:nullopt);
         photos.update(stream);
         const World& scene=stream.active();
         double lat=scene.latitude-player.z/111320.;
@@ -2236,9 +2350,15 @@ static int run(int argc,char** argv) {
             eyesActive=firstPerson;
             windTravel={air.windX*3,air.windZ*3};
         }
+        if(planePreview && frames==3) {
+            air.clouds=.56f;
+            windTravel={12,5};
+        }
         Point offset=stream.origin();
         lighting.origin={offset.x,scene.terrain.seaLevelOffset,offset.z};
-        float elevation=stream.height(player);
+        const Vehicle* stand=vehiclesAllowed && airfield && !ride.plane()?&*airfield:nullptr;
+        bool piloting=ride.mounted && ride.plane();
+        float elevation=piloting?ride.height:stream.height(player);
         float slopeX=stream.height(player+Point{.5f,0})-stream.height(player-Point{.5f,0});
         float slopeZ=stream.height(player+Point{0,.5f})-stream.height(player-Point{0,.5f});
         FirstPersonView eyeView{};
@@ -2287,7 +2407,14 @@ static int run(int argc,char** argv) {
         array<string,4> streams;
         if(online.voiceAvailable()) streams=online.audio(microphone);
         if(!smoke) voice.play(sound,listen,streams,online.distances(player));
-        Camera3D cam=eyes?eyes->camera:streetCamera(scene,player,back,sceneZoom,elevation);
+        Camera3D cam=eyes?eyes->camera:streetCamera(scene,player,back,sceneZoom,elevation,cameraTilt);
+        if(piloting) {
+            float angle=clamp(flightAngle(ride.altitude)+cameraTilt,
+                              -min(.85f,ride.altitude/45),1.46f);
+            float distance=rideZoom*.9f;
+            cam={at(player+back*(distance*cosf(angle)),elevation+2+distance*sinf(angle)),
+                 at(player,elevation+2),{0,1,0},55,CAMERA_PERSPECTIVE};
+        }
         if(reloadPreview && !reloadEyes) {
             cam={{player.x+1.8f,elevation+2.15f,player.z+1.45f},
                  {player.x,elevation+1.45f,player.z+.24f},{0,1,0},1.48f,CAMERA_ORTHOGRAPHIC};
@@ -2309,13 +2436,15 @@ static int run(int argc,char** argv) {
         if(smoke && !levelPreview) sky={previewAngle,1.24f,1,0};
         if(weatherPreview && frames>=10) sky=GameClock(frames<12?1080:1320).sky();
         Color horizon=skyHorizon(sky,air);
+        float viewSlope=eyes || piloting?slopeFor(sceneZoom):
+            max(.1f,(cam.position.y-cam.target.y)/max(.01f,hypotf(cam.position.x-cam.target.x,cam.position.z-cam.target.z)));
         double renderStart=benchmark?GetTime():0;
         if(lit) {
             lighting.setSky(sky);
             lighting.updateTracks(tracks,player+offset);
-            lighting.setWeather(air,cam,windTravel,horizon,snowpack);
+            lighting.setWeather(air,cam,windTravel,horizon,snowpack,piloting?ride.altitude:-1.f);
             lighting.beginShadow(player,sceneZoom,sky.angle,elevation,sky.slope);
-            render(stream,player,back,walker,encounter,photos,sceneZoom,true,false,eyes);
+            render(stream,player,back,walker,encounter,photos,stand,sceneZoom,viewSlope,true,false,eyes);
             lighting.endShadow();
             if(benchmark) shadowSeconds+=GetTime()-renderStart;
             float range=sceneZoom*hypotf(float(width)/height,1.32f)*.5f;
@@ -2330,23 +2459,33 @@ static int run(int argc,char** argv) {
                     }
                 }
             }
-            if(nearest<=range && lighting.beginReflection(cam,waterLevel)) {
-                render(stream,player,back,walker,encounter,photos,sceneZoom,false,true,eyes);
+            if((!piloting || ride.altitude<150) && nearest<=range && lighting.beginReflection(cam,waterLevel)) {
+                render(stream,player,back,walker,encounter,photos,stand,sceneZoom,viewSlope,false,true,eyes);
                 lighting.endReflection();
             }
         }
         ClearBackground(horizon);
         if(lit && (weatherPreview || !report.label.empty())) lighting.drawSky(cam);
+        double nearClip=rlGetCullDistanceNear(),farClip=rlGetCullDistanceFar();
+        if(piloting) rlSetClipPlanes(max(1.f,rideZoom*.25f),20000);
         BeginMode3D(cam);
         if(lit) lighting.beginScene(benchmark?3.f:float(GetTime()));
-        render(stream,player,back,walker,encounter,photos,sceneZoom,false,false,eyes);
+        render(stream,player,back,walker,encounter,photos,stand,sceneZoom,viewSlope,false,false,eyes);
         if(lit) lighting.endScene();
         encounter.drawShots(stream,cam);
         bool inLibraryWorld=online.lobby && (online.plaza || !online.busy());
         if(inLibraryWorld && cabinet && length(*cabinet-player)<45)
             library::drawCabinet(*cabinet,stream.height(*cabinet),scene.spawn);
-        drawPrecipitation(cam,air,lighting.origin,windTravel,weatherPreview?3.f:float(GetTime()),sky.daylight);
+        Atmosphere localAir=air;
+        if(piloting) {
+            float deck=1200-500*max(air.rain,air.snow);
+            float amount=clamp((deck+150-ride.altitude)/300,0.f,1.f);
+            localAir.rain*=amount;
+            localAir.snow*=amount;
+        }
+        drawPrecipitation(cam,localAir,lighting.origin,windTravel,weatherPreview?3.f:float(GetTime()),sky.daylight);
         EndMode3D();
+        if(piloting) rlSetClipPlanes(nearClip,farClip);
         if(weatherPreview) {
             EndDrawing();
             TakeScreenshot(TextFormat(tracksPreview?"footprints-%i.png":snowPreview?"snow-%i.png":"weather-%i.png",frames));
@@ -2451,6 +2590,19 @@ static int run(int argc,char** argv) {
             const char* hint=ride.mounted?TextFormat("%s   %s%d km/h   [F] Exit",ride.car()?"Hatchback":"Trail 80",
                 ride.speed<0?"R ":"",int(roundf(abs(ride.speed)*3.6f))):
                 ride.nearby(player)?"[F] Get in     1 Car    2 Bike":"[1] Hatchback     [2] Trail bike";
+            if(piloting) {
+                controls="W/S speed   A/D turn   Up/Down climb/dive   Space brake   F exit";
+                hint=TextFormat("%d km/h    %d m AGL",int(roundf(ride.speed*3.6f)),int(roundf(ride.altitude)));
+                if(!ride.altitude && ride.speed<18)
+                    hint=TextFormat("%d km/h   W + Up to lift",int(roundf(ride.speed*3.6f)));
+            } else if((stand && stand->nearby(player) && !ride.mounted) || (ride.plane() && ride.nearby(player)))
+                hint="[F] Board light plane";
+            else if(stand && !ride.mounted && !ride.nearby(player)) {
+                Point delta=stand->centre-player;
+                float angle=atan2f(delta.x,-delta.z);
+                static const char* compass[]={"N","NE","E","SE","S","SW","W","NW"};
+                hint=TextFormat("Plane  %d m  %s",int(length(delta)),compass[(int(roundf(angle*4/PI))+8)%8]);
+            }
             if(GetTime()<rideNoticeUntil) hint=rideNotice.c_str();
             DrawRectangle(width-268,136,250,36,ink);
             label(hint,width-255,146,16,paper,true);
@@ -2502,7 +2654,12 @@ static int run(int argc,char** argv) {
                 }
             }
         }
-        if((live || packPreview) && !menu && !online.lobby) encounter.hud(stream,cam,player,walker.fallen(),gameClock.minuteOfDay());
+        if(!menu && (live || packPreview || vehiclePreview || menuPreview || harbourPreview)) {
+            if(!online.lobby) encounter.hud(stream,cam,player,walker.fallen());
+            if(!encounter.dead() && !encounter.won())
+                encounter.radar(stream,cam,player,ride.mounted?ride.forward():walker.facing(),
+                                gameClock.minuteOfDay(),online.lobby);
+        }
         if(sound) {
             if(soundPanel(voice,width,height)) toggleSound();
         } else if(games.visible) {
@@ -2731,7 +2888,7 @@ static int run(int argc,char** argv) {
         if(playing && chooseCharacter) {
             if(captured) { EnableCursor(); captured=false; }
             picker.open(walker.survivor(),walker.characterFile());
-        } else if(playing && inLibraryWorld && !eyes && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        } else if(playing && !drag && !radarHover && inLibraryWorld && !eyes && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             bool hit=CheckCollisionPointRec(pixel,{float(width-245),18,227,65});
             if(cabinet && length(*cabinet-player)<6) {
                 Point p=*cabinet;
@@ -2742,7 +2899,7 @@ static int run(int argc,char** argv) {
             if(hit) menu=room.open=room.libraryOpen=true;
         }
 
-        bool dot=!online.lobby && (playing || eyePreview) && !encounter.dead() && !encounter.won() && (eyes || IsCursorOnScreen());
+        bool dot=!online.lobby && !drag && !radarHover && !radarCursor && (playing || eyePreview) && !encounter.dead() && !encounter.won() && (eyes || IsCursorOnScreen());
         if(checkBattle) {
             dot=true;
             // Aim at the hips because the torso swings clear during hit reactions.

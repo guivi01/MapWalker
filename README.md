@@ -1,8 +1,8 @@
-# MapWalker 1.9.14
+# MapWalker 1.9.15
 
 **English** · [Español](README.es.md)
 
-**[Download MapWalker for Windows x64 (.msi)](https://github.com/guivi01/MapWalker/releases/download/v1.9.14/MapWalker-1.9.14-x64.msi)** | [Release notes](https://github.com/guivi01/MapWalker/releases/tag/v1.9.14)
+**[Download MapWalker for Windows x64 (.msi)](https://github.com/guivi01/MapWalker/releases/download/v1.9.15/MapWalker-1.9.15-x64.msi)** | [Release notes](https://github.com/guivi01/MapWalker/releases/tag/v1.9.15)
 
 MapWalker lets you walk or drive through real places, meet friends, talk while playing other PC games, and start a game of Zombie Survival. You can change it with an AI assistant even if you've never written a program. **Start with one small change on your own PC.** You can do that without a website, a cloud account, an API key or a public server.
 
@@ -278,7 +278,11 @@ In the default overhead view, your character faces the mouse cursor while you mo
 
 Press **V** during play to switch to first person. Move the mouse to turn and look up or down. **W/S** move forward and back, **A/D** strafe, and **Shift** runs. Aim with the centre crosshair and left-click to attack. You can move while firing. **F** collects supplies and **1–9** select weapons. **Esc** or **M** opens the menu and releases the mouse. Press **V** again to restore the previous overhead angle and zoom.
 
-In overhead view, rotate with Q/E and zoom with the wheel. Press C to toggle a close-up of Flux. Use Q/E to see the outfit from different angles. The clock above the radar follows local time when live daylight data is available. Press either bracket key to switch to manual time and F9 to return to local time. The offline clock starts at 09:00. In manual or offline mode one real second advances one game minute during active play. Tap `[` to rewind 15 minutes or `]` to advance 15 minutes. Hold either key to move three game hours per second after a short delay. The accelerated clock pauses in the menu, while the game is unfocused and after victory or defeat. Changing the time affects lighting and leaves combat speed unchanged. Press M to open the menu and Escape to toggle it. Close the window to quit. Closing the game waits for pending requests. A map request can take 40 seconds, plus one lighter retry after a temporary network failure or incomplete response.
+Hold the **middle mouse button** and move the mouse horizontally to orbit or vertically to tilt. This works on foot, in a car, on a bike and in a plane. In first person, dragging gives a temporary outside view. Release the button to return to your original aim.
+
+In overhead view, rotate with Q/E and zoom with the wheel. Press C to toggle a close-up of Flux. Use Q/E to see the outfit from different angles. The bottom-right radar in both social play and Zombie Survival rotates with the camera. The compass ring highlights north in gold. The white arrow shows your facing or vehicle heading, including when you orbit the plane. Blue marks mapped water, green marks land and dark areas are outside the loaded map. Click **+** or **−** to change the radius from 25 to 750 metres, or use the **=** and **-** keys. In first person, hold **Left Alt** to release the cursor for the buttons.
+
+The clock above the radar follows local time when live daylight data is available. Press either bracket key to switch to manual time and F9 to return to local time. The offline clock starts at 09:00. In manual or offline mode one real second advances one game minute during active play. Tap `[` to rewind 15 minutes or `]` to advance 15 minutes. Hold either key to move three game hours per second after a short delay. The accelerated clock pauses in the menu, while the game is unfocused and after victory or defeat. Changing the time affects lighting and leaves combat speed unchanged. Press M to open the menu and Escape to toggle it. Close the window to quit. Closing the game waits for pending requests. A map request can take 40 seconds, plus one lighter retry after a temporary network failure or incomplete response.
 
 In third person, foreground buildings automatically disappear when they block the area around your character. Zooming out widens the clear area to a maximum of six metres on each side. Slate-grey footprints mark the ground where hidden buildings still block movement. Walkable passages stay clear. Hidden buildings still block shots and cast shadows. Run `MapWalker --smoke alley` to preview the effect in a narrow gap.
 
@@ -296,6 +300,17 @@ In a local, public or private social lobby, stand on open ground and press **1**
 | Q / E and mouse wheel | Orbit and zoom |
 
 Each player has one personal vehicle. Selecting another replaces the parked one. Lobby players see occupied vehicles. Parked vehicles stay local and clear on location or mode changes. The map streams as you drive. If terrain ahead has not loaded, stop at the boundary until it is available. Leaving the vehicle restores your walking view. Zombie Survival keeps its weapon controls and remains on foot.
+
+### Flying a light plane
+
+In a social lobby, select a location near a mapped runway. Each airport section can offer one personal high-wing plane on a clear runway, taxiway or near an airport point. Walk up to the cabin and press **F** to board. Boarding replaces your previous personal vehicle. Maps cached before the flight update may lack airport data. See the cache refresh instructions below.
+
+- Hold **W** and **Up arrow** together. The plane lifts off at about 65 km/h. Release Up to level out.
+- Use **A/D** to turn, **W/S** to adjust speed and **Up/Down arrows** to climb or descend. The display shows height above ground (AGL). Flight assistance limits climbs to 5,000 m above terrain and helps clear obstacles. You can fly over water. Touching down on mapped water returns you on foot to the original starting point of the current lobby map.
+- Use **V** to switch chase distances, **Q/E** to orbit and the wheel to zoom. At an unloaded map edge the plane waits for the next section.
+- Line up over clear ground and hold **Down arrow** to land. Release the throttle, hold **Space** to brake and press **F** once stopped. **S** reverses on the ground.
+
+Use `MapWalker --smoke plane` in a scratch folder to preview the plane on a runway and in flight.
 
 Use `MapWalker --smoke vehicles` in a scratch folder to inspect the models and rider pose.
 
@@ -316,7 +331,7 @@ For a local scan without launching anything, run `MapWalker.exe --check-games` f
 
 ## Windows updates
 
-Install 1.9.14 manually if you have a version older than 1.6.0. While the starting map loads, MapWalker checks `/downloads/latest.txt` on the startup multiplayer server (default `https://mapwalker.guivi.one`). It downloads the installer from that same server. The prompt shows the source. A missing or invalid feed skips the update without switching servers. If a newer release is available, MapWalker asks before joining the lobby. Choose **Download & install** to start the download or **Later** (Esc) to continue and check again on the next launch. On v1.9.0, open **L** then **Locations** to see the update prompt. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
+Install 1.9.15 manually if you have a version older than 1.6.0. While the starting map loads, MapWalker checks `/downloads/latest.txt` on the startup multiplayer server (default `https://mapwalker.guivi.one`). It downloads the installer from that same server. The prompt shows the source. A missing or invalid feed skips the update without switching servers. If a newer release is available, MapWalker asks before joining the lobby. Choose **Download & install** to start the download or **Later** (Esc) to continue and check again on the next launch. On v1.9.0, open **L** then **Locations** to see the update prompt. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
 
 ## Public plaza
 
@@ -342,7 +357,7 @@ Walk around with **WASD**, switch views with **V**, and speak hands-free with ne
 
 ## Online co-op
 
-Use matching MapWalker 1.9.14 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
+Use matching MapWalker 1.9.15 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
 
 1. Choose a character. The host chooses a location, then presses **M** and selects **Private rooms**. The default host location is Catedral de La Laguna. Choose Offline district for a match without geographic data.
 2. The host clicks **Create survival game**, then **Copy invite**. This starts a fresh team game on the current district and shares its location with the relay and guests. The default relay is `mapwalker.guivi.one`. Edit **Relay server** for this session or use **L** > **Server** to save a different default.
@@ -509,7 +524,7 @@ Expect both paths to return `True`. If your NuGet cache is elsewhere, check that
 The sample shows this checkout’s version. Set a new version in `version.h` before publishing and update the example to match. Building again with the same version replaces the local MSI for that version. Keep published packages and manifests in a separate archive.
 
 ```powershell
-$Version = '1.9.14'
+$Version = '1.9.15'
 ./installer/Build.ps1 -Version $Version
 ```
 
@@ -527,12 +542,12 @@ Only run the next command when you intend to publish to that server.
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
 ```
 
-1. **Build** creates `build/dist/MapWalker-1.9.14-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
+1. **Build** creates `build/dist/MapWalker-1.9.15-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
 2. **CheckOnly** signs the version, byte count and SHA-256 with the Windows user key `MapWalker.UpdateSigning.v1`, verifies them with the built client and confirms the local file and remote configuration without uploading. The publisher checks the server's configured domain against `distribution.h` and uses that hostname for HTTPS verification, even when SSH uses an IP address.
 3. **Publish** uploads the MSI to a temporary file over SCP and checks its SHA-256 on the VM. The first run backs up the Caddyfile, adds a download route and mounts `$HOME/mapwalker/downloads` read-only in Caddy. Run the first publish between games because Caddy may briefly restart. The script stops for manual review if a Compose override already exists before setup.
 4. **Verify and share** only after the script prints `Verified download`. It downloads the public MSI over HTTPS and compares its SHA-256 with the local build. Anyone with the URL can download it. Older versions remain available under their own filenames.
 
-If you also publish to the original update server, the URL will be `https://mapwalker.guivi.one/downloads/MapWalker-1.9.14-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Select the published server or set `MAPWALKER_SERVER`, then run `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
+If you also publish to the original update server, the URL will be `https://mapwalker.guivi.one/downloads/MapWalker-1.9.15-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Select the published server or set `MAPWALKER_SERVER`, then run `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
 
 ## Loading a map
 
@@ -627,7 +642,7 @@ Level 1 has five zombies. Each new level adds one zombie and increases movement 
 
 Zombies spread out across nearby streets and open ground, typically 16 to 53 metres away. Cramped areas can bring them closer. Roamers spot you within 14 metres, patrols within 11 metres and guards near supplies within 8 metres. Zombies that have not spotted anyone gradually leave their posts or wandering routes to approach the nearest player, even if everyone stays still. On level 1 the first search starts 6 to 8.5 seconds after spawning, with another zombie starting roughly every 3.5 seconds. Later waves shorten these delays. Searching zombies walk or crawl, checking the nearest player's position every 2 to 4 seconds and looking for ways around obstacles. They can still give chase immediately when they spot you nearby. If you walk over 115 metres away they can relocate to the new area with their remaining health.
 
-The radar rotates with the camera. Gold squares mark weapons, gold rings highlight new unlocks, orange bars mark ammo, green crosses show health packs and red dots mark zombies. A ring around a zombie means it is chasing you. The radar covers 55 metres and keeps distant enemies on its rim. Run `MapWalker --smoke patrol` for an overview of a live wave.
+The radar rotates with the camera. Gold squares mark weapons, gold rings highlight new unlocks, orange bars mark ammo, green crosses show health packs and red dots mark zombies. A ring around a zombie means it is chasing you. The radar starts at a 55-metre radius and keeps distant enemies on its rim. Run `MapWalker --smoke patrol` for an overview of a live wave.
 
 Hold Shift to sprint away or break contact behind a building. Red bars show nearby enemy health. A yellow bar fills as a zombie winds up. Standing zombies swipe, slam or bite. Crawlers rake with one arm or snap forward. Zombies switch moves on consecutive attempts. Move out of range or land a strike to interrupt it.
 
@@ -678,7 +693,11 @@ Continuous walking works in public plazas, private social lobbies, local explora
 
 Walk towards any edge to load the next 500 m section. Within 200 m of an edge, the game checks disk and prepares the neighbour in the background. Corners also trigger a diagonal request. The HUD shows your current coordinates. You can cross a loaded edge without respawning or reopening the menu. The offline district repeats without network requests.
 
-The game keeps the current section and up to eight neighbours in memory. In multiplayer survival the host also keeps sections around each teammate for combat and collision checks. A single background worker fetches nearby sections, including elevation tiles where needed. A slow download can temporarily stop movement at the edge. You can still walk elsewhere. Failed sections retry after five seconds while you remain nearby, doubling the delay up to one minute. Selecting another destination discards obsolete results. Cached files remain on disk until manually removed.
+Boarding a plane starts loading all eight surrounding sections, with priority given to the direction of travel. A separate background task samples a 20 km × 20 km area of cached or downloaded Terrarium elevation tiles at 125 m spacing. This regional view refreshes as you travel. The horizon fades into haze around 6.5 km away. Distant ground colours and vegetation patterns are procedural. The regional mesh estimates sea from elevation and uses a flat fallback if the tiles are unavailable. Only detailed sections determine collision, water landings and radar coverage. A slow detailed download can still pause flight at a boundary.
+
+The chase view tilts down as you climb. Distant buildings use their shells and roofs, with close-up trim, trees and shoreline details reserved for lower views. The flight view uses surface weather to estimate a drifting cloud layer roughly 700–1,200 m above ground. Rain and snow fade out as you climb through it. The cloud height is a visual estimate.
+
+The game keeps the current section and up to eight neighbours in memory. It also retains the starting section for water respawns. In multiplayer survival the host also keeps sections around each teammate for combat and collision checks. A single background worker fetches nearby sections, including elevation tiles where needed. A slow download can temporarily stop movement at the edge. You can still walk elsewhere. Failed sections retry after five seconds while you remain nearby, doubling the delay up to one minute. Selecting another destination discards obsolete results. Cached files remain on disk until manually removed.
 
 The grid uses a local projection anchored at the chosen latitude. For very long north/south journeys, scale accuracy gradually decreases. The existing polar and date-line restrictions still apply. Neighbouring downloads include a 20 m margin on each side to pick up features crossing the join. Shared terrain edges use matching elevations, but differences in map coverage can still affect buildings, trees and shorelines.
 

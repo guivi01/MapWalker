@@ -15,6 +15,8 @@ class Daylight {
     Shader shader{};
     Shader skyShader{};
     Vector4 weather{};
+    Vector2 flight{};
+    int flightLoc=-1;
     Vector2 snowCover{};
     int snowLoc=-1;
     RenderTexture2D trackMask{};
@@ -37,7 +39,7 @@ public:
     void close();
     void beginShadow(Point player,float zoom,float angle,float ground=0,float slope=1.24f);
     void setSky(SkyLight sky) { cycle={sky.daylight,sky.twilight}; }
-    void setWeather(const Atmosphere& air,Camera3D camera,Vector2 displacement,Color horizon,const Snowpack& pack);
+    void setWeather(const Atmosphere& air,Camera3D camera,Vector2 displacement,Color horizon,const Snowpack& pack,float altitude=-1);
     void drawSky(Camera3D camera);
     void updateTracks(const Footprints& prints,Point centre);
     void endShadow();
@@ -50,8 +52,10 @@ public:
 Color skyHorizon(SkyLight sky,const Atmosphere& air);
 void drawPrecipitation(Camera3D camera,const Atmosphere& air,Vector3 origin,Vector2 displacement,float seconds,float daylight);
 
+class MapStream;
+void drawFlightTerrain(const MapStream& map,Point player);
 class PhotoLayer;
-void drawBuilding(const Building& building,bool shadowPass,bool fine,const PhotoLayer* photos=nullptr);
+void drawBuilding(const Building& building,bool shadowPass,bool fine,const PhotoLayer* photos=nullptr,bool shellOnly=false);
 
 // Frustum bounds for the current render pass in section-local coordinates.
 class ViewBounds {
@@ -60,4 +64,4 @@ public:
     ViewBounds(Point offset={},float height=0);
     bool visible(Point centre,float y,float halfX,float halfY,float halfZ) const;
 };
-void drawLand(const World& world,bool shadowPass,const ViewBounds& view);
+void drawLand(const World& world,bool shadowPass,const ViewBounds& view,float flightHeight=0);

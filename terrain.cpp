@@ -64,10 +64,10 @@ Tile getTile(int zoom,int x,int y) {
     return tile;
 }
 
-Terrain sample(double lat,double lon,double scale) {
+template<class Grid>
+void sampleGrid(Grid& grid,double lat,double lon,double scale,int zoom) {
     constexpr double radians=.017453292519943295;
     if(abs(lat)>85) throw runtime_error("Outside Mercator coverage");
-    int zoom=scale<.25?11:scale<.5?12:13;
     double width=256.*(1<<zoom);
     map<pair<int,int>,Tile> loaded;
     auto pixel=[&](int x,int y) {
@@ -80,10 +80,9 @@ Terrain sample(double lat,double lon,double scale) {
         if(v<-11000 || v>9000) throw runtime_error("Invalid elevation");
         return v;
     };
-    Terrain grid;
-    for(int z=0;z<=Terrain::cells;z++) for(int x=0;x<=Terrain::cells;x++) {
-        double latitude=lat-(z*Terrain::step-limit)/111320.;
-        double longitude=lon+(x*Terrain::step-limit)/(111320.*scale);
+    for(int z=0;z<=Grid::cells;z++) for(int x=0;x<=Grid::cells;x++) {
+        double latitude=lat-(z-Grid::cells/2)*Grid::step/111320.;
+        double longitude=lon+(x-Grid::cells/2)*Grid::step/(111320.*scale);
         // Web Mercator coordinates measured from the first pixel centre.
         double u=width*(longitude+180)/360-.5;
         double v=width*(1-asinh(tan(latitude*radians))/3.141592653589793)/2-.5;
@@ -93,6 +92,11 @@ Terrain sample(double lat,double lon,double scale) {
         auto row=[&](int k){ return (1-a)*pixel(i,k)+a*pixel(i+1,k); };
         grid.node(x,z)=row(j)*(1-b)+row(j+1)*b;
     }
+}
+
+Terrain sample(double lat,double lon,double scale) {
+    Terrain grid;
+    sampleGrid(grid,lat,lon,scale,scale<.25?11:scale<.5?12:13);
     grid.available=true;
     grid.seaLevelOffset=grid.node(Terrain::cells/2,Terrain::cells/2);
     for(float& y:grid.grid) y-=grid.seaLevelOffset;
@@ -172,6 +176,15 @@ void fitScene(World& world,const vector<Border>& borders) {
         anchorBuilding(b);
     }
 }
+}
+
+FlightTerrain loadFlightTerrain(double lat,double lon,double scale,Point centre,const atomic<bool>& cancel) {
+    struct Reset { ~Reset(){ streamCancel=nullptr; } } reset;
+    streamCancel=&cancel;
+    FlightTerrain grid;
+    grid.centre=centre;
+    sampleGrid(grid,lat,lon,scale,scale<.25?8:scale<.5?9:10);
+    return grid;
 }
 
 void anchorBuilding(Building& b) {

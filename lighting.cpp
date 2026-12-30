@@ -1,4 +1,5 @@
 #include "lighting.h"
+#include "streaming.h"
 #include "facades.h"
 #include <rlgl.h>
 #include <raymath.h>
@@ -54,6 +55,7 @@ uniform vec4 weather; // cloud cover, rain, snow, extinction per metre
 uniform vec2 snowCover;
 uniform sampler2D tracks;
 uniform vec3 trackArea;
+uniform vec2 flight; // altitude + 1 (zero outside flight), cloud deck in scene coordinates
 uniform vec4 observer; // viewing position and virtual overhead distance
 uniform vec3 hazeColor;
 uniform vec2 drift;
@@ -110,7 +112,21 @@ vec3 landscape(vec3 n) {
     }
     return tint;
 }
+vec3 regionalLand(vec3 n) {
+    vec2 p=world.xz+origin.xz;
+    float relief=noise(p*.0013)+.45*noise(p*.004)+.19*noise(p*.014);
+    vec2 plots=mat2(.92,.39,-.39,.92)*p*vec2(.006,.009)+relief*.38;
+    float fields=hash(floor(plots));
+    vec3 meadow=mix(vec3(.35,.47,.24),vec3(.68,.62,.37),fields);
+    vec3 forest=mix(vec3(.14,.30,.21),vec3(.25,.41,.26),noise(p*.026)+.5);
+    vec3 land=mix(meadow,forest,smoothstep(.02,.29,relief));
+    float rock=smoothstep(.12,.55,1.-n.y);
+    return mix(land,vec3(.55,.51,.46),rock)*(1.+.12*noise(p*.06));
+}
 vec3 material(vec3 n) {
+    if(finish==24) return regionalLand(n);
+    if(flight.x>0. && finish==13 && facadeUV.y<-.5 && facadeUV.y>-1.5)
+        return mix(landscape(n),regionalLand(n),smoothstep(100.,600.,length(world-observer.xyz)));
     if(finish==32) {
         vec3 photo=texture(texture0,facadeUV).rgb;
         return facadeUV.y<0. || facadeUV.y>1.?tint:photo;
@@ -317,6 +333,29 @@ void main() {
         lit=mix(lit,vec3(1.,.74,.40),.87*(1.-day));
     float distanceToEye=length(world-observer.xyz)+observer.w;
     float mist=1.-exp(-weather.w*max(0.,distanceToEye-3.));
+    if(flight.x>0.) {
+        // A ground weather report describes a finite layer. Integrate only
+        // the part of each view ray below it, leaving the aircraft clear.
+        vec3 ray=world-observer.xyz;
+        float lengthAir=max(0.,distanceToEye-32.);
+        float inside=clamp((flight.y-observer.y)/min(-.1,ray.y),0.,1.);
+        float below=observer.y<flight.y?1.:1.-inside;
+        float extinction=mix(weather.w,.0007*cover+.0018*weather.y+.002*weather.z,
+                             smoothstep(20.,350.,flight.x));
+        mist=1.-exp(-lengthAir*(.000045+extinction*below));
+        if(cover>.01 && world.y<flight.y && observer.y>flight.y) {
+            vec2 p=(observer.xz+ray.xz*inside+origin.xz-drift)*.0019;
+            float f=noise(p)+.52*noise(p*2.25)+.27*noise(p*5.3)+.12*noise(p*12.);
+            float edge=.58-cover*.98;
+            float mask=smoothstep(edge-.14,edge+.15,f)*smoothstep(0.,.16,cover);
+            mask*=smoothstep(0.,280.,observer.y-flight.y)*smoothstep(30.,250.,distanceToEye);
+            vec3 cloud=mix(vec3(.14,.18,.26),vec3(.94,.96,1.),day);
+            cloud=mix(cloud,vec3(.98,.69,.56),dusk*.46)*(.88+.18*f-.08*weather.y);
+            lit=mix(lit,cloud,mask);
+            mist*=1.-.84*mask;
+        }
+        mist=mix(mist,1.,smoothstep(4200.,6500.,length(ray.xz)));
+    }
     finalColor=vec4(mix(lit,hazeColor,mist),1.);
 }
 )glsl";
@@ -425,14 +464,14 @@ static void drawPhotographed(const Building& b,bool fine,const PhotoLayer& photo
     rlEnd();
 }
 
-void drawBuilding(const Building& b,bool shadowPass,bool fine,const PhotoLayer* photos) {
+void drawBuilding(const Building& b,bool shadowPass,bool fine,const PhotoLayer* photos,bool shellOnly) {
     if(!shadowPass && photos && photos->hasPhotos()) {
         drawPhotographed(b,fine,*photos);
         return;
     }
     rlBegin(RL_TRIANGLES);
     for(auto& face:b.shell) triangle(face,shadowPass);
-    if(!shadowPass) {
+    if(!shadowPass && !shellOnly) {
         for(auto& face:b.details) triangle(face,false);
         if(fine) for(auto& face:b.trim) triangle(face,false);
     }
@@ -451,6 +490,7 @@ bool Daylight::init() {
     trackLoc=GetShaderLocation(shader,"tracks");
     trackAreaLoc=GetShaderLocation(shader,"trackArea");
     observerLoc=GetShaderLocation(shader,"observer");
+    flightLoc=GetShaderLocation(shader,"flight");
     hazeLoc=GetShaderLocation(shader,"hazeColor");
     driftLoc=GetShaderLocation(shader,"drift");
     skyShader=LoadShaderFromMemory(nullptr,skyFragment);
@@ -531,7 +571,8 @@ Color skyHorizon(SkyLight sky,const Atmosphere& air) {
     return ColorLerp(clear,grey,std::max(air.fog,air.clouds));
 }
 
-void Daylight::setWeather(const Atmosphere& air,Camera3D camera,Vector2 displacement,Color horizon,const Snowpack& pack) {
+void Daylight::setWeather(const Atmosphere& air,Camera3D camera,Vector2 displacement,Color horizon,const Snowpack& pack,float altitude) {
+    flight={altitude+1,camera.target.y-altitude+1200.f-500.f*std::max(air.rain,air.snow)};
     snowCover={pack.ground,pack.roofs};
     bool perspective=camera.projection==CAMERA_PERSPECTIVE;
     auto eye=perspective?camera.position:camera.target;
@@ -552,7 +593,8 @@ void Daylight::drawSky(Camera3D camera) {
     auto up=Vector3Scale(Vector3CrossProduct(right,forward),scale);
     right=Vector3Scale(right,scale*screen.x/screen.y);
     Vector2 offset={(origin.x+camera.position.x-drift.x)*.015f,(origin.z+camera.position.z-drift.y)*.015f};
-    Vector4 state={cycle.x,cycle.y,weather.x,std::min(1.f,weather.w*40)};
+    float overhead=flight.x>0?std::clamp((flight.y+150-camera.position.y)/300,0.f,1.f):1.f;
+    Vector4 state={cycle.x,cycle.y,weather.x*overhead,std::min(1.f,weather.w*40)*overhead};
     BeginShaderMode(skyShader);
     auto set=[&](const char* name,const void* value,int type=SHADER_UNIFORM_VEC3) {
         SetShaderValue(skyShader,GetShaderLocation(skyShader,name),value,type);
@@ -691,6 +733,7 @@ void Daylight::beginScene(float seconds) {
         rlEnableTexture(trackMask.texture.id);
         rlActiveTextureSlot(0);
     }
+    SetShaderValue(shader,flightLoc,&flight,SHADER_UNIFORM_VEC2);
     SetShaderValue(shader,observerLoc,&observer,SHADER_UNIFORM_VEC4);
     SetShaderValue(shader,hazeLoc,&haze,SHADER_UNIFORM_VEC3);
     SetShaderValue(shader,driftLoc,&drift,SHADER_UNIFORM_VEC2);
@@ -743,7 +786,81 @@ bool ViewBounds::visible(Point p,float y,float xh,float yh,float zh) const {
     return inside(clip.m0,clip.m4,clip.m8,clip.m12) && inside(clip.m1,clip.m5,clip.m9,clip.m13);
 }
 
-void drawLand(const World& world,bool shadowPass,const ViewBounds& view) {
+// Draw a low-resolution height field outside the detailed tiles. Its vertices
+// stay fixed in map space, including when the active section changes.
+void drawFlightTerrain(const MapStream& map,Point player) {
+    constexpr float step=FlightTerrain::step;
+    constexpr int side=4, radius=14;
+    static_assert(step*side==2*limit);
+    auto region=map.flightTerrain();
+    float datum=map.active().terrain.seaLevelOffset;
+    Point origin=map.origin();
+    ViewBounds view;
+    auto sample=[&](Point p) {
+        if(std::abs(p.x)<=751 && std::abs(p.z)<=751) {
+            // Snap shared corners to the high resolution grid on either side.
+            for(float dx:{-.1f,.1f}) for(float dz:{-.1f,.1f}) {
+                Point q=p+Point{dx,dz};
+                if(map.contains(q)) return map.height(q);
+            }
+        }
+        if(!region) return 0.f;
+        Point relative=p+origin-region->centre;
+        constexpr int n=FlightTerrain::cells;
+        int x=std::clamp(n/2+int(roundf(relative.x/step)),0,n);
+        int z=std::clamp(n/2+int(roundf(relative.z/step)),0,n);
+        return std::max(0.f,region->metres[z*(n+1)+x])-datum;
+    };
+    auto emit=[&](Vertex a,Vertex b,Vertex c) {
+        bool sea=region && a.y+datum<=0 && b.y+datum<=0 && c.y+datum<=0;
+        triangle({a,b,c,sea?0x307c98u:0x799253u,sea?Finish::Sea:Finish::Regional},false,true);
+    };
+    rlBegin(RL_TRIANGLES);
+    for(int z=-radius;z<=radius;z++) for(int x=-radius;x<=radius;x++) {
+        Point centre{2*limit*x,2*limit*z};
+        if(map.contains(centre) || hypotf(centre.x-player.x,centre.z-player.z)>7000) continue;
+        float h=sample(centre);
+        if(!view.visible(centre,h,limit,1500,limit)) continue;
+        Vertex nodes[side+1][side+1];
+        for(int j=0;j<=side;j++) for(int i=0;i<=side;i++) {
+            Point p=centre+Point{i*step-limit,j*step-limit};
+            nodes[j][i]={p,sample(p)};
+        }
+        bool west=map.contains(centre-Point{500,0}),east=map.contains(centre+Point{500,0});
+        bool north=map.contains(centre-Point{0,500}),south=map.contains(centre+Point{0,500});
+        for(int j=0;j<side;j++) for(int i=0;i<side;i++) {
+            Vertex a=nodes[j][i],b=nodes[j+1][i],c=nodes[j+1][i+1],d=nodes[j][i+1];
+            bool stitch[]={i==0 && west,j==side-1 && south,i==side-1 && east,j==0 && north};
+            if(!stitch[0] && !stitch[1] && !stitch[2] && !stitch[3]) {
+                emit(a,b,c); emit(a,c,d);
+                continue;
+            }
+            // Subdivide just the edge against the 10 m walking grid.
+            Vertex mid{(a.p+c.p)*.5f,(a.y+b.y+c.y+d.y)*.25f};
+            Vertex ring[]={a,b,c,d,a};
+            for(int k=0;k<4;k++) {
+                Vertex prev=ring[k],end=ring[k+1];
+                if(stitch[k]) {
+                    Point delta=end.p-prev.p;
+                    float first=((k%2?i:j)%2)?5.f:10.f;
+                    if(k>=2) first=15-first;
+                    for(float t=first;t<step;t+=Terrain::step) {
+                        Point p=ring[k].p+delta*(t/step);
+                        Vertex next{p,sample(p)};
+                        emit(mid,prev,next);
+                        prev=next;
+                    }
+                }
+                emit(mid,prev,end);
+            }
+        }
+    }
+    rlEnd();
+    rlNormal3f(0,1,0);
+    rlTexCoord2f(0,0);
+}
+
+void drawLand(const World& world,bool shadowPass,const ViewBounds& view,float flightHeight) {
     auto batch=world.landBatches.begin();
     auto submit=[&](size_t end) {
         rlBegin(RL_TRIANGLES);
@@ -767,7 +884,9 @@ void drawLand(const World& world,bool shadowPass,const ViewBounds& view) {
         const Matrix projection=rlGetMatrixProjection();
         Matrix biased=projection;
         constexpr float epsilon=std::numeric_limits<float>::epsilon();
-        biased.m14-=projection.m11!=0 ? 512.f*epsilon : .00000048f;
+        // At cruising altitude the same rounding error scales with the
+        // camera-to-ground distance. Keep runway paint and water continuous.
+        biased.m14-=projection.m11!=0 ? (512.f+6*flightHeight)*epsilon : .00000048f;
         rlSetMatrixProjection(biased);
         submit(world.land.size());
         rlDrawRenderBatchActive();

@@ -21,7 +21,7 @@ class MapHandler(BaseHTTPRequestHandler):
             x = int(self.path.split("/")[-2])
             def chunk(name, data):
                 return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
-            row = bytes([0]) + bytes([128, 20 if x == 4095 else 50, 128]) * 256
+            row = bytes([0]) + bytes([128, 20 if x in (4095, 511) else 50, 128]) * 256
             body = (bytes.fromhex("89504e470d0a1a0a") +
                     chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0)) +
                     chunk(b"IDAT", zlib.compress(row * 256)) + chunk(b"IEND", b""))
@@ -53,6 +53,7 @@ class MapHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         data = self.rfile.read(int(self.headers["Content-Length"]))
         query = parse_qs(data.decode())["data"][0]
+        assert "way[aeroway=runway]" in query and "way[aeroway=taxiway]" in query
         assert "way[natural=coastline]" in query
         bounds = re.search(r"way\[building\]\(([^)]+)\)", query)
         south, west, north, east = map(float, bounds[1].split(","))
@@ -106,6 +107,10 @@ with TemporaryDirectory() as directory:
         result = subprocess.check_output(command, cwd=directory, env=env)
         assert b"Terrain DEM   metres 20.5 to 50.5" in result
         assert len(list(Path(directory, "maps").glob("*.png"))) == 4
+        flight = [command[0], "--check-flight-terrain", "0", "0"]
+        regional = subprocess.check_output(flight, cwd=directory, env=env)
+        assert b"Regional elevations 20.5 to 50.5" in regional
+        assert len(list(Path(directory, "maps").glob("10-*.png"))) == 4
         traverse = [command[0], "--check-stream", "0", "0"]
         assert b"round trip passed" in subprocess.check_output(traverse, cwd=directory, env=env)
         assert server.neighbours == 2
@@ -125,6 +130,7 @@ with TemporaryDirectory() as directory:
         cached_map.write_bytes(valid)
         server.shutdown()
     assert b"round trip passed" in subprocess.check_output(traverse, cwd=directory, env=env)
+    assert subprocess.check_output(flight, cwd=directory, env=env) == regional
     cached = subprocess.check_output(command, cwd=directory, env=env)
     assert b"SAVED" in cached and b"Terrain DEM" in cached
 

@@ -25,7 +25,7 @@ struct Area {
 struct Vertex { Point p; float y; };
 // Values 0 and 1 are reserved for ordinary raylib texture coordinates.
 enum class Finish { Plain=2, Stone, Brick, Plaster, Timber, Slate, Tile, Metal, Glass, Concrete,
-                    Grass, Paving, Asphalt, Gravel, Water, Leaves, Soil, Siding, Ceramic, Membrane, Railing, Sea };
+                    Grass, Paving, Asphalt, Gravel, Water, Leaves, Soil, Siding, Ceramic, Membrane, Railing, Sea, Regional };
 struct Face { Vertex a,b,c; std::uint32_t rgb; Finish finish=Finish::Plain; };
 // Face ranges for one exterior wall. A photograph replaces its generated
 // windows and trim without disturbing the adjoining walls or roof geometry.
@@ -49,7 +49,7 @@ struct Building : Area {
     std::vector<Face> shell, details, trim;
     std::vector<Facade> facades;
 };
-struct Road { Path path; float width; Finish surface=Finish::Plain; };
+struct Road { Path path; float width; Finish surface=Finish::Plain; bool runway=false,taxiway=false; };
 enum class CrownType { Default, Round, Palm, Column, Pine, FanPalm };
 struct Tree {
     Point p;
@@ -74,6 +74,18 @@ struct Terrain {
     float& node(int x,int z) { return grid[z*(cells+1)+x]; }
     void drape(const Face& face,std::vector<Face>& output) const;
 };
+// Coarse regional elevations, in absolute metres, for the flight view only.
+// Four cells per detailed section keep both grids aligned after rebasing.
+struct FlightTerrain {
+    static constexpr int cells=160;
+    static constexpr float step=125, radius=cells*step/2;
+    Point centre;
+    std::vector<float> metres=std::vector<float>((cells+1)*(cells+1));
+    float& node(int x,int z) { return metres[z*(cells+1)+x]; }
+};
+FlightTerrain loadFlightTerrain(double lat,double lon,double scale,Point centre,
+                                const std::atomic<bool>& cancel);
+
 struct Border {
     int dx,dz;
     std::array<float,Terrain::cells+1> metres{};
@@ -107,6 +119,7 @@ struct World {
     std::vector<Building> blocks;
     std::vector<Area> parks, water;
     std::vector<Road> roads;
+    Path aerodromes;
     std::vector<Tree> trees;
     std::vector<BankPatch> banks;
     Terrain terrain;

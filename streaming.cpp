@@ -16,11 +16,15 @@ bool adjacent(Section a,Section b) {
 
 void MapStream::stop() {
     if(cancel) *cancel=true;
+    if(regionalCancel) *regionalCancel=true;
 }
 
 void MapStream::reset(World first) {
     stop();
     loaded.clear();
+    region.reset();
+    nextRegion=0;
+    startTile={};
     current={};
     teamSections.clear();
     lat=first.latitude; lon=first.longitude; scale=first.scale;
@@ -138,7 +142,25 @@ bool MapStream::retain(Section key) const {
     return false;
 }
 
+void MapStream::returnToStart(Point& player) {
+    current={};
+    trim();
+    player=active().spawn;
+}
+
+optional<float> MapStream::waterLevel(Point p) const {
+    auto key=locate(p);
+    auto it=loaded.find(key);
+    if(it==loaded.end()) return {};
+    auto& w=it->second;
+    for(auto& a:w.water) if(a.contains(p-offset(key)))
+        return a.height+w.terrain.seaLevelOffset-active().terrain.seaLevelOffset;
+    return {};
+}
+
 void MapStream::trim() {
+    if(!retain({}) && startTile.empty()) startTile=loaded.extract(Section{});
+    if(retain({}) && !startTile.empty()) loaded.insert(move(startTile));
     for(auto it=loaded.begin();it!=loaded.end();)
         if(!retain(it->first)) it=loaded.erase(it); else ++it;
     for(auto it=retry.begin();it!=retry.end();)
@@ -168,7 +190,29 @@ void MapStream::recenter(Point& p) {
     }
 }
 
-void MapStream::update(Point player,double now,bool paused,const vector<Point>& teammates) {
+void MapStream::updateRegion(bool flying,double now,bool paused) {
+    if(!flying && regionalCancel) *regionalCancel=true;
+    if(regionalTask.valid() && regionalTask.wait_for(chrono::seconds(0))==future_status::ready) {
+        try {
+            auto next=regionalTask.get();
+            if(!*regionalCancel) region=move(next);
+        } catch(const exception&) {
+            if(!*regionalCancel) nextRegion=now+60;
+        }
+    }
+    if(!flying || paused || !active().geographic || regionalTask.valid() || now<nextRegion) return;
+    Point centre=origin();
+    if(region && abs(region->centre.x-centre.x)<2500 && abs(region->centre.z-centre.z)<2500) return;
+    regionalCancel=make_shared<atomic<bool>>(false);
+    regionalTask=async(launch::async,[latitude=active().latitude,longitude=active().longitude,
+                                     factor=scale,centre,token=regionalCancel] {
+        return loadFlightTerrain(latitude,longitude,factor,centre,*token);
+    });
+}
+
+void MapStream::update(Point player,double now,bool paused,const vector<Point>& teammates,
+                       optional<Point> flightDirection) {
+    updateRegion(flightDirection.has_value(),now,paused);
     status.clear();
     // The survival host needs collision data near each teammate, even when
     // that section no longer borders the host's own rendering window.
@@ -205,12 +249,19 @@ void MapStream::update(Point player,double now,bool paused,const vector<Point>& 
             Section key{centre.first+x,centre.second+z};
             if(loaded.count(key)) continue;
             float dx=x?limit-x*local.x:0,dz=z?limit-z*local.z:0;
-            if(max(dx,dz)>200) continue;
+            bool flight=flightDirection && centre==current;
+            if(!flight && max(dx,dz)>200) continue;
             if(auto it=retry.find(key);it!=retry.end() && now<it->second.until) {
                 status="Section unavailable. Retrying in "+to_string(int(ceil(it->second.until-now)))+" s";
                 continue;
             }
             float distance=(x || z)?hypotf(dx,dz):-1.f;
+            // Queue the section ahead first, then fill the surrounding
+            // 3 x 3 window without competing simultaneous Overpass requests.
+            if(flight && distance>0) {
+                float along=(flightDirection->x*x*dx+flightDirection->z*z*dz)/distance;
+                distance*=1-.75f*along;
+            }
             if(distance<best) { best=distance; target=key; }
         }
     };
@@ -293,6 +344,16 @@ void testStream() {
         stream.advance(p,{0,-3});
         if(p.z<247 || stream.sections().size()>9) throw runtime_error("North crossing or retention");
     }
+    stream.returnToStart(p);
+    if(stream.origin().x || stream.origin().z || p.x!=stream.active().spawn.x ||
+       p.z!=stream.active().spawn.z || stream.active().trees.back().seed!=19)
+        throw runtime_error("Original lobby tile lost on respawn");
+    stream.update({},11,false,{},Point{1,0});
+    while(stream.busy()) {
+        this_thread::sleep_for(chrono::milliseconds(2));
+        stream.update({},11,true,{},Point{1,0});
+    }
+    if(!stream.sections().count({1,0})) throw runtime_error("Flight prefetch missed heading");
     stream.update({249,0},12);
     stream.reset(demo());
     settle(stream,{},13);

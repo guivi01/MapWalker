@@ -277,6 +277,8 @@ static World parse(const string& xml,double lat,double lon,double scale=1,bool s
     w.latitude=lat; w.longitude=lon; w.scale=scale; w.geographic=true;
     for(auto node:doc.child("osm").children("node")) {
         auto value=[&](const char* key) {return node.find_child_by_attribute("tag","k",key).attribute("v");};
+        if(string(value("aeroway").value())=="aerodrome")
+            w.aerodromes.push_back(projectNode(node,lat,lon,w.scale));
         if(string(value("natural").value())!="tree") continue;
         auto p=projectNode(node,lat,lon,w.scale);
         if(abs(p.x)>limit || abs(p.z)>limit) continue;
@@ -306,7 +308,14 @@ static World parse(const string& xml,double lat,double lon,double scale=1,bool s
             return way.find_child_by_attribute("tag","k",key).attribute("v").value();
         };
         auto road=tag("highway");
-        if(!road.empty() && tag("area")!="yes" && tag("tunnel")!="yes") {
+        auto air=tag("aeroway");
+        if((air=="runway" || air=="taxiway") && tag("area")!="yes" &&
+           tag("surface")!="water" && tag("runway")!="water") {
+            bool runway=air=="runway";
+            float width=way.find_child_by_attribute("tag","k","width").attribute("v").as_float(runway?30.f:12.f);
+            auto surface=tag("surface")=="grass"?Finish::Grass:Finish::Asphalt;
+            w.roads.push_back({move(path),clamp(width,6.f,80.f),surface,runway,!runway});
+        } else if(!road.empty() && tag("area")!="yes" && tag("tunnel")!="yes") {
             float width=(road=="footway" || road=="path" || road=="steps" || road=="cycleway")?2:
                         (road=="primary" || road=="trunk" || road=="motorway")?10:5;
             auto surface=tag("surface");
@@ -329,7 +338,7 @@ static World parse(const string& xml,double lat,double lon,double scale=1,bool s
         addSea(w,harbour.child("osm"));
     else addSea(w,doc.child("osm"));
     importBuildings(w,doc.child("osm"),lat,lon);
-    if(!section && w.blocks.empty() && w.roads.empty() && w.parks.empty() && w.water.empty())
+    if(!section && w.blocks.empty() && w.roads.empty() && w.aerodromes.empty() && w.parks.empty() && w.water.empty())
         throw runtime_error("No supported map features here. Try a town centre.");
     plantParks(w);
     if(w.plazaOrigin || w.concepcionOrigin) plantLagunaPlaza(w);
@@ -418,7 +427,10 @@ static World loadMap(double lat,double lon,double scale,bool section,atomic<MapS
         } catch(const runtime_error&) {}
     }
     string bbox="("+to_string(lat-dy)+","+to_string(lon-dx)+","+to_string(lat+dy)+","+to_string(lon+dx)+");";
+    // A long runway can cross the entire tile without a node in its box.
+    string nearby="(around:360,"+to_string(lat)+","+to_string(lon)+");";
     string ways="[out:xml][timeout:25];(way[building]"+bbox+"way[\"building:part\"]"+bbox+
+                "way[aeroway=runway]"+nearby+"way[aeroway=taxiway]"+nearby+"node[aeroway=aerodrome]"+bbox+
                 "way[highway]"+bbox+"way[leisure=park]"+bbox+"way[natural=water]"+bbox+
                 "way[natural=coastline]"+bbox;
     string extra="rel[building]"+bbox+"rel[\"building:part\"]"+bbox+"node[entrance]"+bbox+
@@ -571,6 +583,10 @@ vector<Place> searchPlaces(const string& query) {
     }
 }
 void testWorld() {
+    auto airport=parse(R"(<osm><way><nd lat="0" lon="-.001"/><nd lat="0" lon=".001"/>
+        <tag k="aeroway" v="runway"/><tag k="width" v="23"/></way></osm>)",0,0);
+    if(airport.roads.size()!=1 || !airport.roads[0].runway || airport.roads[0].width!=23)
+        throw runtime_error("Runway import failed");
     testArchitecture();
     testPlaza();
     testTerrain();

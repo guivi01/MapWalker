@@ -507,7 +507,7 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
         if(lobby) {
             auto& ride=w.vehicle;
             if(a.low) {
-                ride.kind=a.move==Strike::RightPunch?Ride::Trail:Ride::Hatchback;
+                ride.kind=a.move==Strike::LeftStomp?Ride::Plane:a.move==Strike::RightPunch?Ride::Trail:Ride::Hatchback;
                 ride.mounted=true;
                 ride.yaw=atan2f(a.face.x,a.face.z);
                 ride.speed=a.range-5;
@@ -515,6 +515,13 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
                 ride.spin=remainderf(ride.spin+dt*ride.speed/(ride.car()?.32f:.29f),2*PI);
                 ride.lean=ride.car()?0.f:ride.turn*min(.38f,abs(ride.speed)*.035f);
                 ride.ground(map,pos);
+                if(ride.plane()) {
+                    ride.altitude=a.range*(Vehicle::ceiling/40.f);
+                    ride.height+=ride.altitude;
+                    ride.lean=0;
+                    ride.bank=a.pitch;
+                    ride.spin=remainderf(ride.spin+dt*38,2*PI);
+                }
             } else ride={};
             w.update({pos.x,map.height(pos),pos.z},delta.x,delta.z,dt,0,0,a.face);
             continue;
@@ -578,6 +585,11 @@ void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point
         wire.move=ride.car()?Strike::LeftPunch:Strike::RightPunch;
         wire.range=ride.speed+5;
         wire.pitch=ride.turn;
+        if(ride.plane()) {
+            wire.move=Strike::LeftStomp;
+            wire.range=clamp(ride.altitude*(40.f/Vehicle::ceiling),0.f,40.f);
+            wire.pitch=ride.bank;
+        }
     }
     wire.transfer(packet);
     if(host()) {
@@ -931,6 +943,14 @@ void testOnline(const char* sample) {
     until("Both drivers back on foot",[&] {
         tick();
         return !copy.allies[0].walker.vehicle.mounted && !game.allies[1].walker.vehicle.mounted;
+    });
+    one.vehicle.kind=Ride::Plane;
+    one.vehicle.mounted=true;
+    one.vehicle.altitude=Vehicle::ceiling;
+    until("Lobby aircraft altitude",[&] {
+        tick();
+        auto& plane=copy.allies[0].walker.vehicle;
+        return plane.plane() && abs(plane.altitude-Vehicle::ceiling)<.01f;
     });
     one.vehicle=two.vehicle={};
     a={-249,0}; b={247,0};

@@ -366,7 +366,7 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
         yaw=vehicle.yaw;
         pose.clear();
         normals.clear();
-        if(vehicle.car()) return;
+        if(vehicle.car() || vehicle.plane()) return;
         Pose seat{1,0,-.085f,-.225f},joints[14];
         joints[0]=seat.bend(.99f,0,-.22f);
         joints[1]=joints[0].bend(1.64f,0,.21f);
@@ -812,7 +812,7 @@ void Walker::update(Vector3 base,float dx,float dz,float dt,float slopeX,float s
 void Walker::draw(bool shadowPass,bool studio,const Matrix* hands) const {
     if(vehicle.mounted) {
         vehicle.beginDraw();
-        if(vehicle.car()) { rlPopMatrix(); return; }
+        if(vehicle.car() || vehicle.plane()) { rlPopMatrix(); return; }
     }
     if(hands) {
         rlPushMatrix();

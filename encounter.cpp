@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <queue>
+#include <memory>
 #include <stdexcept>
 #include <tuple>
 
@@ -1177,18 +1178,68 @@ void Encounter::draw(const MapStream& map,Point player,float radius,bool shadowP
     }
 }
 
-void Encounter::radar(Camera camera,Point player,int minutes) const {
+namespace {
+Rectangle zoomButton(int step) {
+    return {float(GetScreenWidth()-107-step*57-16),float(GetScreenHeight()-75),32,29};
+}
+
+// Clip the radar disc against a tile and then each water triangle. This
+// preserves the shoreline without drawing the internal edges of sea strips.
+struct RadarPolygon {
+    std::array<Point,48> points;
+    int count=0;
+    void clip(Point a,Point b) {
+        if(count<3) return;
+        auto side=[&](Point p){return (b.x-a.x)*(p.z-a.z)-(b.z-a.z)*(p.x-a.x);};
+        RadarPolygon out;
+        Point prev=points[count-1];
+        float start=side(prev);
+        for(int i=0;i<count;i++) {
+            Point p=points[i];
+            float end=side(p);
+            if((start<0 && end>0) || (start>0 && end<0))
+                out.points[out.count++]=prev+(p-prev)*(start/(start-end));
+            if(end>=0) out.points[out.count++]=p;
+            prev=p;
+            start=end;
+        }
+        *this=out;
+    }
+};
+}
+
+void Encounter::zoomRadar(int steps) {
+    radarZoom=std::clamp(radarZoom+steps,0,int(std::size(radarRanges))-1);
+}
+
+bool Encounter::radarInput(bool cursor) {
+    int step=0;
+    for(int i:{-1,1}) if(cursor && CheckCollisionPointRec(GetMousePosition(),zoomButton(i))) step=i;
+    if(!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) zoomPressed=false;
+    if(step && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        zoomPressed=true;
+        zoomRadar(step);
+    }
+    if(IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD)) zoomRadar(-1);
+    if(IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT)) zoomRadar(1);
+    return step || zoomPressed;
+}
+
+void Encounter::radar(const MapStream& map,Camera camera,Point player,Point facing,int minutes,bool lobby) const {
     constexpr Color frame{21,36,42,223},line{91,124,129,180},gold{255,203,100,255};
-    int x=GetScreenWidth()-107,y=GetScreenHeight()-142;
+    int x=GetScreenWidth()-107,y=GetScreenHeight()-176;
+    float range=float(radarRanges[radarZoom]);
     Point back{camera.position.x-camera.target.x,camera.position.z-camera.target.z};
     back=back*(1/distance(back));
-    auto marker=[&](Point p) {
-        Point d=p-player;
-        float scale=74.f/std::max(55.f,distance(d));
+    auto rotate=[&](Point d,float scale) {
         return Vector2{x+(back.z*d.x-back.x*d.z)*scale,y+(back.x*d.x+back.z*d.z)*scale};
     };
+    auto marker=[&](Point p) {
+        Point d=p-player;
+        return rotate(d,74.f/std::max(range,distance(d)));
+    };
     // Keep the clock centred above the radar at every window size.
-    int cy=y-109;
+    int cy=y-121;
     DrawRectangleRounded({float(x-63),float(cy-18),126,36},.45f,8,frame);
     if(minutes>=360 && minutes<1080) {
         DrawCircle(x-42,cy,6,gold);
@@ -1202,12 +1253,63 @@ void Encounter::radar(Camera camera,Point player,int minutes) const {
     }
     auto label=TextFormat("%02d:%02d",minutes/60,minutes%60);
     DrawText(label,x+15-MeasureText(label,24)/2,cy-12,24,{242,246,230,255});
-    DrawCircle(x,y,84,frame);
-    DrawCircleLines(x,y,83,line);
+    DrawCircle(x,y,99,frame);
+    DrawCircle(x,y,75,{12,23,31,255});
+    RadarPolygon disc;
+    for(int i=0;i<40;i++) disc.points[disc.count++]=forward(i*2*PI/40)*range;
+    auto fill=[&](const RadarPolygon& shape,Color color) {
+        if(shape.count<3) return;
+        std::array<Vector2,48> vertices;
+        for(int i=0;i<shape.count;i++) vertices[i]=rotate(shape.points[i],74/range);
+        DrawTriangleFan(vertices.data(),shape.count,color);
+    };
+    for(auto& [key,w]:map.sections()) {
+        Point local=player-map.offset(key);
+        if(std::abs(local.x)>limit+range || std::abs(local.z)>limit+range) continue;
+        RadarPolygon tile=disc;
+        Point corners[]={{-limit,-limit},{limit,-limit},{limit,limit},{-limit,limit}};
+        for(int i=0;i<4;i++) tile.clip(corners[i]-local,corners[(i+1)%4]-local);
+        if(tile.count<3) continue;
+        fill(tile,{48,71,65,255});
+        for(auto& area:w.water) {
+            if(local.x<area.lo.x-range || local.x>area.hi.x+range ||
+               local.z<area.lo.z-range || local.z>area.hi.z+range) continue;
+            for(auto& tri:area.triangles) {
+                RadarPolygon water=tile;
+                for(int i=0;i<3;i++) water.clip(tri[i]-local,tri[(i+1)%3]-local);
+                fill(water,{33,124,172,255});
+            }
+        }
+    }
+    DrawCircleLines(x,y,98,line);
+    DrawCircleLines(x,y,76,line);
+    const char* cardinal[]={"N","E","S","W"};
+    for(int i=0;i<24;i++) {
+        float a=i*PI/12;
+        Point dir{sinf(a),-cosf(a)};
+        if(i%6) DrawLineEx(rotate(dir,80),rotate(dir,i%3?83.f:88.f),1.5f,line);
+        else {
+            auto p=rotate(dir,87);
+            const char* text=cardinal[i/6];
+            DrawText(text,int(p.x)-MeasureText(text,17)/2,int(p.y)-8,17,i?RAYWHITE:gold);
+        }
+    }
+    for(int step:{-1,1}) {
+        Rectangle r=zoomButton(step);
+        bool enabled=radarZoom+step>=0 && radarZoom+step<int(std::size(radarRanges));
+        bool hover=IsCursorOnScreen() && CheckCollisionPointRec(GetMousePosition(),r);
+        DrawRectangleRounded(r,.4f,6,hover && enabled?Color{50,110,103,255}:frame);
+        Color tint=enabled?RAYWHITE:line;
+        DrawRectangle(int(r.x)+9,int(r.y)+13,14,3,tint);
+        if(step<0) DrawRectangle(int(r.x)+15,int(r.y)+7,3,15,tint);
+    }
+    DrawRectangle(x-37,y+101,74,29,frame);
+    const char* scale=TextFormat("%d m",int(range));
+    DrawText(scale,x-MeasureText(scale,16)/2,y+108,16,RAYWHITE);
     DrawCircleLines(x,y,37,line);
     DrawLine(x-80,y,x+80,y,line);
     DrawLine(x,y-80,x,y+80,line);
-    for(auto& item:packs) if(item.position && distance(*item.position-player)<=55) {
+    if(!lobby) for(auto& item:packs) if(item.position && distance(*item.position-player)<=range) {
         auto p=marker(*item.position);
         if(item.weapon!=Weapon::None) {
             DrawRectangle(int(p.x)-3,int(p.y)-3,7,7,gold);
@@ -1221,16 +1323,18 @@ void Encounter::radar(Camera camera,Point player,int minutes) const {
             DrawRectangle(int(p.x)-1,int(p.y)-4,3,9,{125,236,182,255});
         }
     }
-    for(auto& e:enemies) if(e.hp>0) {
+    if(!lobby) for(auto& e:enemies) if(e.hp>0) {
         auto p=marker(e.p);
         if(e.aggressive) DrawCircleLines(int(p.x),int(p.y),6,{255,166,115,255});
         DrawCircleV(p,3.6f,{255,83,80,255});
     }
     for(auto& ally:allies) if(ally.present) DrawCircleV(marker(ally.position),4,SKYBLUE);
-    DrawCircle(x,y,3,WHITE);
+    Point side{facing.z,-facing.x};
+    DrawCircle(x,y,7,{12,23,31,255});
+    DrawTriangle(rotate(facing,10),rotate(side-facing,4),rotate(side+facing,-4),WHITE);
 }
 
-void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen,int minutes) const {
+void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen) const {
     constexpr Color dark{17,30,37,234},pale{242,246,230,255},red{247,91,68,255};
     int w=GetScreenWidth(),h=GetScreenHeight();
     auto behind=[&](Vector3 p) {
@@ -1250,7 +1354,6 @@ void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen,
         if(e.windup>0) DrawRectangle(x,y+8,int(46*(1-e.windup/zombieContact)),4,GOLD);
     }
     if(!dead() && !victory) {
-        radar(camera,player,minutes);
         constexpr Color mint{133,236,186,255};
         for(const auto& pack:packs) {
             if(!pack.position || distance(*pack.position-player)>15) continue;
@@ -1324,6 +1427,22 @@ void Encounter::hud(const MapStream& map,Camera camera,Point player,bool fallen,
 
 
 void testEncounter() {
+    {
+        auto test=std::make_unique<Encounter>();
+        auto radius=[&](){return Encounter::radarRanges[test->radarZoom];};
+        if(radius()!=55) throw std::runtime_error("Radar default range");
+        test->zoomRadar(-2);
+        if(radius()!=25) throw std::runtime_error("Radar near range");
+        test->zoomRadar(10);
+        if(radius()!=750) throw std::runtime_error("Radar far range");
+        RadarPolygon polygon;
+        polygon.points[polygon.count++]={-1,-1};
+        polygon.points[polygon.count++]={1,-1};
+        polygon.points[polygon.count++]={0,1};
+        polygon.clip({-1,0},{1,0});
+        if(polygon.count!=3 || polygon.points[0].z!=0 || polygon.points[1].z!=0)
+            throw std::runtime_error("Radar shoreline clipping");
+    }
     Vector3 from{1,1.4f,2},to{3,.1f,14};
     if(Vector3Distance(trajectory(from,to,.8f,0),from)>.001f ||
        Vector3Distance(trajectory(from,to,.8f,.81f),to)>.001f ||

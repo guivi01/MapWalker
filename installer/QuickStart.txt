@@ -29,6 +29,14 @@ ground. Use W/S to drive or reverse, A/D to steer and Space to brake.
 Stop and press F to park. Press F nearby to get back in. V changes the
 driving view. Other players can see you driving. Parking is local.
 
+At a mapped airport, stand by the cabin and press F to board a plane.
+Hold W and Up to take off. Use A/D to turn, W/S for speed and Up/Down
+to climb or descend. Land on clear ground, brake with Space and press F
+to exit. Touching water returns you to the lobby map starting point.
+
+Drag with the middle mouse button to orbit and tilt the camera. Use the
+radar + and - buttons to zoom. Hold Left Alt in first person to click.
+
 Walk towards a map edge to load the next section automatically in public
 or private social lobbies, local exploration and solo play. If the next
 section is unavailable, MapWalker retries while you stay nearby.
@@ -114,7 +122,7 @@ Use a trusted relay and share the invite privately. A match supports
 four players with shared health, weapons
 and spare ammo. Each player loads their own guns. New map sections load as you walk,
 even when the team splits up. Joining mid-match places you near the host.
-All players need matching 1.9.14 clients.
+All players need matching 1.9.15 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map

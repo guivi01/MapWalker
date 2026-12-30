@@ -1,8 +1,8 @@
-# MapWalker 1.9.14
+# MapWalker 1.9.15
 
 [English](README.md) · **Español**
 
-**[Descargar MapWalker para Windows x64 (.msi)](https://github.com/guivi01/MapWalker/releases/download/v1.9.14/MapWalker-1.9.14-x64.msi)** | [Notas de la versión](https://github.com/guivi01/MapWalker/releases/tag/v1.9.14)
+**[Descargar MapWalker para Windows x64 (.msi)](https://github.com/guivi01/MapWalker/releases/download/v1.9.15/MapWalker-1.9.15-x64.msi)** | [Notas de la versión](https://github.com/guivi01/MapWalker/releases/tag/v1.9.15)
 
 > Los botones y mensajes del juego aparecen aquí en inglés para que puedas reconocerlos en pantalla. Antes de ejecutar los comandos, sustituye las rutas, direcciones y nombres de ejemplo cuando se indique. Las guías complementarias enlazadas están en inglés.
 
@@ -280,6 +280,10 @@ En la vista aérea predeterminada, tu personaje mira hacia el cursor y se mueve 
 
 Pulsa **V** durante la partida para pasar a primera persona. Mueve el ratón para girar y mirar hacia arriba o abajo. **W/S** avanzan y retroceden, **A/D** desplazan lateralmente y **Mayús** permite correr. Apunta con la mira central y ataca con el botón izquierdo. Puedes disparar en movimiento. **F** recoge suministros y **1–9** seleccionan armas. **Esc** o **M** abre el menú y libera el ratón. Pulsa **V** de nuevo para recuperar el ángulo y el zoom anteriores.
 
+Mantén pulsado el botón central del ratón y mueve el ratón para girar e inclinar la cámara a pie o en cualquier vehículo. En primera persona, suelta el botón para volver a la vista original.
+
+El radar de la sala y de Zombie Survival muestra el norte en dorado, el rumbo en blanco y el agua en azul. Las zonas oscuras aún no se han cargado. Pulsa **+** o **−** en el radar, o usa las teclas **=** y **-**, para cambiar el radio entre 25 y 750 metros. En primera persona, mantén pulsada **Alt izquierda** para usar los botones.
+
 En vista aérea, gira con **Q/E** y ajusta el zoom con la rueda. Pulsa **C** para alternar el primer plano de Flux y **Q/E** para ver su ropa desde distintos ángulos. El reloj sobre el radar sigue la hora local si hay datos de luz diurna. Pulsa `[` o `]` para pasar al modo manual y **F9** para volver a la hora local. Sin conexión empieza a las 09:00. En modo manual o sin conexión, cada segundo real equivale a un minuto de juego activo. Un toque en `[` retrocede 15 minutos y `]` avanza otros tantos. Si mantienes la tecla, tras una breve pausa se recorren tres horas por segundo. El reloj acelerado se detiene en el menú, al cambiar de ventana y tras ganar o perder. Cambiar la hora afecta a la luz y mantiene la velocidad del combate. **M** abre el menú y **Esc** lo abre o cierra. Para salir cierra la ventana. El juego espera a que terminen las solicitudes pendientes. Una petición de mapa puede tardar 40 segundos más un reintento simplificado si falla la red o la respuesta llega incompleta.
 
 En tercera persona, los edificios que tapan la zona del personaje desaparecen automáticamente. Al alejar la cámara, la zona despejada se amplía hasta seis metros por lado. Las siluetas gris pizarra en el suelo indican dónde siguen bloqueando el paso. Los pasajes transitables quedan libres. Los edificios ocultos aún detienen disparos y proyectan sombras. Ejecuta `MapWalker --smoke alley` para ver el efecto en un callejón.
@@ -298,6 +302,16 @@ En una sala social local, pública o privada, busca un espacio abierto y pulsa *
 | Q / E y rueda del ratón | Girar la cámara y ajustar el zoom |
 
 Cada jugador tiene un vehículo personal. Al elegir otro, sustituyes el aparcado. Los demás ven los vehículos ocupados. Los aparcados solo se ven en tu equipo y desaparecen al cambiar de ubicación o modo. El mapa se amplía al conducir. Si el terreno de delante aún no se ha cargado, espera en el límite. Al bajar recuperas la vista que usabas a pie. En Zombie Survival te desplazas a pie y las teclas de armas conservan su función.
+
+### Pilotar una avioneta
+
+En una sala social, busca una pista o calle de rodaje de un aeropuerto. Acércate a la cabina y pulsa **F** para subir. Los mapas antiguos guardados en caché pueden carecer de datos de aeropuertos.
+
+- Mantén pulsadas **W** y **Flecha arriba** para despegar a unos 65 km/h. Suelta la flecha para nivelar el vuelo.
+- Usa **W/S** para ajustar la velocidad, **A/D** para girar y las **flechas arriba y abajo** para subir y bajar. La altura máxima es de 5.000 metros sobre el terreno.
+- Desciende sobre terreno despejado, frena con **Espacio** y pulsa **F** al detenerte. Si tocas el agua, volverás a pie al punto de partida del mapa de la sala.
+
+Durante el vuelo se carga el relieve de una zona de 20 × 20 km. Los colores del terreno lejano y la altura de las nubes son aproximaciones. El avión puede detenerse en el límite de una sección mientras se cargan los detalles del mapa.
 
 Ejecuta `MapWalker --smoke vehicles` en una carpeta temporal para revisar los modelos y la postura del conductor.
 
@@ -318,7 +332,7 @@ Para buscar juegos sin abrirlos, ejecuta `MapWalker.exe --check-games` para amba
 
 ## Actualizaciones de Windows
 
-Si tienes una versión anterior a la 1.6.0, instala la 1.9.14 manualmente. Mientras se carga el mapa inicial, MapWalker consulta `/downloads/latest.txt` en el servidor multijugador de inicio (por defecto `https://mapwalker.guivi.one`). Descarga el instalador del mismo servidor y muestra el origen en el aviso. Si faltan los datos de actualización o son inválidos, omite la actualización sin cambiar de servidor. Si hay una versión nueva, te pregunta antes de entrar en la sala. Elige **Download & install** para descargarla o **Later** (Esc) para continuar y volver a comprobarlo en el próximo inicio. En v1.9.0, abre **L** y después **Locations** para ver el aviso. Puedes cancelar la descarga. Tras verificarla, el juego se cierra y se abre Windows Installer. Completa la instalación y abre MapWalker de nuevo. Si el servicio falla, puedes jugar sin conexión.
+Si tienes una versión anterior a la 1.6.0, instala la 1.9.15 manualmente. Mientras se carga el mapa inicial, MapWalker consulta `/downloads/latest.txt` en el servidor multijugador de inicio (por defecto `https://mapwalker.guivi.one`). Descarga el instalador del mismo servidor y muestra el origen en el aviso. Si faltan los datos de actualización o son inválidos, omite la actualización sin cambiar de servidor. Si hay una versión nueva, te pregunta antes de entrar en la sala. Elige **Download & install** para descargarla o **Later** (Esc) para continuar y volver a comprobarlo en el próximo inicio. En v1.9.0, abre **L** y después **Locations** para ver el aviso. Puedes cancelar la descarga. Tras verificarla, el juego se cierra y se abre Windows Installer. Completa la instalación y abre MapWalker de nuevo. Si el servicio falla, puedes jugar sin conexión.
 
 ## Plaza pública
 
@@ -344,7 +358,7 @@ Camina con **WASD**, cambia de vista con **V** y habla con jugadores cercanos si
 
 ## Cooperativo en línea
 
-Usad clientes MapWalker 1.9.14 compatibles y un [servidor Linux](server/README.md) en marcha. Cada jugador inicia una conexión saliente. El anfitrión puede jugar detrás de un router doméstico sin abrir puertos.
+Usad clientes MapWalker 1.9.15 compatibles y un [servidor Linux](server/README.md) en marcha. Cada jugador inicia una conexión saliente. El anfitrión puede jugar detrás de un router doméstico sin abrir puertos.
 
 1. Elige personaje. El anfitrión elige ubicación, pulsa **M** y selecciona **Private rooms**. El lugar inicial es la Catedral de La Laguna. Para jugar sin datos geográficos, elige **Offline district**.
 2. El anfitrión pulsa **Create survival game** y después **Copy invite**. Empieza una nueva partida de equipo en el distrito actual y comparte la ubicación con el servidor y los invitados. El servidor predeterminado es `mapwalker.guivi.one`. Edita **Relay server** para esta sesión o usa **L → Server** para guardar otro servidor.
@@ -511,7 +525,7 @@ Ambas rutas deberían devolver `True`. Si tu caché de NuGet está en otro lugar
 El ejemplo muestra la versión actual del proyecto. Antes de publicar, establece una versión nueva en `version.h` y ajusta el ejemplo. Volver a compilar con la misma versión sustituye el MSI local de esa versión. Archiva por separado los paquetes y manifiestos publicados.
 
 ```powershell
-$Version = '1.9.14'
+$Version = '1.9.15'
 ./installer/Build.ps1 -Version $Version
 ```
 
@@ -529,12 +543,12 @@ Ejecuta el siguiente comando solo cuando quieras publicar en ese servidor.
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
 ```
 
-1. **Build** crea `build/dist/MapWalker-1.9.14-x64.msi`. El MSI no está firmado. Define la nueva versión de tres números en `version.h` antes de compilar y conserva el código de actualización de WiX de tu edición.
+1. **Build** crea `build/dist/MapWalker-1.9.15-x64.msi`. El MSI no está firmado. Define la nueva versión de tres números en `version.h` antes de compilar y conserva el código de actualización de WiX de tu edición.
 2. **CheckOnly** firma la versión, el tamaño en bytes y el SHA-256 con la clave de usuario de Windows `MapWalker.UpdateSigning.v1`. Verifica la firma con el cliente compilado y comprueba el archivo local y la configuración remota sin subir nada. Contrasta el dominio configurado en el servidor con `distribution.h` y usa ese nombre para la verificación HTTPS incluso si SSH usa una IP.
 3. **Publish** sube el MSI a un archivo temporal mediante SCP y comprueba su SHA-256 en la máquina virtual. La primera vez hace una copia de Caddyfile, añade una ruta de descarga y monta `$HOME/mapwalker/downloads` en Caddy en modo de solo lectura. Haz la primera publicación entre partidas porque Caddy puede reiniciarse brevemente. Si ya existe una configuración complementaria de Compose antes de preparar el servicio, el script se detiene para que la revises.
 4. **Verifica y comparte** solo después de ver `Verified download`. El script descarga el MSI público por HTTPS y compara su SHA-256 con el de la copia local. Cualquiera con la URL puede descargarlo. Las versiones anteriores siguen disponibles con sus respectivos nombres.
 
-Si también publicas en el servidor de actualizaciones original, la URL será `https://mapwalker.guivi.one/downloads/MapWalker-1.9.14-x64.msi`. Tras verificar el MSI público, Publish.ps1 sustituye el manifiesto firmado en una sola operación. Selecciona el servidor publicado o configura `MAPWALKER_SERVER` y ejecuta `build/Release/MapWalker.exe --test-update-feed` para descargar y verificar la versión actual sin abrir el instalador. Una etiqueta de Git por sí sola no sube un instalador.
+Si también publicas en el servidor de actualizaciones original, la URL será `https://mapwalker.guivi.one/downloads/MapWalker-1.9.15-x64.msi`. Tras verificar el MSI público, Publish.ps1 sustituye el manifiesto firmado en una sola operación. Selecciona el servidor publicado o configura `MAPWALKER_SERVER` y ejecuta `build/Release/MapWalker.exe --test-update-feed` para descargar y verificar la versión actual sin abrir el instalador. Una etiqueta de Git por sí sola no sube un instalador.
 
 ## Cargar un mapa
 
@@ -629,7 +643,7 @@ El nivel 1 tiene cinco zombis. Cada nivel añade uno y aumenta la velocidad de m
 
 Los zombis se reparten por calles y espacios abiertos cercanos, normalmente a entre 16 y 53 metros. En zonas estrechas pueden aparecer más cerca. Los errantes te ven a 14 metros, las patrullas a 11 y los guardias de suministros a 8. Quienes aún no han visto a nadie abandonan progresivamente sus puestos o recorridos para buscar al jugador más cercano aunque todos estén quietos. En el nivel 1 la primera búsqueda empieza entre 6 y 8,5 segundos después de aparecer. Se suma otro zombi cada 3,5 segundos aproximadamente. Las oleadas posteriores acortan los plazos. Los zombis que buscan caminan o se arrastran, comprueban la posición del jugador más cercano cada 2 a 4 segundos y rodean obstáculos. Si te ven cerca, pueden perseguirte enseguida. Si te alejas más de 115 metros, pueden trasladarse a la nueva zona con la salud restante.
 
-El radar gira con la cámara. Los cuadrados dorados indican armas, los anillos dorados nuevos desbloqueos, las barras naranjas munición, las cruces verdes botiquines y los puntos rojos zombis. Un anillo alrededor de un zombi indica que te persigue. El radar cubre 55 metros y mantiene a los enemigos lejanos en el borde. Ejecuta `MapWalker --smoke patrol` para ver una oleada en curso.
+El radar gira con la cámara. Los cuadrados dorados indican armas, los anillos dorados nuevos desbloqueos, las barras naranjas munición, las cruces verdes botiquines y los puntos rojos zombis. Un anillo alrededor de un zombi indica que te persigue. El radar empieza con un radio de 55 metros y mantiene a los enemigos lejanos en el borde. Ejecuta `MapWalker --smoke patrol` para ver una oleada en curso.
 
 Mantén **Mayús** para huir o escóndete tras un edificio. Las barras rojas muestran la salud de los enemigos cercanos. Una amarilla se llena cuando un zombi prepara un ataque. Los de pie arañan, golpean o muerden. Los que se arrastran atacan con un brazo o se lanzan hacia delante. Alternan movimientos en ataques consecutivos. Sal de su alcance o acierta un golpe para interrumpir el ataque.
 
