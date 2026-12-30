@@ -1,5 +1,7 @@
 # MapWalker 1.9.12
 
+**English** · [Español](README.es.md)
+
 MapWalker lets you walk or drive through real places, meet friends, talk while playing other PC games, and start a game of Zombie Survival. You can change it with an AI assistant even if you've never written a program. **Start with one small change on your own PC.** You can do that without a website, a cloud account, an API key or a public server.
 
 | I want to… | Start here |
