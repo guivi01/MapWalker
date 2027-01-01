@@ -118,11 +118,20 @@ void Online::state(Packet& p,Encounter& game,GameClock& clock) {
             flight.reload=0;
             flight.spawned=0;
         }
+        if(flight.street()) {
+            // Keep the host's sampled centreline in the round frame, including for late joins.
+            // At most 4800 bytes of the relay's 8192-byte snapshot budget.
+            uint16_t size=uint16_t(flight.road.path.size());
+            p.value(size,6*RoadCircuit::stride,RoadCircuit::maxPoints);
+            require(size%RoadCircuit::stride==0);
+            if(p.reading) flight.road.path.resize(size);
+            for(auto& point:flight.road.path) p.point(point,limit);
+        }
         p.value(flight.base,-2000,20000);
-        p.value(flight.time,-3,10000000);
+        p.value(flight.time,flight.street()?-5:-3,10000000);
         p.value(flight.winner,-1,3);
         for(auto& pilot:flight.pilots) {
-            p.value(pilot.score,0,flight.race()?FlightGame::gates:FlightGame::goal);
+            p.value(pilot.score,0,flight.race()?flight.checkpoints():FlightGame::goal);
             p.value(pilot.health,1,3);
             p.value(pilot.livesLost,0,12);
             p.value(pilot.shield,0,3);
@@ -259,6 +268,7 @@ void Online::enterProposal(const string& address,int id) {
     if(id<0) {
         if(!advertised() || steamParty) return;
         next.flight.mode=proposedFlight;
+        if(next.flight.street()) next.flight.road=move(flight.road);
         next.relay=move(proposed);
     } else {
         if(proposed || offer(id).empty()) return;
@@ -296,6 +306,7 @@ Online::Arrival Online::arrival() const {
 }
 
 void Online::travel(const World& destination,Encounter& game) {
+    if(proposedFlight==AirMode::Street) flight.road.path.clear();
     require(canTravel());
     // Keep the room identity and host's advertised home unchanged. A map
     // chosen through Locations starts a fresh streaming grid at its centre.
@@ -320,6 +331,7 @@ void Online::travel(const World& destination,Encounter& game) {
 }
 
 void Online::crossSection(Point shift,Encounter& game) {
+    if(proposedFlight==AirMode::Street) flight.road.path.clear();
     if(!ready && !flight.active()) return;
     sectionOffset=sectionOffset-shift;
     for(auto& ally:game.allies) if(ally.present) ally.position=ally.position+shift;
@@ -387,9 +399,9 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
                 peer.airOffer=AirMode::None;
                 if(p.input.size()==11) {
                     char tag=p.input.back();
-                    require(tag=='+' || tag=='R' || tag=='D');
+                    require(tag=='+' || tag=='R' || tag=='D' || tag=='S');
                     peer.voiceOnly=tag=='+';
-                    if(tag!='+') peer.airOffer=tag=='R'?AirMode::Race:AirMode::Dogfight;
+                    if(tag!='+') peer.airOffer=tag=='S'?AirMode::Street:tag=='R'?AirMode::Race:AirMode::Dogfight;
                     p.input.remove_suffix(1);
                 }
                 require(avatar.round==1 && (p.input.empty() || p.input.size()==10));
@@ -419,8 +431,9 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
             uint8_t phase=0;
             // Private air games keep the v3 avatar prefix for relay voice.
             // 3/4 are waiting rooms, 5/6 are running races/dogfights.
-            p.value(phase,0,6);
-            AirMode kind=phase<3?AirMode::None:phase%2?AirMode::Race:AirMode::Dogfight;
+            // Street Circuit adds 7 (waiting) and 8 (racing).
+            p.value(phase,0,8);
+            AirMode kind=phase>=7?AirMode::Street:phase<3?AirMode::None:phase%2?AirMode::Race:AirMode::Dogfight;
             require(!offered || round!=peer.avatar.round ||
                     (geo==geographic && lat==latitude && lon==longitude));
             require(!offered || round!=peer.avatar.round || (lobby==(phase>=2) && kind==flight.mode));
@@ -436,7 +449,7 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
                 ready=running=false;
             }
             if(!ready) continue;
-            running=phase==1 || phase==2 || phase>=5;
+            running=phase==1 || phase==2 || phase==5 || phase==6 || phase==8;
             state(p,game,clock);
         }
         require(p.input.empty());
@@ -523,6 +536,16 @@ Vector3 Online::flightOrigin(const MapStream& map) const {
 }
 
 void Online::newFlight(const MapStream& map) {
+    if(flight.street()) {
+        RoadCircuit course=move(flight.road);
+        int seed=GetRandomValue(1,9999999);
+        if(course.path.empty() && !course.generate(map,seed))
+            throw runtime_error("No drivable loop here. Choose a different district.");
+        flight.start(AirMode::Street,seed,0);
+        flight.road=move(course);
+        flight.time=-5;
+        return;
+    }
     float highest=map.flightHeight({-sectionOffset.x,-sectionOffset.z});
     for(int x=-500;x<=500;x+=50) for(int z=-500;z<=500;z+=50)
         highest=max(highest,map.flightHeight(Point{float(x),float(z)}-sectionOffset));
@@ -540,7 +563,16 @@ void Online::updateFlight(const MapStream& map,const Vehicle& v,bool firing,floa
     }
     for(int i=0;i<4;i++) {
         auto& pose=f.planes[i];
-        if(i==pilot()) {
+        if(f.street()) {
+            if(i==pilot()) {
+                Point p=v.centre+sectionOffset;
+                pose={{p.x,0,p.z},{},v.mounted && !v.plane()};
+            } else {
+                const auto& a=peers[i].avatar;
+                pose={{a.position.x,0,a.position.z},{},peers[i].ready && a.round==round && a.low &&
+                      (a.move==Strike::LeftPunch || a.move==Strike::RightPunch)};
+            }
+        } else if(i==pilot()) {
             pose={{v.centre.x+sectionOffset.x,v.height+flightDatum,v.centre.z+sectionOffset.z},
                   FlightGame::nose(v.yaw,v.pitch),v.mounted && v.plane(),f.trigger};
         } else {
@@ -726,7 +758,7 @@ void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point
             }
         }
     }
-    if(flight.active()) {
+    if(flight.active() && !flight.street()) {
         // Flight rounds do not use survival actions. Carry the trigger sequence,
         // altitude in centimetres with a positive bias, and respawn acknowledgement.
         wire.attack=flight.trigger;
@@ -739,7 +771,8 @@ void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point
         packet.number(latitude);
         packet.number(longitude);
         uint8_t phase=lobby?2:running?1:0;
-        if(flight.active()) phase=(flight.race()?3:4)+(running?2:0);
+        if(flight.street()) phase=running?8:7;
+        else if(flight.active()) phase=(flight.race()?3:4)+(running?2:0);
         packet.number(phase);
         state(packet,game,clock);
     }
@@ -747,7 +780,7 @@ void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point
         packet.data+=proposalCode;
         if(steamParty && advertised()) packet.data+='+';
         else if(advertised() && proposedFlight!=AirMode::None)
-            packet.data+=proposedFlight==AirMode::Race?'R':'D';
+            packet.data+=proposedFlight==AirMode::Street?'S':proposedFlight==AirMode::Race?'R':'D';
     }
     relay->publish(move(packet.data),walker.characterFile());
 }
@@ -965,7 +998,7 @@ void testOnline(const char* sample) {
         });
     };
     testTravel();
-    for(auto mode:{AirMode::Race,AirMode::Dogfight}) {
+    for(auto mode:{AirMode::Race,AirMode::Dogfight,AirMode::Street}) {
         ++host.round;
         host.running=false;
         host.flight.mode=mode;
@@ -987,13 +1020,23 @@ void testOnline(const char* sample) {
         };
         place(one.vehicle,a,{0,450,150},PI);
         place(two.vehicle,b,{0,450,-150},0);
+        if(mode==AirMode::Street) {
+            require(guest.flight.road.path.size()==host.flight.road.path.size());
+            one.vehicle.kind=Ride::Hatchback;
+            two.vehicle.kind=Ride::Trail;
+            a=one.vehicle.centre=host.flight.road.at(0);
+            b=two.vehicle.centre=guest.flight.road.at(5);
+        }
         auto step=[&](bool fire=false) {
             guest.updateFlight(map,two.vehicle,fire,.02f);
             host.updateFlight(map,one.vehicle,false,.02f);
             tick();
         };
-        until("Flying together",[&]{ step(); return host.flight.planes[1].active && guest.flight.planes[0].active; });
-        if(mode==AirMode::Race) {
+        until("Playing together",[&]{ step(); return host.flight.planes[1].active && guest.flight.planes[0].active; });
+        if(mode==AirMode::Street) {
+            b=two.vehicle.centre=guest.flight.road.at(7);
+            until("Shared road gate",[&]{ step(); return guest.flight.pilots[1].score==1; });
+        } else if(mode==AirMode::Race) {
             auto c=guest.flight.gate(1),n=guest.flight.normal(1);
             place(two.vehicle,b,Vector3Subtract(c,n),0);
             until("Gate approach",[&]{ step(); return Vector3Distance(host.flight.planes[1].position,c)<2; });
@@ -1293,7 +1336,7 @@ void testOnline(const char* sample) {
     host.cancelProposal();
     require(!host.partyVoice() && !host.steamParty);
     host.leave(game);
-    for(auto mode:{AirMode::Race,AirMode::Dogfight}) {
+    for(auto mode:{AirMode::Race,AirMode::Dogfight,AirMode::Street}) {
         host.visitPlaza(endpoint,28.488871,-16.316197);
         until("MWGames host arrival",[&]{ host.poll(game,clock); return host.connected(); });
         host.begin(map,a,game);

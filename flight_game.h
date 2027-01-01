@@ -6,7 +6,35 @@
 
 // Positions are relative to the selected district centre, heights above sea level.
 // Keep the course fixed as each pilot independently crosses map sections.
-enum class AirMode { None, Race, Dogfight };
+enum class AirMode { None, Race, Dogfight, Street };
+
+struct RoadCircuit {
+    // Uniformly spaced samples around one lap, with no duplicated finish point.
+    static constexpr int stride=6, maxPoints=600;
+    Path path;
+    bool generate(const MapStream& map,int seed);
+    void testLap(MapStream& streets) const;
+    int count() const { return int(path.size())/stride; }
+    Point at(int index) const {
+        int n=int(path.size());
+        return path[(index%n+n)%n];
+    }
+    Point direction(int index) const {
+        Point d=at(index+1)-at(index-1);
+        return d*(1.f/std::max(.001f,hypotf(d.x,d.z)));
+    }
+    bool crossed(int checkpoint,Vector3 a,Vector3 b) const {
+        int index=checkpoint*stride;
+        Point c=at(index),n=direction(index);
+        Point start{a.x-c.x,a.z-c.z},end{b.x-c.x,b.z-c.z};
+        float before=start.x*n.x+start.z*n.z,after=end.x*n.x+end.z*n.z;
+        if(before>=0 || after<0 || hypotf(a.x-b.x,a.z-b.z)>15) return false;
+        Point pass=start+(end-start)*(-before/(after-before));
+        return hypotf(pass.x,pass.z)<=4.f;
+    }
+    void draw(const MapStream&,Point offset,int score) const;
+    void overview(Point position,int score) const;
+};
 
 struct FlightGame {
     static constexpr int gates=14, goal=3;
@@ -27,6 +55,7 @@ struct FlightGame {
         bool active=false;
         int trigger=0;
     };
+    RoadCircuit road;
     AirMode mode=AirMode::None;
     int seed=0,winner=-1;
     float base=0,time=-3;
@@ -35,8 +64,10 @@ struct FlightGame {
     int spawned=0,life=0,trigger=0;
     float reload=0;
     bool active() const { return mode!=AirMode::None; }
-    bool race() const { return mode==AirMode::Race; }
-    const char* name() const { return race()?"Sky Circuit":"Dogfight"; }
+    bool street() const { return mode==AirMode::Street; }
+    bool race() const { return mode==AirMode::Race || street(); }
+    int checkpoints() const { return street()?road.count():gates; }
+    const char* name() const { return street()?"Street Circuit":race()?"Sky Circuit":"Dogfight"; }
     bool flying() const { return seed && time>=0 && winner<0; }
 
     void start(AirMode kind,int layout,float elevation) {
@@ -60,6 +91,7 @@ struct FlightGame {
         return Vector3Normalize(d);
     }
     bool crossed(int index,Vector3 a,Vector3 b) const {
+        if(street()) return road.crossed(index,a,b);
         auto n=normal(index),c=gate(index);
         float before=Vector3DotProduct(Vector3Subtract(a,c),n);
         float after=Vector3DotProduct(Vector3Subtract(b,c),n);
@@ -67,6 +99,12 @@ struct FlightGame {
         return Vector3Distance(Vector3Lerp(a,b,-before/(after-before)),c)<=radius;
     }
     Pose spawn(int id) const {
+        if(street()) {
+            int index=pilots[id].score*RoadCircuit::stride;
+            if(!index) index-=id*2;
+            auto p=road.at(index),n=road.direction(index);
+            return {{p.x,0,p.z},{n.x,0,n.z},true};
+        }
         if(race()) {
             int next=pilots[id].score+1;
             auto p=gate(next-1),n=Vector3Subtract(gate(next),p);
@@ -131,7 +169,7 @@ struct FlightGame {
             auto& plane=planes[i];
             if(!plane.active) { p.tracked=false; continue; }
             if(time>=0 && race() && p.tracked && crossed(p.score+1,p.previous,plane.position)) {
-                if(++p.score==gates) winner=i;
+                if(++p.score==checkpoints()) winner=i;
             }
             p.previous=plane.position;
             p.tracked=true;

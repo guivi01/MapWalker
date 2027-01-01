@@ -36,6 +36,61 @@ using namespace std;
 constexpr Color ink{24,41,52,245},mint{133,236,186,255},paper{249,245,227,255};
 static Vector3 at(Point p,float y=0) { return {p.x,y,p.z}; }
 static float length(Point p) { return hypotf(p.x,p.z); }
+void RoadCircuit::draw(const MapStream& map,Point offset,int score) const {
+    if(score>=count()) return;
+    auto vertex=[&](Point p,float lift) {
+        p=p-offset;
+        return Vector3{p.x,map.height(p)+lift,p.z};
+    };
+    // Surface arrows trace bends between the gates, including blind corners.
+    for(int i=score*stride+1;i<min(int(path.size()),(score+5)*stride);i+=2) {
+        auto p=at(i),n=direction(i);
+        Point side{n.z,-n.x};
+        Color color=i<(score+1)*stride?GOLD:SKYBLUE;
+        for(float s:{-1.f,1.f})
+            DrawCylinderEx(vertex(p+side*(.78f*s)-n*.5f,.16f),vertex(p+n*.55f,.16f),.115f,.115f,6,color);
+    }
+    for(int i=min(count(),score+3);i>score;i--) {
+        int index=i*stride;
+        auto p=at(index),n=direction(index);
+        Point side{n.z,-n.x};
+        auto a=p-side*3.6f,b=p+side*3.6f;
+        Color color=i==score+1?GOLD:SKYBLUE;
+        for(auto end:{a,b}) {
+            DrawCylinderEx(vertex(end,.02f),vertex(end,4.25f),.14f,.14f,8,color);
+            for(int j=0;j<3;j++)
+                DrawCylinderEx(vertex(end,j+.45f),vertex(end,j+.75f),.15f,.15f,8,RAYWHITE);
+        }
+        DrawCylinderEx(vertex(a,4.2f),vertex(b,4.2f),.2f,.2f,8,color);
+        if(i==count()) for(int j=0;j<12;j++)
+            DrawCylinderEx(vertex(a+side*(j*.6f),4.2f),vertex(a+side*((j+1)*.6f),4.2f),.21f,.21f,8,j%2?WHITE:BLACK);
+    }
+}
+
+void RoadCircuit::overview(Point position,int score) const {
+    Point lo=path.front(),hi=lo;
+    for(auto p:path) {
+        lo={min(lo.x,p.x),min(lo.z,p.z)};
+        hi={max(hi.x,p.x),max(hi.z,p.z)};
+    }
+    float scale=98/max({1.f,hi.x-lo.x,hi.z-lo.z});
+    int x=GetScreenWidth()-86;
+    auto project=[&](Point p) {
+        auto d=(p-(lo+hi)*.5f)*scale;
+        return Vector2{x+clamp(d.x,-56.f,56.f),72+clamp(d.z,-53.f,53.f)};
+    };
+    DrawRectangle(x-68,12,136,118,ink);
+    for(int i=0;i<int(path.size());i++)
+        DrawLineEx(project(at(i)),project(at(i+1)),3,i<score*stride?mint:SKYBLUE);
+    if(score<count()) {
+        auto target=project(at((score+1)*stride));
+        DrawCircleV(target,6,GOLD);
+        DrawLineEx(project(position),target,1.5f,GOLD);
+    }
+    DrawCircleV(project(position),5,BLACK);
+    DrawCircleV(project(position),3,WHITE);
+}
+
 void FlightGame::draw(Vector3 origin,int id) const {
     if(race()) {
         int next=pilots[id].score+1;
@@ -71,9 +126,9 @@ void FlightGame::hud(Camera3D camera,Vector3 origin,int id,bool multiplayer,bool
         DrawText(text,(w-width)/2,y,size,color);
     };
     DrawRectangle(18,18,334,78,ink);
-    DrawText(race()?"SKY CIRCUIT":"DOGFIGHT",32,29,22,mint);
+    DrawText(street()?"STREET CIRCUIT":race()?"SKY CIRCUIT":"DOGFIGHT",32,29,22,mint);
     DrawText(TextFormat("P%d",id+1),301,29,20,GOLD);
-    if(race()) DrawText(TextFormat("Hoops  %02d / %d     %05.1f s",self.score,gates,std::max(0.f,time)),32,62,19,paper);
+    if(race()) DrawText(TextFormat(street()?"Gates  %02d / %d     %05.1f s":"Hoops  %02d / %d     %05.1f s",self.score,checkpoints(),std::max(0.f,time)),32,62,19,paper);
     else DrawText(TextFormat("Hull  %d / 3     Kills  %d / %d",self.health,self.score,goal),32,62,19,paper);
     auto forward=Vector3Normalize(Vector3Subtract(camera.target,camera.position));
     auto right=Vector3Normalize(Vector3CrossProduct(forward,camera.up));
@@ -100,17 +155,19 @@ void FlightGame::hud(Camera3D camera,Vector3 origin,int id,bool multiplayer,bool
         ++count;
         if(i==id) continue;
         auto d=Vector3Distance(plane.position,planes[i].position);
-        marker(planes[i].position,TextFormat("P%d  %.0f m",i+1,d),race()?SKYBLUE:ORANGE);
+        if(!street()) marker(planes[i].position,TextFormat("P%d  %.0f m",i+1,d),race()?SKYBLUE:ORANGE);
         int y=102+26*(count-(i>id?2:1));
         DrawRectangle(18,y,150,24,ink);
-        DrawText(TextFormat("P%d   %d %s",i+1,pilots[i].score,race()?"hoops":"kills"),30,y+4,16,paper);
+        DrawText(TextFormat("P%d   %d %s",i+1,pilots[i].score,street()?"gates":race()?"hoops":"kills"),30,y+4,16,paper);
     }
     if(winner>=0) {
-        banner(!multiplayer?"Circuit complete":winner==id?"You win!":TextFormat("Pilot %d wins",winner+1),h/2-55,32,GOLD);
+        banner(!multiplayer?"Circuit complete":winner==id?"You win!":TextFormat(street()?"Racer %d wins":"Pilot %d wins",winner+1),h/2-55,32,GOLD);
         banner(!multiplayer || host?"R   New round      M   Menu":"Waiting for host     M   Room",h/2+5,19,paper);
-    } else if(multiplayer && count<2) banner("Waiting for another pilot    /    M  Room",h/2-60,20,paper);
+    } else if(multiplayer && count<2) banner("Waiting for another player    /    M  Room",h/2-60,20,paper);
     else {
-        if(race()) {
+        if(street()) {
+            if(time<0) banner("1   Car       2   Bike",h/2-65,20,paper);
+        } else if(race()) {
             auto p=gate(self.score+1);
             marker(p,TextFormat("%d   %.0f m",self.score+1,Vector3Distance(p,plane.position)),GOLD);
         } else {
@@ -1131,6 +1188,9 @@ struct RoomMenu {
     }
     bool switchMode=false;
     int selectedGame=-1,browser=-1;
+    Ride racer=Ride::Hatchback;
+    bool inviteStreet=false;
+    string roadError;
     bool hostSurvival=false,hostFlight=false,leavePublic=false;
     AirMode pending=AirMode::None;
     bool open=false,editingCode=true;
@@ -1139,16 +1199,20 @@ struct RoomMenu {
     multiplayer::Settings settings;
     string invite,notice;
     static const char* title(AirMode mode) {
-        return mode==AirMode::Race?"Sky Circuit":mode==AirMode::Dogfight?"Dogfight":"Zombie Survival";
+        return mode==AirMode::Street?"Street Circuit":mode==AirMode::Race?"Sky Circuit":mode==AirMode::Dogfight?"Dogfight":"Zombie Survival";
     }
     void gameDetails(int x,int y,Online& online) {
         AirMode mode=AirMode(selectedGame);
         bool survival=mode==AirMode::None,dogfight=mode==AirMode::Dogfight;
+        bool street=mode==AirMode::Street;
         library::thumbnail(x,y+76,selectedGame,1.5f);
         label(dogfight?"MULTIPLAYER   /   2-4":"SOLO + MULTIPLAYER   /   1-4",x+291,y+86,16,mint,true);
         label(title(mode),x+291,y+121,26,paper,true);
-        label(survival?"Survive the zombie waves.":dogfight?"First to three shootdowns wins.":"Race through 14 golden hoops.",x+291,y+165,17,paper);
-        label(survival?"Find supplies and fight together.":dogfight?"Hold Space to fire.":"Press F to retry a checkpoint.",x+291,y+191,16,menuui::muted);
+        label(street?"Race on local streets.":survival?"Survive the zombie waves.":dogfight?"First to three shootdowns wins.":"Race through 14 golden hoops.",x+291,y+165,17,paper);
+        if(street) {
+            if(button(x+291,y+190,134,"Car",racer==Ride::Hatchback?Style::Primary:Style::Normal)) racer=Ride::Hatchback;
+            if(button(x+438,y+190,134,"Bike",racer==Ride::Trail?Style::Primary:Style::Normal)) racer=Ride::Trail;
+        } else label(survival?"Find supplies and fight together.":dogfight?"Hold Space to fire.":"Press F to retry a checkpoint.",x+291,y+191,16,menuui::muted);
         if(!dogfight && button(x,y+240,278,"Play solo",Style::Primary)) {
             if(survival) solo=true;
             else { pending=mode; hostFlight=false; }
@@ -1165,7 +1229,8 @@ struct RoomMenu {
         label("Host multiplayer",x,y+318,20,mint,true);
         if(online.plaza) {
             if(button(x,y+354,278,"Invite lobby",Style::Primary)) {
-                online.propose(server,false,mode);
+                if(street) inviteStreet=true;
+                else online.propose(server,false,mode);
                 selectedGame=-1;
                 return;
             }
@@ -1179,7 +1244,8 @@ struct RoomMenu {
             selectedGame=-1;
             return;
         }
-        label(online.plaza?"Lobby invites use your current map.":"Join a public lobby to invite its players.",x,y+410,17,paper);
+        if(street && !roadError.empty()) label(roadError.c_str(),x,y+410,16,ORANGE);
+        else label(online.plaza?"Lobby invites use your current map.":"Join a public lobby to invite its players.",x,y+410,17,paper);
         label(survival?"A private room creates a key for this map.":"For a private key, pick a location or use your current map.",x,y+439,16,menuui::muted);
         if(button(x,y+490,278,"Back to MWGames    [Esc]")) selectedGame=-1;
     }
@@ -1195,14 +1261,15 @@ struct RoomMenu {
             if(button(x+196,y+64,180,"Steam")) browser=1;
             if(button(x+392,y+64,180,"Battle.net")) browser=2;
         }
-        for(int i=0;i<3;i++) {
-            int left=x+i*196;
-            Rectangle card{float(left),float(y+116),180,133};
+        for(int i=0;i<4;i++) {
+            int left=x+i*146;
+            Rectangle card{float(left),float(y+116),134,133};
             bool over=!connecting && !online.proposing() && CheckCollisionPointRec(GetMousePosition(),card);
             DrawRectangleRounded(card,.09f,6,over?mint:menuui::line);
-            library::thumbnail(left,y+116,i);
-            label(title(AirMode(i)),left+8,y+220,17,over?ink:paper,true);
-            if(over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) selectedGame=i;
+            library::thumbnail(left,y+116,i,134.f/180);
+            label(title(AirMode(i)),left+7,y+195,15,over?ink:paper,true);
+            label(i==2?"2-4 players":"1-4 players",left+7,y+218,14,over?ink:menuui::muted);
+            if(over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { roadError.clear(); selectedGame=i; }
         }
         if(connecting) {
             label("Joining the public lobby...",x,y+274,20,mint);
@@ -1217,8 +1284,8 @@ struct RoomMenu {
             if(online.proposing()) {
                 bool air=online.proposedFlight!=AirMode::None;
                 if(online.advertised() && !online.steamParty && (!air || online.waiting)) {
-                    if(button(x,y+260,180,air?"Start flight":"Start survival",Style::Primary)) launch=-1;
-                } else label(online.steamParty?"Voice party":"Waiting for pilots",x,y+271,17,mint,true);
+                    if(button(x,y+260,180,online.proposedFlight==AirMode::Street?"Start race":air?"Start flight":"Start survival",Style::Primary)) launch=-1;
+                } else label(online.steamParty?"Voice party":"Waiting for players",x,y+271,17,mint,true);
                 label(TextFormat("%s   +%d",online.steamParty?"Voice":title(online.proposedFlight),online.waiting),x+190,y+271,16,paper);
                 if(button(x+392,y+260,180,online.steamParty?"End voice party":"Cancel invitation",Style::Leave)) online.cancelProposal();
             } else {
@@ -1355,14 +1422,14 @@ struct RoomMenu {
                 label(TextFormat("%d / 4 connected    %d ready",online.count(),online.readyCount()),x,y+220,22,mint);
                 label(fit(server,18,552).c_str(),x,y+260,18,paper);
                 if(online.flight.active()) {
-                    label(online.flight.race()?"Pass the gold hoops in order. First to finish wins.":
+                    label(online.flight.street()?"Pass the gold gates in order. Pick 1 car or 2 bike at the start.":online.flight.race()?"Pass the gold hoops in order. First to finish wins.":
                           "Hold Space to fire. Three hits down a plane. First to 3 wins.",x,y+315,18,paper);
                     bool ready=online.readyCount()>=2 && online.readyCount()==online.count();
                     label(online.running?"M opens this room. The match continues while you browse.":
-                          !ready?"Waiting for at least two pilots and all maps to load.":
-                          online.host()?"Ready for takeoff.":"Waiting for the host to start.",x,y+361,17,mint);
+                          !ready?"Waiting for at least two players and all maps to load.":
+                          online.host()?"Ready to start.":"Waiting for the host to start.",x,y+361,17,mint);
                     if(online.ready && (online.running || (online.host() && ready)) &&
-                       button(x+294,y+490,278,online.running?"Resume flight":"Start flight",Style::Primary)) {
+                       button(x+294,y+490,278,online.flight.street()?(online.running?"Resume race":"Start race"):online.running?"Resume flight":"Start flight",Style::Primary)) {
                         online.running=true;
                         menu=false;
                     }
@@ -1724,7 +1791,8 @@ static int run(int argc,char** argv) {
         if(!offline && progress==MapStage::Start) message="Lobby map unavailable. Loaded the offline district.";
         return task.get();
     };
-    World world=(!smoke || loadingPreview || defaultPreview || libraryPreview || updatePreview || failedCheckPreview)?startup():demo();
+    bool mappedRacePreview=smoke && argc==3 && string(argv[2])=="street-map";
+    World world=(!smoke || mappedRacePreview || loadingPreview || defaultPreview || libraryPreview || updatePreview || failedCheckPreview)?startup():demo();
     if(stopStartup || updatePreview || failedCheckPreview) {
         if(!stopStartup) TraceLog(LOG_INFO,"Startup completed after update check");
         menuui::unload();
@@ -1766,7 +1834,8 @@ static int run(int argc,char** argv) {
     bool cockpitPreview=preview=="cockpit-small" || preview=="cockpit";
     bool drivingPreview=preview=="driving" || preview=="driving-small";
     bool planePreview=cockpitPreview || preview=="plane" || edgePreview || regionPreview || pitchPreview || rollPreview;
-    bool airPreview=preview=="sky-race" || preview=="dogfight";
+    bool streetPreview=mappedRacePreview || preview=="street";
+    bool airPreview=streetPreview || preview=="sky-race" || preview=="dogfight";
     bool vehiclePreview=airPreview || drivingPreview || preview=="vehicles" || planePreview;
     float rideZoom=10,orbit=0,walkTilt=0,rideTilt=0;
     optional<float> chaseYaw;
@@ -1918,7 +1987,7 @@ static int run(int argc,char** argv) {
         matches=searchPlaces(field);
     }
     optional<FlightTerrain> previewTerrain;
-    if(regionPreview || groundPreview || cockpitPreview || airPreview) {
+    if(regionPreview || groundPreview || cockpitPreview || (airPreview && !streetPreview)) {
         // Repeatable ridges and a coast across every level of the terrain mesh.
         auto& grid=previewTerrain.emplace();
         for(int z=0;z<=grid.cells;z++) for(int x=0;x<=grid.cells;x++) {
@@ -2062,6 +2131,14 @@ static int run(int argc,char** argv) {
         if(online.plaza) menu=false;
     };
     auto launchFlight=[&] {
+        if(room.pending==AirMode::Street && !online.flight.road.generate(stream,streetPreview?42:GetRandomValue(1,9999999))) {
+            message="No drivable loop here. Choose another location.";
+            menu=true;
+            room.open=false;
+            matches.clear();
+            field.clear();
+            return;
+        }
         online.lobby=true;
         online.flight.mode=room.pending;
         room.pending=AirMode::None;
@@ -2081,7 +2158,13 @@ static int run(int argc,char** argv) {
             menu=false;
         }
     };
-    if(airPreview) {
+    if(streetPreview) {
+        if(mappedRacePreview && !stream.active().geographic) throw runtime_error("No cached streets");
+        room.pending=AirMode::Street;
+        launchFlight();
+        if(!online.flight.street()) throw runtime_error("No street circuit");
+        if(mappedRacePreview) online.flight.road.testLap(stream);
+    } else if(airPreview) {
         room.pending=AirMode::Race;
         launchFlight();
         online.flight.start(preview=="sky-race"?AirMode::Race:AirMode::Dogfight,382956,520);
@@ -2340,15 +2423,24 @@ static int run(int argc,char** argv) {
         bool vehiclesAllowed=online.lobby && online.canStream() && (!online.plazaGame || online.flight.active());
         auto& flight=online.flight;
         bool airGame=flight.active() && flight.seed && (soloGame || online.running);
+        bool roadRace=airGame && flight.street();
         int pilot=online.pilot();
         auto obstacle=!airGame && (online.plaza || !online.busy())?cabinet:optional<Point>{};
+        if(streetPreview && frames==1) { room.racer=Ride::Trail; flight.time=1; }
         if(airGame) {
             if(playing && flight.winner>=0 && (soloGame || online.host()) && IsKeyPressed(KEY_R))
                 online.newFlight(stream);
             auto anchor=online.flightOrigin(stream);
             bool retry=playing && flight.race() && flight.flying() && IsKeyPressed(KEY_F);
+            if(roadRace && playing && flight.time<0) {
+                if(IsKeyPressed(KEY_ONE)) room.racer=Ride::Hatchback;
+                if(IsKeyPressed(KEY_TWO)) room.racer=Ride::Trail;
+            }
+            Point position=player+Point{anchor.x,anchor.z};
+            bool reset=roadRace?(ride.kind!=room.racer || abs(position.x)>limit-3 || abs(position.z)>limit-3):
+                                (ride.altitude<8 || length(position)>1800);
             if(flight.spawned!=flight.seed || flight.life!=flight.pilots[pilot].livesLost ||
-               !ride.mounted || ride.altitude<8 || retry || length(player+Point{anchor.x,anchor.z})>1800) {
+               !ride.mounted || retry || reset) {
                 auto spawn=flight.spawn(pilot);
                 player={spawn.position.x-anchor.x,spawn.position.z-anchor.z};
                 Point previous=stream.origin();
@@ -2357,20 +2449,23 @@ static int run(int argc,char** argv) {
                 online.crossSection(shift,encounter);
                 encounter.rebase(shift);
                 ride={};
-                ride.kind=Ride::Plane;
+                ride.kind=roadRace?room.racer:Ride::Plane;
                 ride.mounted=true;
                 ride.centre=player;
                 ride.yaw=atan2f(spawn.nose.x,spawn.nose.z);
-                ride.speed=42;
-                float floor=stream.flightHeight(player);
-                ride.altitude=clamp(spawn.position.y-stream.active().terrain.seaLevelOffset-floor,20.f,Vehicle::ceiling);
-                ride.height=floor+ride.altitude;
+                if(roadRace) ride.ground(stream,player);
+                else {
+                    ride.speed=42;
+                    float floor=stream.flightHeight(player);
+                    ride.altitude=clamp(spawn.position.y-stream.active().terrain.seaLevelOffset-floor,20.f,Vehicle::ceiling);
+                    ride.height=floor+ride.altitude;
+                }
                 flight.spawned=flight.seed;
                 flight.life=flight.pilots[pilot].livesLost;
                 chaseYaw.reset();
-                rideZoom=20;
+                rideZoom=roadRace?34.f:20.f;
                 orbit=0;
-                rideTilt=.13f-flightAngle(ride.altitude);
+                rideTilt=roadRace?0.f:.13f-flightAngle(ride.altitude);
             }
         }
         if(rollPreview) {
@@ -2659,7 +2754,7 @@ static int run(int argc,char** argv) {
                         orbit=0;
                     }
                 }
-                else ride.drive(stream,player,throttle,steering,IsKeyDown(KEY_SPACE),dt,obstacle);
+                else ride.drive(stream,player,throttle,steering,playing && IsKeyDown(KEY_SPACE),dt,obstacle);
             } else if(drivingPreview) {
                 ride.turn=frames%2?.65f:0;
                 ride.lean=ride.car()?0:ride.turn*.35f;
@@ -2786,7 +2881,7 @@ static int run(int argc,char** argv) {
         }
         Point offset=stream.origin();
         lighting.origin={offset.x,scene.terrain.seaLevelOffset,offset.z};
-        const Vehicle* stand=vehiclesAllowed && airfield && !ride.plane()?&*airfield:nullptr;
+        const Vehicle* stand=vehiclesAllowed && !roadRace && airfield && !ride.plane()?&*airfield:nullptr;
         bool piloting=ride.mounted && ride.plane();
         if(!ride.mounted) cockpit.active=false;
         if(!cockpit.active) cockpit.yaw=cockpit.tilt=0;
@@ -2923,7 +3018,10 @@ static int run(int argc,char** argv) {
             aircraft.beginDraw();
             rlPopMatrix();
         }
-        if(airGame) flight.draw(online.flightOrigin(stream),pilot);
+        if(roadRace) {
+            auto anchor=online.flightOrigin(stream);
+            flight.road.draw(stream,{anchor.x,anchor.z},flight.pilots[pilot].score);
+        } else if(airGame) flight.draw(online.flightOrigin(stream),pilot);
         bool inLibraryWorld=!flight.active() && online.lobby && (online.plaza || !online.busy());
         if(inLibraryWorld && cabinet && length(*cabinet-player)<45)
             library::drawCabinet(*cabinet,stream.height(*cabinet),scene.spawn);
@@ -3063,7 +3161,8 @@ static int run(int argc,char** argv) {
                 static const char* compass[]={"N","NE","E","SE","S","SW","W","NW"};
                 hint=TextFormat("Plane  %d m  %s",int(length(delta)),compass[(int(roundf(angle*4/PI))+8)%8]);
             }
-            if(GetTime()<rideNoticeUntil) hint=rideNotice.c_str();
+            if(roadRace) hint=TextFormat("%s    %d km/h",ride.car()?"Car":"Bike",int(roundf(abs(ride.speed)*3.6f)));
+            else if(GetTime()<rideNoticeUntil) hint=rideNotice.c_str();
             bool showPitch=piloting && ride.altitude>0;
             DrawRectangle(width-268,136,250,showPitch?60:36,ink);
             label(hint,width-255,146,16,paper,true);
@@ -3073,7 +3172,8 @@ static int run(int argc,char** argv) {
                 label(attitude,width-255,170,16,mint,true);
             }
         }
-        if(airGame) controls=flight.race()?"W/S speed  A/D steer  Arrows pitch/roll  F retry  V view  M menu":
+        if(roadRace) controls="W/S drive  A/D steer  Space brake  F reset  V view  M menu";
+        else if(airGame) controls=flight.race()?"W/S speed  A/D steer  Arrows pitch/roll  F retry  V view  M menu":
                                            "Space fire   W/S speed   A/D steer   Arrows pitch/roll   V view";
         if(!menu) DrawText(controls,16,height-26,width<1120?12:15,paper);
         if(!menu) DrawText("OpenStreetMap contributors | ODbL",width-294,height-26,15,mint);
@@ -3108,7 +3208,7 @@ static int run(int argc,char** argv) {
             DrawRectangle(18,top,544,30,ink);
             DrawText(micStatus,278,top+7,16,voice.transmitting?ORANGE:paper);
             DrawText("F8  Sound",460,top+7,16,mint);
-            DrawText(TextFormat("%s  %d / 4   |   M  Room",airGame?"Pilots":online.partyVoice()?"Party":online.plaza?"Plaza":online.lobby?"Lobby":"Co-op",online.partyVoice() && online.plaza?online.waiting+1:online.count()),32,top+7,16,mint);
+            DrawText(TextFormat("%s  %d / 4   |   M  Room",roadRace?"Racers":airGame?"Pilots":online.partyVoice()?"Party":online.plaza?"Plaza":online.lobby?"Lobby":"Co-op",online.partyVoice() && online.plaza?online.waiting+1:online.count()),32,top+7,16,mint);
             if(online.plaza) {
                 const char* activity=nullptr;
                 if(online.proposing()) activity=TextFormat(online.steamParty?"Voice party   /   %d joined    M  Manage":"Your game   /   %d waiting    M  Manage",online.waiting);
@@ -3128,7 +3228,13 @@ static int run(int argc,char** argv) {
                 encounter.radar(stream,cam,player,ride.mounted?ride.forward():walker.facing(),
                                 gameClock.minuteOfDay(),online.lobby);
         }
-        if(airGame && !menu) flight.hud(cam,online.flightOrigin(stream),pilot,online.busy(),online.host());
+        if(airGame && !menu) {
+            flight.hud(cam,online.flightOrigin(stream),pilot,online.busy(),online.host());
+            if(roadRace) {
+                auto p=flight.planes[pilot].position;
+                flight.road.overview({p.x,p.z},flight.pilots[pilot].score);
+            }
+        }
         if(sound) {
             if(soundPanel(voice,width,height)) toggleSound();
         } else if(games.visible) {
@@ -3152,7 +3258,7 @@ static int run(int argc,char** argv) {
         } else if(menu && soloGame) {
             int x=(width-572)/2,y=(height-290)/2;
             menuui::panel(x-24,y-20,620,320);
-            if(online.flight.active()) label("Sky Circuit",x,y+48,32,mint,true);
+            if(online.flight.active()) label(online.flight.name(),x,y+48,32,mint,true);
             else library::cover(x,y);
             label("Solo game paused",x,y+143,21,mint,true);
             label("Returning to the lobby ends this run.",x,y+174,17,menuui::muted);
@@ -3200,7 +3306,15 @@ static int run(int argc,char** argv) {
                 }
                 if(!libraryMenu && !online.flight.active() && online.connected() && (online.steamParty || (online.lobby && online.ready)) &&
                    button(x+253,y+14,190,"PC games",Style::Primary)) games.open();
-                if(room.hostSurvival) {
+                if(room.inviteStreet) {
+                    room.inviteStreet=false;
+                    if(online.flight.road.generate(stream,GetRandomValue(1,9999999)))
+                        online.propose(room.server,false,AirMode::Street);
+                    else {
+                        room.selectedGame=int(AirMode::Street);
+                        room.roadError="No drivable loop here. Choose another map in Locations.";
+                    }
+                } else if(room.hostSurvival) {
                     room.hostSurvival=false;
                     online.leave(encounter);
                     room.libraryOpen=false;
@@ -3260,7 +3374,7 @@ static int run(int argc,char** argv) {
             int x=(width-620)/2,y=(height-554)/2;
             menuui::panel(x,y);
             x+=24;
-            label(room.pending==AirMode::None?"Locations":"Fly from",x,y+19,28,paper);
+            label(room.pending==AirMode::None?"Locations":room.pending==AirMode::Street?"Race in":"Fly from",x,y+19,28,paper);
             bool alreadyLoading=job.valid();
             if(button(x+148,y+14,115,"Sound  [F8]")) toggleSound();
             if(online.canTravel() && !job.valid() && !lookup.valid() &&
@@ -3297,10 +3411,15 @@ static int run(int argc,char** argv) {
                     }
                 }
                 if(matches.empty() && room.pending!=AirMode::None) {
-                    label(room.pending==AirMode::Dogfight?"Dogfight":room.hostFlight?"Sky Circuit   /   Private race":"Sky Circuit   /   Solo",x,y+147,24,mint,true);
+                    label(room.pending==AirMode::Street?"Street Circuit":room.pending==AirMode::Dogfight?"Dogfight":room.hostFlight?"Sky Circuit   /   Private race":"Sky Circuit   /   Solo",x,y+147,24,mint,true);
                     label("Search for a place or pick a destination below.",x,y+194,18,paper);
-                    label(room.hostFlight?"Share the room code after the map loads.":"Fly through each gold hoop to set your time.",x,y+228,17,paper);
-                    label("Search goes to Photon. Multiplayer shares the map with your room.",x,y+286,16,menuui::muted);
+                    label(room.pending==AirMode::Street?"Pick a district with connected roads and a closed loop.":
+                          room.hostFlight?"Share the room code after the map loads.":"Fly through each gold hoop to set your time.",x,y+228,17,paper);
+                    if(room.pending==AirMode::Street) {
+                        if(button(x,y+257,160,"Car",room.racer==Ride::Hatchback?Style::Primary:Style::Normal)) room.racer=Ride::Hatchback;
+                        if(button(x+175,y+257,160,"Bike",room.racer==Ride::Trail?Style::Primary:Style::Normal)) room.racer=Ride::Trail;
+                    }
+                    label("Search goes to Photon. Multiplayer shares the map with your room.",x,y+310,16,menuui::muted);
                 } else if(matches.empty() && online.canTravel() && !online.plaza) {
                     label("Private lobby",x,y+134,19,mint,true);
                     label("Travel keeps your invite and room. Other players stay where they are.",x,y+170,16,paper);
@@ -3374,7 +3493,7 @@ static int run(int argc,char** argv) {
                     cancelLoad=true;
             }
             if(room.pending!=AirMode::None) {
-                if(!job.valid() && !lookup.valid() && button(x+294,y+490,278,"Fly from current map",Style::Primary))
+                if(!job.valid() && !lookup.valid() && button(x+294,y+490,278,room.pending==AirMode::Street?"Race on current map":"Fly from current map",Style::Primary))
                     launchFlight();
             } else if(button(x+294,y+490,278,job.valid()?"Explore while loading":online.canTravel()?"Back to world    [Esc]":"Explore locally    [Esc]")) menu=false;
         } else if(job.valid()) {
@@ -3455,14 +3574,16 @@ static int run(int argc,char** argv) {
         if(menuPreview) {
             switch(++frames) {
                 case 1: TakeScreenshot("library.png"); room.selectedGame=1; break;
-                case 2: TakeScreenshot("sky-circuit.png"); room.selectedGame=-1; room.settings.show(room.server); break;
-                case 3: TakeScreenshot("server.png"); room.settings.open=room.libraryOpen=false; break;
-                case 4: TakeScreenshot("rooms.png"); room.open=false; break;
-                case 5: TakeScreenshot("locations.png"); room.pending=AirMode::Race; break;
-                case 6: TakeScreenshot("flight-location.png"); room.pending=AirMode::None; sound=true; break;
-                case 8: TakeScreenshot("sound.png"); sound=false; soloGame=true; break;
-                case 10: TakeScreenshot("pause.png"); soloGame=menu=false; break;
-                case 12: TakeScreenshot("lobby.png"); picker.open(Survivor::Vex); break;
+                case 2: TakeScreenshot("sky-circuit.png"); room.selectedGame=int(AirMode::Street); break;
+                case 3: TakeScreenshot("street-circuit.png"); room.selectedGame=-1; room.pending=AirMode::Street; room.open=false; break;
+                case 4: TakeScreenshot("street-location.png"); room.pending=AirMode::None; room.open=true; room.settings.show(room.server); break;
+                case 5: TakeScreenshot("server.png"); room.settings.open=room.libraryOpen=false; break;
+                case 6: TakeScreenshot("rooms.png"); room.open=false; break;
+                case 7: TakeScreenshot("locations.png"); room.pending=AirMode::Race; break;
+                case 8: TakeScreenshot("flight-location.png"); room.pending=AirMode::None; sound=true; break;
+                case 10: TakeScreenshot("sound.png"); sound=false; soloGame=true; break;
+                case 12: TakeScreenshot("pause.png"); soloGame=menu=false; break;
+                case 14: TakeScreenshot("lobby.png"); picker.open(Survivor::Vex); break;
             }
             continue;
         }

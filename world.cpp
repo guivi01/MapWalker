@@ -323,7 +323,12 @@ static World parse(const string& xml,double lat,double lon,double scale=1,bool s
             if(surface=="paving_stones" || surface=="sett" || surface=="cobblestone" || surface=="concrete") finish=Finish::Paving;
             else if(surface=="asphalt") finish=Finish::Asphalt;
             else if(surface=="gravel" || surface=="fine_gravel" || surface=="unpaved") finish=Finish::Gravel;
-            w.roads.push_back({move(path),width,finish});
+            // Closed race events can also use named pedestrianised streets in historic centres.
+            bool drive=(road=="pedestrian" && !tag("name").empty()) || road=="residential" || road=="unclassified" || road=="living_street" ||
+                       road=="service" || road=="tertiary" || road=="secondary" || road=="primary" ||
+                       road=="trunk" || road=="motorway" || road=="road" || road=="track" ||
+                       (road.size()>5 && road.substr(road.size()-5)=="_link");
+            w.roads.push_back({move(path),width,finish,false,false,drive && tag("motor_vehicle")!="no"});
         } else if(path.front().x==path.back().x && path.front().z==path.back().z) {
             path.pop_back();
             if(tag("natural")=="water") addArea(w.water,move(path));

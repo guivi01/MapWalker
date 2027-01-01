@@ -1,8 +1,8 @@
-# MapWalker 1.9.24
+# MapWalker 1.9.25
 
 [English](README.md) · **Español**
 
-**[Descargar MapWalker para Windows x64 (.msi)](https://github.com/guivi01/MapWalker/releases/download/v1.9.24/MapWalker-1.9.24-x64.msi)** | [Notas de la versión](https://github.com/guivi01/MapWalker/releases/tag/v1.9.24)
+**[Descargar MapWalker para Windows x64 (.msi)](https://github.com/guivi01/MapWalker/releases/download/v1.9.25/MapWalker-1.9.25-x64.msi)** | [Notas de la versión](https://github.com/guivi01/MapWalker/releases/tag/v1.9.25)
 
 > Los botones y mensajes del juego aparecen aquí en inglés para que puedas reconocerlos en pantalla. Antes de ejecutar los comandos, sustituye las rutas, direcciones y nombres de ejemplo cuando se indique. Las guías complementarias enlazadas están en inglés.
 
@@ -304,6 +304,14 @@ En una sala social local, pública o privada, busca un espacio abierto y pulsa *
 
 Cada jugador tiene un vehículo personal. Al elegir otro, sustituyes el aparcado. Los demás ven los vehículos ocupados. Los aparcados solo se ven en tu equipo y desaparecen al cambiar de ubicación o modo. El mapa se amplía al conducir. Si el terreno de delante aún no se ha cargado, espera en el límite. Al bajar recuperas la vista que usabas a pie. En Zombie Survival te desplazas a pie y las teclas de armas conservan su función.
 
+### Street Circuit
+
+Pulsa **L → MWGames → Street Circuit**, elige **Car** (coche) o **Bike** (moto) y selecciona **Play solo** o **Generate access key** para elegir el lugar. **Invite lobby** usa el mapa actual. El anfitrión comparte el recorrido con todos los participantes. Durante la cuenta atrás puedes cambiar al coche con **1** o a la moto con **2**.
+
+Sigue las flechas y cruza las puertas doradas en orden para completar una vuelta. Las azules indican los próximos giros. Usa **W/S** para avanzar o retroceder, **A/D** para girar, **Espacio** para frenar y **V** para cambiar de vista. **F** te devuelve al último punto de control sin detener el cronómetro. Al terminar, el anfitrión o el jugador en solitario puede pulsar **R** para repetir el recorrido.
+
+Hace falta un circuito cerrado de calles transitables dentro de la zona de 500 m elegida. Si no hay ninguno, prueba en un centro urbano cercano o en el distrito sin conexión.
+
 ### Juegos de vuelo
 
 Pulsa **L → MWGames** y selecciona **Sky Circuit** o **Dogfight**. Para una carrera individual, elige **Play solo**. Para crear una sala privada, elige **Generate access key**. Busca un lugar, introduce coordenadas o elige el mapa actual o el distrito sin conexión. Empiezas en el aire tras una cuenta atrás, sin necesidad de aeropuerto.
@@ -347,7 +355,7 @@ Para buscar juegos sin abrirlos, ejecuta `MapWalker.exe --check-games` para amba
 
 ## Actualizaciones de Windows
 
-Si tienes una versión anterior a la 1.6.0, instala la 1.9.24 manualmente. Mientras se carga el mapa inicial, MapWalker consulta `/downloads/latest.txt` en el servidor multijugador de inicio (por defecto `https://mapwalker.guivi.one`). Descarga el instalador del mismo servidor y muestra el origen en el aviso. Si faltan los datos de actualización o son inválidos, omite la actualización sin cambiar de servidor. Si hay una versión nueva, te pregunta antes de entrar en la sala. Elige **Download & install** para descargarla o **Later** (Esc) para continuar y volver a comprobarlo en el próximo inicio. En v1.9.0, abre **L** y después **Locations** para ver el aviso. Puedes cancelar la descarga. Tras verificarla, el juego se cierra y se abre Windows Installer. Completa la instalación y abre MapWalker de nuevo. Si el servicio falla, puedes jugar sin conexión.
+Si tienes una versión anterior a la 1.6.0, instala la 1.9.25 manualmente. Mientras se carga el mapa inicial, MapWalker consulta `/downloads/latest.txt` en el servidor multijugador de inicio (por defecto `https://mapwalker.guivi.one`). Descarga el instalador del mismo servidor y muestra el origen en el aviso. Si faltan los datos de actualización o son inválidos, omite la actualización sin cambiar de servidor. Si hay una versión nueva, te pregunta antes de entrar en la sala. Elige **Download & install** para descargarla o **Later** (Esc) para continuar y volver a comprobarlo en el próximo inicio. En v1.9.0, abre **L** y después **Locations** para ver el aviso. Puedes cancelar la descarga. Tras verificarla, el juego se cierra y se abre Windows Installer. Completa la instalación y abre MapWalker de nuevo. Si el servicio falla, puedes jugar sin conexión.
 
 ## Plaza pública
 
@@ -373,7 +381,7 @@ Camina con **WASD**, cambia de vista con **V** y habla con jugadores cercanos si
 
 ## Cooperativo en línea
 
-Usad clientes MapWalker 1.9.24 compatibles y un [servidor Linux](server/README.md) en marcha. Cada jugador inicia una conexión saliente. El anfitrión puede jugar detrás de un router doméstico sin abrir puertos.
+Usad clientes MapWalker 1.9.25 compatibles y un [servidor Linux](server/README.md) en marcha. Cada jugador inicia una conexión saliente. El anfitrión puede jugar detrás de un router doméstico sin abrir puertos.
 
 1. Elige personaje. El anfitrión elige ubicación, pulsa **M** y selecciona **Private rooms**. El lugar inicial es la Catedral de La Laguna. Para jugar sin datos geográficos, elige **Offline district**.
 2. El anfitrión pulsa **Create survival game** y después **Copy invite**. Empieza una nueva partida de equipo en el distrito actual y comparte la ubicación con el servidor y los invitados. El servidor predeterminado es `mapwalker.guivi.one`. Edita **Relay server** para esta sesión o usa **L → Server** para guardar otro servidor.
@@ -540,7 +548,7 @@ Ambas rutas deberían devolver `True`. Si tu caché de NuGet está en otro lugar
 El ejemplo muestra la versión actual del proyecto. Antes de publicar, establece una versión nueva en `version.h` y ajusta el ejemplo. Volver a compilar con la misma versión sustituye el MSI local de esa versión. Archiva por separado los paquetes y manifiestos publicados.
 
 ```powershell
-$Version = '1.9.24'
+$Version = '1.9.25'
 ./installer/Build.ps1 -Version $Version
 ```
 
@@ -558,12 +566,12 @@ Ejecuta el siguiente comando solo cuando quieras publicar en ese servidor.
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
 ```
 
-1. **Build** crea `build/dist/MapWalker-1.9.24-x64.msi`. El MSI no está firmado. Define la nueva versión de tres números en `version.h` antes de compilar y conserva el código de actualización de WiX de tu edición.
+1. **Build** crea `build/dist/MapWalker-1.9.25-x64.msi`. El MSI no está firmado. Define la nueva versión de tres números en `version.h` antes de compilar y conserva el código de actualización de WiX de tu edición.
 2. **CheckOnly** firma la versión, el tamaño en bytes y el SHA-256 con la clave de usuario de Windows `MapWalker.UpdateSigning.v1`. Verifica la firma con el cliente compilado y comprueba el archivo local y la configuración remota sin subir nada. Contrasta el dominio configurado en el servidor con `distribution.h` y usa ese nombre para la verificación HTTPS incluso si SSH usa una IP.
 3. **Publish** sube el MSI a un archivo temporal mediante SCP y comprueba su SHA-256 en la máquina virtual. La primera vez hace una copia de Caddyfile, añade una ruta de descarga y monta `$HOME/mapwalker/downloads` en Caddy en modo de solo lectura. Haz la primera publicación entre partidas porque Caddy puede reiniciarse brevemente. Si ya existe una configuración complementaria de Compose antes de preparar el servicio, el script se detiene para que la revises.
 4. **Verifica y comparte** solo después de ver `Verified download`. El script descarga el MSI público por HTTPS y compara su SHA-256 con el de la copia local. Cualquiera con la URL puede descargarlo. Las versiones anteriores siguen disponibles con sus respectivos nombres.
 
-Si también publicas en el servidor de actualizaciones original, la URL será `https://mapwalker.guivi.one/downloads/MapWalker-1.9.24-x64.msi`. Tras verificar el MSI público, Publish.ps1 sustituye el manifiesto firmado en una sola operación. Selecciona el servidor publicado o configura `MAPWALKER_SERVER` y ejecuta `build/Release/MapWalker.exe --test-update-feed` para descargar y verificar la versión actual sin abrir el instalador. Una etiqueta de Git por sí sola no sube un instalador.
+Si también publicas en el servidor de actualizaciones original, la URL será `https://mapwalker.guivi.one/downloads/MapWalker-1.9.25-x64.msi`. Tras verificar el MSI público, Publish.ps1 sustituye el manifiesto firmado en una sola operación. Selecciona el servidor publicado o configura `MAPWALKER_SERVER` y ejecuta `build/Release/MapWalker.exe --test-update-feed` para descargar y verificar la versión actual sin abrir el instalador. Una etiqueta de Git por sí sola no sube un instalador.
 
 ## Cargar un mapa
 

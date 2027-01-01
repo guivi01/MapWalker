@@ -73,6 +73,26 @@ inline void thumbnail(int left,int top,int game,float scale=1) {
             DrawRectangle(int(x)-8,int(y)-1,4,2,sun);
             DrawRectangle(int(x)-1,int(y)-1,4,2,sun);
         }
+    } else if(game==3) {
+        DrawRectangleGradientV(0,0,180,94,{32,63,105,255},{255,137,77,255});
+        DrawCircle(130,33,21,sun);
+        for(int i=0;i<16;i++) {
+            int h=14+(i*31)%29;
+            DrawRectangle(i*12,55-h,12,h,night);
+            for(int j=0;j<h-5;j+=7) DrawRectangle(i*12+3,59-h+j,5,2,ORANGE);
+        }
+        DrawRectangle(0,54,180,40,{58,69,88,255});
+        for(int s:{-1,1}) DrawLineEx({90.f+s*22,54},{90.f+s*92,94},3,GOLD);
+        DrawRectangleRounded({54,39,72,33},.45f,8,{38,191,184,255});
+        DrawRectangle(62,44,56,14,night);
+        DrawRectangleRounded({45,56,90,24},.35f,8,{20,154,160,255});
+        for(int x:{51,111}) {
+            DrawRectangle(x,76,18,9,night);
+            DrawRectangle(x,62,18,6,RED);
+            DrawRectangle(x+3,64,12,2,sun);
+        }
+        DrawRectangle(79,68,22,7,RAYWHITE);
+        for(int i=0;i<18;i++) DrawRectangle(i*10,(i%2)*9,10,9,RAYWHITE);
     } else {
         bool race=game==1;
         DrawRectangleGradientV(0,0,180,94,race?Color{28,114,181,255}:Color{28,31,76,255},

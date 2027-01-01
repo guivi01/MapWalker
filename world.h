@@ -49,7 +49,7 @@ struct Building : Area {
     std::vector<Face> shell, details, trim;
     std::vector<Facade> facades;
 };
-struct Road { Path path; float width; Finish surface=Finish::Plain; bool runway=false,taxiway=false; };
+struct Road { Path path; float width; Finish surface=Finish::Plain; bool runway=false,taxiway=false,raceable=true; };
 enum class CrownType { Default, Round, Palm, Column, Pine, FanPalm };
 struct Tree {
     Point p;

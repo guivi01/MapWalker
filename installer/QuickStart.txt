@@ -31,6 +31,12 @@ between first person and your previous outside view in the car or on the
 bike. Hold Q/E or drag with the middle mouse button to look around.
 Release to face forward. Use the wheel to zoom outside. Other players can see you driving. Parking is local.
 
+Press L and select MWGames > Street Circuit. Choose Car or Bike, then
+Play solo or Generate access key and pick a location. Invite lobby uses
+the current map. If no streets form a loop, try the offline district.
+Press 1 for car or 2 for bike during the countdown. Follow the arrows
+through each gold gate for one lap. F resets you at the last checkpoint.
+
 Press L to open MWGames. Select Sky Circuit or Dogfight. Use Play solo
 for a solo race. To host, choose Invite lobby on your current map or
 Generate access key and select a map. Share the ten-character key
@@ -141,7 +147,7 @@ Use a trusted relay and share the invite privately. A match supports
 four players with shared health, weapons
 and spare ammo. Each player loads their own guns. New map sections load as you walk,
 even when the team splits up. Joining mid-match places you near the host.
-All players need matching 1.9.24 clients.
+All players need matching 1.9.25 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map

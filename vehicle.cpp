@@ -1,5 +1,7 @@
 #include "vehicle.h"
 #include "flight_game.h"
+#include <map>
+#include <random>
 #include "streaming.h"
 #include <raylib.h>
 #include <rlgl.h>
@@ -234,7 +236,7 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
     // touchdown on obstructed ground. Terrain datum changes at seams.
     float clearance=!mapped || above<=0?1.f:0.f;
     // Raise clearance gradually as the wingtips or tail rotate below the
-    // fuselage, rather than teleporting a low aircraft when it passes 90°.
+    // fuselage, rather than teleporting a low aircraft when it passes 90Â°.
     float wingDrop=5.5f*abs(sinf(roll+bank)*cosf(flightPitch));
     float tailDrop=5.3f*max(0.f,-sinf(flightPitch));
     float extra=max(0.f,max(wingDrop,tailDrop)-1.35f);
@@ -709,7 +711,185 @@ void Vehicle::beginDraw() const {
     else trail(*this);
 }
 
+bool RoadCircuit::generate(const MapStream& map,int seed) {
+    path.clear();
+    const auto& world=map.active();
+    // Mapped ways share junction nodes. Never connect a bridge to the street below it.
+    std::map<pair<int,int>,int> nodes;
+    Path points;
+    vector<vector<int>> links;
+    auto node=[&](Point p) {
+        if(abs(p.x)>limit-6 || abs(p.z)>limit-6) return -1;
+        auto [it,added]=nodes.emplace(make_pair(lround(p.x*10),lround(p.z*10)),int(points.size()));
+        if(added) { points.push_back(p); links.emplace_back(); }
+        return it->second;
+    };
+    auto connect=[&](int a,int b) {
+        if(a<0 || b<0 || a==b || find(links[a].begin(),links[a].end(),b)!=links[a].end()) return;
+        links[a].push_back(b);
+        links[b].push_back(a);
+    };
+    for(auto& road:world.roads) {
+        if(!road.raceable || road.width<4 || road.runway || road.taxiway) continue;
+        for(size_t i=1;i<road.path.size();i++) {
+            Point a=road.path[i-1],d=road.path[i]-a;
+            // The offline district stores each grid street as one unsplit line.
+            vector<float> cuts{0,1};
+            if(!world.geographic) for(auto& other:world.roads) {
+                if(!other.raceable || other.runway || other.taxiway || other.width<4) continue;
+                for(size_t j=1;j<other.path.size();j++) {
+                    Point b=other.path[j-1],e=other.path[j]-b;
+                    auto cross=[](Point p,Point q){ return p.x*q.z-p.z*q.x; };
+                    float det=cross(d,e);
+                    if(abs(det)<.001f) continue;
+                    float t=cross(b-a,e)/det,u=cross(b-a,d)/det;
+                    if(t>0 && t<1 && u>=0 && u<=1) cuts.push_back(t);
+                }
+            }
+            sort(cuts.begin(),cuts.end());
+            int last=node(a);
+            for(size_t j=1;j<cuts.size();j++) {
+                int next=node(a+d*cuts[j]);
+                connect(last,next);
+                last=next;
+            }
+        }
+    }
+    if(points.size()<3) return false;
+    mt19937 random(seed);
+    vector<int> order;
+    for(int i=0;i<int(points.size());i++) order.push_back(i);
+    vector<pair<float,vector<int>>> candidates;
+    // Every non-tree edge closes a simple loop through the common ancestor.
+    for(int pass=0;pass<8 && candidates.size()<1024;pass++) {
+        shuffle(order.begin(),order.end(),random);
+        for(auto& neighbours:links) shuffle(neighbours.begin(),neighbours.end(),random);
+        vector<int> parent(points.size(),-1),depth(points.size());
+        for(int root:order) {
+            if(parent[root]>=0) continue;
+            parent[root]=root;
+            vector<int> queue{root};
+            for(size_t j=0;j<queue.size();j++) {
+                int a=queue[j];
+                for(int b:links[a]) {
+                    if(parent[b]<0) {
+                        parent[b]=a;
+                        depth[b]=depth[a]+1;
+                        queue.push_back(b);
+                        continue;
+                    }
+                    if(a>=b || parent[a]==b || parent[b]==a || candidates.size()>=1024) continue;
+                    vector<int> left,right;
+                    int u=a,v=b;
+                    while(u!=v && left.size()+right.size()<600) {
+                        if(depth[u]>=depth[v]) { left.push_back(u); u=parent[u]; }
+                        else { right.push_back(v); v=parent[v]; }
+                    }
+                    if(u!=v) continue;
+                    left.push_back(u);
+                    left.insert(left.end(),right.rbegin(),right.rend());
+                    float metres=0,area=0;
+                    Point prev=points[left.back()];
+                    for(int k:left) {
+                        Point p=points[k];
+                        metres+=norm(p-prev);
+                        area+=p.x*prev.z-p.z*prev.x;
+                        prev=p;
+                    }
+                    if(metres<110 || metres>1650 || abs(area)<700) continue;
+                    float rank=abs(metres-850)+float(random()%220)-abs(area)/500;
+                    candidates.emplace_back(rank,move(left));
+                }
+            }
+        }
+    }
+    TraceLog(LOG_INFO,"Road graph: %d nodes, %d candidates",int(points.size()),int(candidates.size()));
+    sort(candidates.begin(),candidates.end());
+    // Validate against the same terrain, buildings, water and trees as driving.
+    Vehicle car,bike;
+    car.kind=Ride::Hatchback;
+    bike.kind=Ride::Trail;
+    int attempts=0;
+    for(auto& candidate:candidates) {
+        if(++attempts>64) break;
+        Path loop;
+        for(int i:candidate.second) loop.push_back(points[i]);
+        if(random()%2) reverse(loop.begin(),loop.end());
+        loop.push_back(loop.front());
+        vector<float> distances{0};
+        for(size_t i=1;i<loop.size();i++) distances.push_back(distances.back()+norm(loop[i]-loop[i-1]));
+        float total=distances.back();
+        int samples=int(roundf(total/18))*stride;
+        float step=total/samples;
+        auto sample=[&](float s) {
+            s=fmodf(s+total,total);
+            int i=int(upper_bound(distances.begin(),distances.end(),s)-distances.begin());
+            i=clamp(i,1,int(loop.size())-1);
+            return loop[i-1]+(loop[i]-loop[i-1])*((s-distances[i-1])/(distances[i]-distances[i-1]));
+        };
+        RoadCircuit trial;
+        for(int i=0;i<samples;i++) {
+            float s=i*step;
+            trial.path.push_back(sample(s)*.5f+(sample(s-4)+sample(s+4))*.25f);
+        }
+        int start=-1;
+        bool valid=true;
+        for(int i=0;i<samples;i++) {
+            Point p=trial.at(i),f=trial.direction(i);
+            float yaw=atan2f(f.x,f.z);
+            if(norm(p-trial.at(i+1))<1.6f || dot(f,trial.direction(i+1))<.45f ||
+               !car.fits(map,p,yaw,{}) || !bike.fits(map,p,yaw,{}) ||
+               !map.clearPath(p,trial.at(i+1),1.2f)) { valid=false; break; }
+            if(start<0 && norm(trial.at(i+4)-trial.at(i-7))>step*10.7f) start=i;
+        }
+        if(valid) {
+            if(start<0) start=0;
+            rotate(trial.path.begin(),trial.path.begin()+start,trial.path.end());
+            path=move(trial.path);
+            return true;
+        }
+    }
+    return false;
+}
+
+void RoadCircuit::testLap(MapStream& streets) const {
+    for(Ride kind:{Ride::Hatchback,Ride::Trail}) {
+        FlightGame race;
+        race.start(AirMode::Street,42,0);
+        race.road=*this;
+        race.time=0;
+        Point p=at(0),d=direction(0);
+        Vehicle v;
+        v.kind=kind;
+        v.mounted=true;
+        v.yaw=atan2f(d.x,d.z);
+        v.ground(streets,p);
+        int nearest=0;
+        for(int step=0;step<12000 && race.winner<0;step++) {
+            if(norm(at(nearest+1)-p)<norm(at(nearest)-p)) nearest++;
+            Point to=at(nearest+2)-p;
+            float error=remainderf(atan2f(to.x,to.z)-v.yaw,2*PI);
+            v.drive(streets,p,v.speed<5?1:0,clamp(error*1.9f,-1.f,1.f),false,.05f,{});
+            race.planes[0]={{p.x,0,p.z},{},true};
+            race.advance(.05f,false);
+        }
+        if(race.winner!=0) throw runtime_error("Road lap stopped after gate "+to_string(race.pilots[0].score));
+    }
+}
+
 void testVehicles() {
+    {
+        MapStream streets(demo());
+        RoadCircuit course;
+        if(!course.generate(streets,42)) throw runtime_error("No offline road circuit");
+        Point before=course.at(5),after=course.at(7);
+        if(course.crossed(1,{after.x,0,after.z},{before.x,0,before.z}))
+            throw runtime_error("Reverse road gate counted");
+        course.testLap(streets);
+        World empty=demo();
+        empty.roads.resize(1);
+        if(course.generate(MapStream(move(empty)),42)) throw runtime_error("Open road accepted as loop");
+    }
     {
         auto check=[](bool ok){ if(!ok) throw runtime_error("Flight game regression"); };
         FlightGame f;
