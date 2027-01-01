@@ -16,9 +16,36 @@ Point lateral(Point f) { return {f.z,-f.x}; }
 float norm(Point d) { return hypotf(d.x,d.z); }
 float dot(Point a,Point b) { return a.x*b.x+a.z*b.z; }
 float approach(float a,float b,float step) { return a+clamp(b-a,-step,step); }
+
+// Apply elevator input around the aircraft's own wing axis. Work in the
+// current yaw frame so a vertical loop can pass through either pole without
+// reversing the controls or spinning the camera by 180 degrees.
+void pitchAroundWings(float& yaw,float& pitch,float& roll,float change) {
+    if(change==0) return;
+    if(roll==0) {
+        pitch=remainderf(pitch+change,2*PI);
+        return;
+    }
+    Quaternion orientation=QuaternionMultiply(
+        QuaternionFromAxisAngle({1,0,0},pitch),QuaternionFromAxisAngle({0,0,1},roll));
+    orientation=QuaternionMultiply(orientation,QuaternionFromAxisAngle({1,0,0},change));
+    auto nose=Vector3RotateByQuaternion({0,0,1},orientation);
+    auto wing=Vector3RotateByQuaternion({1,0,0},orientation);
+    float delta=atan2f(nose.x,nose.z);
+    // Either Euler representation describes the same attitude. Keep the
+    // one with the smaller yaw change, allowing pitch past +/-90 degrees.
+    if(hypotf(nose.x,nose.z)<1e-6f) delta=0;
+    else delta=remainderf(delta,PI);
+    float s=sinf(delta),c=cosf(delta);
+    pitch=atan2f(-nose.y,nose.x*s+nose.z*c);
+    roll=atan2f(wing.y*cosf(pitch)+(wing.x*s+wing.z*c)*sinf(pitch),wing.x*c-wing.z*s);
+    yaw=remainderf(yaw+delta,2*PI);
+}
 }
 
-Point Vehicle::forward() const { return heading(yaw); }
+Point Vehicle::forward() const {
+    return heading(yaw)*(plane() && cosf(pitch)<0?-1.f:1.f);
+}
 bool Vehicle::nearby(Point p) const {
     return !mounted && kind!=Ride::Foot && norm(centre-p)<(plane()?3.5f:car()?3.1f:2.f);
 }
@@ -82,9 +109,9 @@ bool Vehicle::park(const MapStream& map,Point& p,optional<Point> cabinet) {
 }
 void Vehicle::ground(const MapStream& map,Point p) {
     altitude=0;
-    levelHold=0;
+    roll=levelHold=0;
     centre=p;
-    auto f=forward(),s=lateral(f);
+    auto f=heading(yaw),s=lateral(f);
     float axle=plane()?1.6f:car()?1.27f:.62f,track=plane()?1.f:car()?.73f:.12f;
     float nose=map.height(p+f*axle),tail=map.height(p-f*axle);
     height=(nose+tail)*.5f;
@@ -142,12 +169,12 @@ optional<Vehicle> airportPlane(const MapStream& map) {
 }
 
 void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float elevator,bool brake,
-                  float dt,optional<Point> cabinet) {
+                  float dt,optional<Point> cabinet,float aileron) {
     if(!mounted || !plane() || dt<=0) return;
     dt=min(dt,.05f);
     bool flying=altitude>0;
     braking=brake && !flying;
-    float target=braking?0.f:throttle>0?35.f:throttle<0?(flying?14.f:-3.f):flying?max(speed,18.f):0.f;
+    float target=braking?0.f:throttle>0?maxAirspeed:throttle<0?(flying?14.f:-3.f):flying?max(speed,18.f):0.f;
     speed=approach(speed,target,dt*(braking?12.f:throttle?5.f:2.f));
     turn=approach(turn,steering,dt*3);
     float rate=turn*(flying?.48f:clamp(speed*.17f,-.78f,.78f));
@@ -156,18 +183,22 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
     // Runway slope sets the parked pose, never the airborne control input.
     float flightPitch=flying?pitch:0.f;
     if(flying || (speed>=18 && elevator>0 && !braking)) {
-        constexpr float limitPitch=30*DEG2RAD,pitchRate=20*DEG2RAD;
+        constexpr float pitchRate=20*DEG2RAD,rollRate=120*DEG2RAD;
+        float twist=flying?aileron*rollRate*dt:0.f;
+        roll=remainderf(roll+twist*.5f,2*PI);
         if(!elevator) levelHold=0;
         float inputTime=max(0.f,dt-levelHold);
         levelHold=max(0.f,levelHold-dt);
-        float next=clamp(flightPitch-elevator*pitchRate*inputTime,-limitPitch,limitPitch);
-        if(flightPitch*elevator>0 && next*elevator<=.00001f) {
-            next=0;
+        float previous=flightPitch;
+        pitchAroundWings(angle,flightPitch,roll,-elevator*pitchRate*inputTime);
+        roll=remainderf(roll+twist*.5f,2*PI);
+        if(abs(roll)<.00001f || (!aileron && abs(roll)<2*DEG2RAD)) roll=0;
+        if(!aileron && abs(previous)<PI/2 && previous!=0 &&
+           (previous*flightPitch<=0 || abs(flightPitch)<.00001f)) {
+            flightPitch=0;
             levelHold=.12f;
         }
-        // Keep the existing minimum sink below flying speed.
-        if(speed<18) next=max(next,asinf(3.f/max(speed,6.f)));
-        flightPitch=next;
+        if(abs(flightPitch)<.00001f) flightPitch=0;
     }
     float travel=speed*dt;
     Point q=p+heading(angle)*(travel*cosf(flightPitch));
@@ -179,6 +210,7 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
     if(!mapped && !flying) { speed=0; return; }
     float floor=map.flightHeight(q);
     float rise=-travel*sinf(flightPitch);
+    if(flying && speed<18) rise=min(rise,-3.f*dt);
     float above=flying?height+rise-floor:rise;
     // Use the mapped surface, including lakes above sea level. Crossing
     // water in flight is safe until the wheels actually touch the surface.
@@ -187,7 +219,8 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
         *this={};
         return;
     }
-    if(mapped && above<=0 && fits(map,q,angle,cabinet)) {
+    bool upright=cosf(flightPitch)>0 && cosf(flightPitch)*cosf(roll+bank)>.8f;
+    if(mapped && above<=0 && upright && fits(map,q,angle,cabinet)) {
         yaw=angle;
         p=q;
         map.recenter(p);
@@ -199,16 +232,22 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
     // Assisted flight keeps the wings clear of roofs and trees and prevents
     // touchdown on obstructed ground. Terrain datum changes at seams.
     float clearance=!mapped || above<=0?1.f:0.f;
-    if(cabinet && norm(*cabinet-q)<6) clearance=3;
+    // Raise clearance gradually as the wingtips or tail rotate below the
+    // fuselage, rather than teleporting a low aircraft when it passes 90°.
+    float wingDrop=5.5f*abs(sinf(roll+bank)*cosf(flightPitch));
+    float tailDrop=5.3f*max(0.f,-sinf(flightPitch));
+    float extra=max(0.f,max(wingDrop,tailDrop)-1.35f);
+    clearance=max(clearance,extra);
+    if(cabinet && norm(*cabinet-q)<6) clearance=max(clearance,3.f);
     for(auto& [key,w]:map.sections()) {
         Point local=q-map.offset(key);
         float dy=w.terrain.seaLevelOffset-map.active().terrain.seaLevelOffset;
         for(auto& b:w.blocks)
             if(local.x>b.lo.x-6 && local.x<b.hi.x+6 && local.z>b.lo.z-6 && local.z<b.hi.z+6)
-                clearance=max(clearance,b.ground+b.height+2+dy-floor);
+                clearance=max(clearance,b.ground+b.height+2+extra+dy-floor);
         for(auto& tree:w.trees)
             if(norm(tree.p-local)<7)
-                clearance=max(clearance,w.terrain.at(tree.p)+tree.height+2+dy-floor);
+                clearance=max(clearance,w.terrain.at(tree.p)+tree.height+2+extra+dy-floor);
     }
     altitude=min(ceiling,max(clearance,above));
     yaw=angle;
@@ -216,7 +255,7 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
     map.recenter(p,true);
     centre=p;
     height=map.flightHeight(p)+altitude;
-    pitch=altitude>=ceiling && flightPitch<0?0.f:flightPitch;
+    pitch=altitude>=ceiling && flightPitch<0 && flightPitch>-PI/2 && !elevator?0.f:flightPitch;
     bank=approach(bank,-turn*min(.55f,altitude*.12f),dt*1.3f);
 }
 
@@ -437,9 +476,13 @@ void trail(const Vehicle& v) {
 void Vehicle::beginDraw() const {
     rlPushMatrix();
     rlTranslatef(centre.x,height,centre.z);
+    // Rotate airborne aircraft around the fuselage, not the wheel contact point.
+    float pivot=plane() && altitude>0?1.35f:0.f;
+    rlTranslatef(0,pivot,0);
     rlRotatef(yaw*RAD2DEG,0,1,0);
     rlRotatef(pitch*RAD2DEG,1,0,0);
-    rlRotatef((bank-lean)*RAD2DEG,0,0,1);
+    rlRotatef((roll+bank-lean)*RAD2DEG,0,0,1);
+    rlTranslatef(0,-pivot,0);
     if(plane()) lightPlane(*this);
     else if(car()) hatch(*this);
     else trail(*this);
@@ -464,7 +507,8 @@ void testVehicles() {
         float held=v.pitch;
         v.fly(field,p,0,1,0,false,.05f,{});
         check(v.yaw>0 && v.bank<0 && v.pitch==held);
-        for(int i=0;i<80;i++) v.fly(field,p,0,0,-1,false,.05f,{});
+        // Establish a shallow approach and hold it through touchdown.
+        for(int i=0;i<105;i++) v.fly(field,p,0,0,i<51?-1:0,false,.05f,{});
         check(v.altitude==0 && !v.park(field,p,{}));
         for(int i=0;i<45;i++) v.fly(field,p,0,0,0,true,.05f,{});
         check(v.park(field,p,{}) && v.nearby(p) && !v.blocks(p));
@@ -475,7 +519,7 @@ void testVehicles() {
         v.yaw=0;
         v.speed=30;
         p={};
-        for(int i=0;i<40;i++) v.fly(field,p,0,0,1,false,.05f,{});
+        for(int i=0;i<30;i++) v.fly(field,p,0,0,1,false,.05f,{});
         check(abs(v.pitch+30*DEG2RAD)<.00001f);
         auto cruise=[&](float speed,float rise) {
             v.speed=speed;
@@ -490,13 +534,65 @@ void testVehicles() {
         for(int i=0;i<30;i++) v.fly(field,p,0,0,-1,false,.05f,{});
         check(v.pitch==0);
         cruise(20,0);
-        for(int i=0;i<40;i++) v.fly(field,p,0,0,-1,false,.05f,{});
+        for(int i=0;i<30;i++) v.fly(field,p,0,0,-1,false,.05f,{});
         cruise(30,-15);
         v.altitude=v.height=Vehicle::ceiling-.1f;
         v.pitch=-10*DEG2RAD;
         v.speed=30;
-        v.fly(field,p,0,0,1,false,.05f,{});
+        v.fly(field,p,0,0,0,false,.05f,{});
         check(v.altitude==Vehicle::ceiling && v.pitch==0);
+        // Full loops in both directions, passing through vertical and inverted
+        // flight without losing speed or reversing the elevator.
+        for(float direction:{-1.f,1.f}) {
+            Vehicle stunt;
+            stunt.kind=Ride::Plane;
+            stunt.mounted=true;
+            stunt.altitude=stunt.height=1000;
+            stunt.speed=Vehicle::maxAirspeed;
+            Point pos{};
+            for(int i=1;i<=360;i++) {
+                stunt.fly(field,pos,1,0,direction,false,.05f,{});
+                if(i==90) check(abs(sinf(stunt.pitch)+direction)<.001f);
+                if(i==180) check(stunt.forward().z<-.999f && (stunt.height-1000)*direction>350);
+            }
+            check(norm(pos)<.02f && abs(stunt.height-1000)<.02f && abs(stunt.pitch)<.001f);
+            for(int i=1;i<=60;i++) {
+                stunt.fly(field,pos,1,0,0,false,.05f,{},direction);
+                if(i==15) check(abs(stunt.roll-direction*PI/2)<.001f);
+                if(i==30) check(cosf(stunt.roll)<-.999f);
+            }
+            check(abs(stunt.roll)<.001f && abs(stunt.height-1000)<.02f);
+            check(abs(pos.z-3*Vehicle::maxAirspeed)<.02f);
+            // Pulling up with the wings vertical bends the path sideways.
+            stunt.roll=direction*PI/2;
+            stunt.fly(field,pos,0,0,1,false,.05f,{});
+            check(stunt.forward().x*direction<-.01f && abs(stunt.pitch)<.001f);
+            // A barrel roll should climb, move laterally, and return close
+            // to level with the nose still pointing along the original course.
+            stunt.pitch=stunt.roll=stunt.yaw=0;
+            pos={};
+            for(int i=1;i<=180;i++) {
+                stunt.fly(field,pos,1,0,1,false,1.f/60,{},direction);
+                if(i==90) check(stunt.height>1005 && cosf(stunt.roll)<-.98f);
+            }
+            check(pos.x*direction<-10 && stunt.forward().z>.99f &&
+                  abs(stunt.roll)<.12f && abs(stunt.height-1000)<1);
+        }
+        {
+            Vehicle fast;
+            fast.kind=Ride::Plane;
+            fast.mounted=true;
+            fast.altitude=fast.height=100;
+            fast.speed=18;
+            Point pos{0,-220};
+            for(int i=0;i<200;i++) fast.fly(field,pos,1,0,0,false,.05f,{});
+            check(abs(fast.speed*3.6f-230)<.001f);
+            fast.roll=PI;
+            fast.altitude=fast.height=.1f;
+            fast.pitch=.1f;
+            fast.fly(field,pos,0,0,0,false,.05f,{});
+            check(fast.mounted && fast.altitude>0 && cosf(fast.roll)<0);
+        }
         v.altitude=v.height=60;
         v.speed=30;
         v.yaw=PI/2;
@@ -527,7 +623,7 @@ void testVehicles() {
         v.yaw=PI/2;
         float expected=243;
         for(int i=0;i<800;i++) {
-            v.fly(field,p,0,0,i<400?0:-1,false,.05f,{});
+            v.fly(field,p,0,0,i>=400 && i<430?-1:0,false,.05f,{});
             expected+=1.5f*cosf(v.pitch);
         }
         check(field.origin().x==1500 && !field.contains(p) && v.mounted && v.altitude>0);

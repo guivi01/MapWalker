@@ -1577,10 +1577,12 @@ static int run(int argc,char** argv) {
     bool edgePreview=preview=="plane-edge";
     bool regionPreview=preview=="region";
     bool pitchPreview=preview=="pitch";
+    bool rollPreview=preview=="roll";
     bool groundPreview=preview=="region-ground";
-    bool planePreview=preview=="plane" || edgePreview || regionPreview || pitchPreview;
+    bool planePreview=preview=="plane" || edgePreview || regionPreview || pitchPreview || rollPreview;
     bool vehiclePreview=preview=="vehicles" || planePreview;
     float rideZoom=10,orbit=0,walkTilt=0,rideTilt=0;
+    optional<float> chaseYaw;
     float peekYaw=0,peekTilt=0;
     bool dragging=false;
     string rideNotice;
@@ -2109,7 +2111,16 @@ static int run(int argc,char** argv) {
         auto& ride=walker.vehicle;
         bool vehiclesAllowed=online.lobby && online.canStream() && !online.plazaGame;
         auto obstacle=online.plaza || !online.busy()?cabinet:optional<Point>{};
-        if(pitchPreview) {
+        if(rollPreview) {
+            if(!frames) {
+                ride.kind=Ride::Plane;
+                ride.mounted=true;
+                ride.speed=Vehicle::maxAirspeed;
+                ride.height=ride.altitude=120;
+                rideZoom=19;
+            }
+            for(int i=0;i<15;i++) ride.fly(stream,player,1,0,0,false,.05f,{},1);
+        } else if(pitchPreview) {
             if(!frames) {
                 ride.kind=Ride::Plane;
                 ride.mounted=true;
@@ -2355,7 +2366,8 @@ static int run(int argc,char** argv) {
                 float steering=float(IsKeyDown(KEY_A)-IsKeyDown(KEY_D));
                 if(ride.plane()) {
                     ride.fly(stream,player,throttle,steering,
-                        float(IsKeyDown(KEY_UP)-IsKeyDown(KEY_DOWN)),IsKeyDown(KEY_SPACE),dt,obstacle);
+                        float(IsKeyDown(KEY_UP)-IsKeyDown(KEY_DOWN)),IsKeyDown(KEY_SPACE),dt,obstacle,
+                        float(IsKeyDown(KEY_RIGHT)-IsKeyDown(KEY_LEFT)));
                     if(!ride.mounted) {
                         rideNotice="Water landing: back at start";
                         rideNoticeUntil=GetTime()+3;
@@ -2371,7 +2383,20 @@ static int run(int argc,char** argv) {
                 airfield=airportPlane(stream);
                 encounter.rebase(shift);
             }
-            if(ride.mounted) back=Point{-sinf(ride.yaw+orbit),-cosf(ride.yaw+orbit)};
+            if(ride.mounted) {
+                float direction=ride.yaw;
+                if(ride.plane() && ride.altitude>0) {
+                    // Ease behind the new horizontal course after going vertical.
+                    Point f=ride.forward();
+                    direction=atan2f(f.x,f.z);
+                    if(chaseYaw) {
+                        float delta=remainderf(direction-*chaseYaw,2*PI);
+                        direction=*chaseYaw+clamp(delta,-3.f*dt,3.f*dt);
+                    }
+                    chaseYaw=remainderf(direction,2*PI);
+                } else chaseYaw.reset();
+                back=Point{-sinf(direction+orbit),-cosf(direction+orbit)};
+            }
         } else if((playing || gait) && (!walker.attacking() || (eyesActive && walker.ranged()))) {
             Point d=movementStep(peek?mouse.back():back,float(IsKeyDown(KEY_D)-IsKeyDown(KEY_A)),
                                  float(IsKeyDown(KEY_W)-IsKeyDown(KEY_S)),
@@ -2705,7 +2730,8 @@ static int run(int argc,char** argv) {
                 ride.speed<0?"R ":"",int(roundf(abs(ride.speed)*3.6f))):
                 ride.nearby(player)?"[F] Get in     1 Car    2 Bike":"[1] Hatchback     [2] Trail bike";
             if(piloting) {
-                controls="W/S speed   A/D turn   Up/Down pitch   Space brake   F exit";
+                controls=ride.altitude>0?"W/S speed   A/D turn   Up/Down pitch   Left/Right roll":
+                                         "W/S speed   A/D turn   Up/Down pitch   Space brake   F exit";
                 hint=TextFormat("%d km/h    %d m AGL",int(roundf(ride.speed*3.6f)),int(roundf(ride.altitude)));
                 if(!stream.contains(player))
                     hint=TextFormat("%d km/h    ~%d m AGL",int(roundf(ride.speed*3.6f)),int(roundf(ride.altitude)));
@@ -2724,8 +2750,8 @@ static int run(int argc,char** argv) {
             DrawRectangle(width-268,136,250,showPitch?60:36,ink);
             label(hint,width-255,146,16,paper,true);
             if(showPitch) {
-                const char* attitude=ride.pitch==0?"Pitch  0 deg   Level":
-                    TextFormat("Pitch  %+.1f deg   %s",-ride.pitch*RAD2DEG,ride.pitch<0?"Up":"Down");
+                const char* attitude=TextFormat("Pitch %+d   Roll %+d deg",
+                    int(roundf(-ride.pitch*RAD2DEG)),int(roundf(ride.roll*RAD2DEG)));
                 label(attitude,width-255,170,16,mint,true);
             }
         }
