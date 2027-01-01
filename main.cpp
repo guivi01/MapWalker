@@ -2366,7 +2366,7 @@ static int run(int argc,char** argv) {
                 float steering=float(IsKeyDown(KEY_A)-IsKeyDown(KEY_D));
                 if(ride.plane()) {
                     ride.fly(stream,player,throttle,steering,
-                        float(IsKeyDown(KEY_UP)-IsKeyDown(KEY_DOWN)),IsKeyDown(KEY_SPACE),dt,obstacle,
+                        float(IsKeyDown(KEY_DOWN)-IsKeyDown(KEY_UP)),IsKeyDown(KEY_SPACE),dt,obstacle,
                         float(IsKeyDown(KEY_RIGHT)-IsKeyDown(KEY_LEFT)));
                     if(!ride.mounted) {
                         rideNotice="Water landing: back at start";
@@ -2736,7 +2736,7 @@ static int run(int argc,char** argv) {
                 if(!stream.contains(player))
                     hint=TextFormat("%d km/h    ~%d m AGL",int(roundf(ride.speed*3.6f)),int(roundf(ride.altitude)));
                 else if(!ride.altitude && ride.speed<18)
-                    hint=TextFormat("%d km/h   W + Up to lift",int(roundf(ride.speed*3.6f)));
+                    hint=TextFormat("%d km/h   W + Down to lift",int(roundf(ride.speed*3.6f)));
             } else if((stand && stand->nearby(player) && !ride.mounted) || (ride.plane() && ride.nearby(player)))
                 hint="[F] Board light plane";
             else if(stand && !ride.mounted && !ride.nearby(player)) {

@@ -1152,8 +1152,15 @@ void Encounter::drawBlood(const MapStream& map,Point player,float radius) const 
 }
 
 void Encounter::draw(const MapStream& map,Point player,float radius,bool shadowPass) const {
-    for(auto& ally:allies) if(ally.present && distance(ally.position-player)<=radius+5) ally.walker.draw(shadowPass);
     ViewBounds view;
+    for(auto& ally:allies) if(ally.present) {
+        auto& ride=ally.walker.vehicle;
+        if(ride.plane() && ride.altitude>0) {
+            // A loop can carry a visible aircraft beyond the ground draw radius.
+            if(!view.visible(ride.centre,ride.height+1.35f,6,6,6)) continue;
+        } else if(distance(ally.position-player)>radius+5) continue;
+        ally.walker.draw(shadowPass);
+    }
     for(int i=0;i<int(packs.size());i++) {
         auto p=packs[i].position;
         if(p && distance(*p-player)<=radius+1 && map.contains(*p)) {

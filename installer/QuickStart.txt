@@ -30,9 +30,9 @@ Stop and press F to park. Press F nearby to get back in. V changes the
 driving view. Other players can see you driving. Parking is local.
 
 At a mapped airport, stand by the cabin and press F to board a plane.
-Hold W and Up to take off. Use A/D to turn and W/S for speed up to 230 km/h.
-Up/Down control pitch through full loops. Left/Right roll the plane in flight.
-Combine Up with a roll for a barrel roll. Release to hold the angle.
+Hold W and Down to take off. Use A/D to turn and W/S for speed up to 230 km/h.
+Down raises the nose and Up lowers it. Left/Right roll the plane in flight.
+Combine Down with a roll for a barrel roll. Release to hold the angle.
 Level the wings and nose before landing on clear ground. Brake with Space
 and press F to exit. Touching water returns you to the lobby map starting point.
 
@@ -124,7 +124,7 @@ Use a trusted relay and share the invite privately. A match supports
 four players with shared health, weapons
 and spare ammo. Each player loads their own guns. New map sections load as you walk,
 even when the team splits up. Joining mid-match places you near the host.
-All players need matching 1.9.18 clients.
+All players need matching 1.9.19 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map

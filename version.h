@@ -1,2 +1,2 @@
 #pragma once
-#define MAPWALKER_VERSION "1.9.18"
+#define MAPWALKER_VERSION "1.9.19"

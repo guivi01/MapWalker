@@ -130,6 +130,14 @@ frames refer to the original map. The relay requires matching destinations
 as well as proximity for nearby audio. Party audio remains independent of
 location. The relay and other room members can read these coordinates.
 
+Airborne lobby planes use the v3 first-person flag to mark full orientation.
+The face vector represents model yaw. The pose float stores two 12-bit
+angles, with combined roll and turn bank in the upper bits and pitch in
+the lower bits. Each angle uses 4096 steps per turn starting at −180°.
+Clients divide the packed integer by 8388608 and subtract one. Without
+the flag, the pose float still represents bank in radians. The relay
+forwards these fields unchanged.
+
 The authenticated /v1/character endpoint stores one selected MWC1 file per
 seat in RAM. Room members list completed revisions and download chunks of
 up to 64 KiB using the seat serial and revision. The relay and room members

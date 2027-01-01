@@ -15,6 +15,28 @@ void require(bool ok) {
     if(!ok) throw runtime_error("Invalid or incompatible multiplayer data.");
 }
 float gap(Point d) { return hypotf(d.x,d.z); }
+
+// Mounted pilots never use the first-person flag. When set, the v3 pose
+// float holds two 12-bit angles, with roll in the high bits. The whole
+// fraction is exact in a float and remains within legacy bank limits.
+constexpr int angleSteps=4096;
+constexpr float angleUnit=2*PI/angleSteps;
+constexpr int poseScale=angleSteps*angleSteps/2;
+float encodePlanePose(float pitch,float roll) {
+    auto index=[](float radians) {
+        int steps=int(roundf(remainderf(radians,2*PI)/angleUnit));
+        return (steps+angleSteps/2)%angleSteps;
+    };
+    return float(index(roll)*angleSteps+index(pitch)-poseScale)/poseScale;
+}
+void decodePlanePose(float pose,float& pitch,float& roll) {
+    int packed=int(roundf(pose*poseScale))+poseScale;
+    pitch=(packed%angleSteps-angleSteps/2)*angleUnit;
+    roll=(packed/angleSteps-angleSteps/2)*angleUnit;
+}
+float followAngle(float current,float target,float amount) {
+    return remainderf(current+remainderf(target-current,2*PI)*amount,2*PI);
+}
 }
 
 // Version 3 adds per-seat magazines and reloads. Use little-endian IEEE floats and fixed-width integers. Never
@@ -492,13 +514,16 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
             continue;
         }
         Point target=a.position-sectionOffset;
-        if(!map.contains(target)) { ally.present=false; continue; }
+        bool airborne=lobby && a.low && a.move==Strike::LeftStomp && a.range>0;
+        if(!map.contains(target) && !(airborne && gap(target)<1500)) { ally.present=false; continue; }
         auto& w=ally.walker;
+        bool following=airborne && ally.present && w.vehicle.plane() && w.vehicle.altitude>0;
         if(!ally.present) {
             ally.present=true;
             ally.position=target;
         }
-        auto delta=(target-ally.position)*(1-expf(-25*dt));
+        float blend=1-expf(-25*dt);
+        auto delta=(target-ally.position)*blend;
         ally.position=ally.position+delta;
         Point pos=ally.position;
         auto custom=relay->character(i,peer.serial);
@@ -506,7 +531,22 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
         else w.select(a.skin);
         if(lobby) {
             auto& ride=w.vehicle;
-            if(a.low) {
+            if(airborne && a.eyes && a.pitch>=-1 && a.pitch<1) {
+                float pitch,roll;
+                decodePlanePose(a.pitch,pitch,roll);
+                if(!following) ride={};
+                float amount=following?blend:1.f;
+                ride.kind=Ride::Plane;
+                ride.mounted=true;
+                ride.centre=pos;
+                ride.yaw=followAngle(ride.yaw,atan2f(a.face.x,a.face.z),amount);
+                ride.pitch=followAngle(ride.pitch,pitch,amount);
+                ride.roll=followAngle(ride.roll,roll,amount);
+                ride.bank=ride.lean=0;
+                ride.altitude+=(a.range*(Vehicle::ceiling/40.f)-ride.altitude)*amount;
+                ride.height=map.flightHeight(pos)+ride.altitude;
+                ride.spin=remainderf(ride.spin+dt*38,2*PI);
+            } else if(a.low) {
                 ride.kind=a.move==Strike::LeftStomp?Ride::Plane:a.move==Strike::RightPunch?Ride::Trail:Ride::Hatchback;
                 ride.mounted=true;
                 ride.yaw=atan2f(a.face.x,a.face.z);
@@ -589,6 +629,13 @@ void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point
             wire.move=Strike::LeftStomp;
             wire.range=clamp(ride.altitude*(40.f/Vehicle::ceiling),0.f,40.f);
             wire.pitch=ride.bank;
+            wire.eyes=ride.altitude>0;
+            if(wire.eyes) {
+                // forward() reverses the horizontal course past vertical.
+                // Send the model yaw so pitch applies that reversal only once.
+                wire.face={sinf(ride.yaw),cosf(ride.yaw)};
+                wire.pitch=encodePlanePose(ride.pitch,ride.roll+ride.bank);
+            }
         }
     }
     wire.transfer(packet);
@@ -612,7 +659,9 @@ void Online::labels(const MapStream& map,const Encounter& game,Camera camera,Poi
         auto& ally=game.allies[i];
         if(!ally.present || gap(ally.position-player)>2*limit || !map.clearPath(player,ally.position)) continue;
         auto pos=ally.position;
-        Vector3 top{pos.x,map.height(pos)+2.25f,pos.z};
+        auto& ride=ally.walker.vehicle;
+        float y=ride.plane() && ride.altitude>0?ride.height+7.f:map.height(pos)+2.25f;
+        Vector3 top{pos.x,y,pos.z};
         if(camera.projection==CAMERA_PERSPECTIVE &&
            (top.x-camera.position.x)*(camera.target.x-camera.position.x)+
            (top.z-camera.position.z)*(camera.target.z-camera.position.z)<=0) continue;
@@ -752,6 +801,35 @@ void testOnline(const char* sample) {
     }
     guest.audio(pcm);
     until("Social lobby voice",[&] { tick(); return host.audio({})[1]==pcm; });
+    auto testAerobatics=[&](Vehicle& pilot,const Vehicle& seen) {
+        pilot={};
+        pilot.kind=Ride::Plane;
+        pilot.mounted=true;
+        pilot.altitude=pilot.height=180;
+        pilot.yaw=.7f;
+        pilot.bank=.22f;
+        auto matches=[](float a,float b) { return abs(remainderf(a-b,2*PI))<.01f; };
+        for(auto pose:{Point{-1.6f,0},Point{-3.13f,1.4f},Point{3.13f,2.92f},
+                       Point{1.7f,-3.12f},Point{0,-1.6f},Point{0,0}}) {
+            pilot.pitch=pose.x;
+            pilot.roll=pose.z;
+            until("Aircraft pitch and roll",[&] {
+                tick();
+                return seen.plane() && matches(seen.yaw,pilot.yaw) &&
+                       matches(seen.pitch,pilot.pitch) && matches(seen.roll+seen.bank,pilot.roll+pilot.bank)
+                       && abs(seen.altitude-pilot.altitude)<.01f;
+            });
+        }
+        require(abs(followAngle(3.13f,-3.13f,.5f))>3.14f);
+        pilot.altitude=pilot.height=pilot.roll=pilot.pitch=pilot.bank=0;
+        until("Aircraft touchdown",[&] {
+            tick();
+            return seen.plane() && seen.altitude==0 && seen.roll==0;
+        });
+        pilot={};
+        until("Pilot on foot",[&]{ tick(); return !seen.mounted; });
+    };
+    testAerobatics(two.vehicle,game.allies[guest.seat].walker.vehicle);
     World tokyo=demo();
     tokyo.geographic=true;
     tokyo.latitude=35.6595;
@@ -952,6 +1030,7 @@ void testOnline(const char* sample) {
         auto& plane=copy.allies[0].walker.vehicle;
         return plane.plane() && abs(plane.altitude-Vehicle::ceiling)<.01f;
     });
+    testAerobatics(one.vehicle,copy.allies[host.seat].walker.vehicle);
     one.vehicle=two.vehicle={};
     a={-249,0}; b={247,0};
     roaming.advance(a,{-2,0});
