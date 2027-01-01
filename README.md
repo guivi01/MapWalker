@@ -1,8 +1,8 @@
-# MapWalker 1.9.22
+# MapWalker 1.9.23
 
 **English** · [Español](README.es.md)
 
-**[Download MapWalker for Windows x64 (.msi)](https://github.com/guivi01/MapWalker/releases/download/v1.9.22/MapWalker-1.9.22-x64.msi)** | [Release notes](https://github.com/guivi01/MapWalker/releases/tag/v1.9.22)
+**[Download MapWalker for Windows x64 (.msi)](https://github.com/guivi01/MapWalker/releases/download/v1.9.23/MapWalker-1.9.23-x64.msi)** | [Release notes](https://github.com/guivi01/MapWalker/releases/tag/v1.9.23)
 
 MapWalker lets you walk or drive through real places, meet friends, talk while playing other PC games, and start a game of Zombie Survival. You can change it with an AI assistant even if you've never written a program. **Start with one small change on your own PC.** You can do that without a website, a cloud account, an API key or a public server.
 
@@ -345,7 +345,7 @@ For a local scan without launching anything, run `MapWalker.exe --check-games` f
 
 ## Windows updates
 
-Install 1.9.22 manually if you have a version older than 1.6.0. While the starting map loads, MapWalker checks `/downloads/latest.txt` on the startup multiplayer server (default `https://mapwalker.guivi.one`). It downloads the installer from that same server. The prompt shows the source. A missing or invalid feed skips the update without switching servers. If a newer release is available, MapWalker asks before joining the lobby. Choose **Download & install** to start the download or **Later** (Esc) to continue and check again on the next launch. On v1.9.0, open **L** then **Locations** to see the update prompt. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
+Install 1.9.23 manually if you have a version older than 1.6.0. While the starting map loads, MapWalker checks `/downloads/latest.txt` on the startup multiplayer server (default `https://mapwalker.guivi.one`). It downloads the installer from that same server. The prompt shows the source. A missing or invalid feed skips the update without switching servers. If a newer release is available, MapWalker asks before joining the lobby. Choose **Download & install** to start the download or **Later** (Esc) to continue and check again on the next launch. On v1.9.0, open **L** then **Locations** to see the update prompt. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
 
 ## Public plaza
 
@@ -371,7 +371,7 @@ Walk around with **WASD**, switch views with **V**, and speak hands-free with ne
 
 ## Online co-op
 
-Use matching MapWalker 1.9.22 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
+Use matching MapWalker 1.9.23 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
 
 1. Choose a character. The host chooses a location, then presses **M** and selects **Private rooms**. The default host location is Catedral de La Laguna. Choose Offline district for a match without geographic data.
 2. The host clicks **Create survival game**, then **Copy invite**. This starts a fresh team game on the current district and shares its location with the relay and guests. The default relay is `mapwalker.guivi.one`. Edit **Relay server** for this session or use **L** > **Server** to save a different default.
@@ -538,7 +538,7 @@ Expect both paths to return `True`. If your NuGet cache is elsewhere, check that
 The sample shows this checkout’s version. Set a new version in `version.h` before publishing and update the example to match. Building again with the same version replaces the local MSI for that version. Keep published packages and manifests in a separate archive.
 
 ```powershell
-$Version = '1.9.22'
+$Version = '1.9.23'
 ./installer/Build.ps1 -Version $Version
 ```
 
@@ -556,12 +556,12 @@ Only run the next command when you intend to publish to that server.
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
 ```
 
-1. **Build** creates `build/dist/MapWalker-1.9.22-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
+1. **Build** creates `build/dist/MapWalker-1.9.23-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
 2. **CheckOnly** signs the version, byte count and SHA-256 with the Windows user key `MapWalker.UpdateSigning.v1`, verifies them with the built client and confirms the local file and remote configuration without uploading. The publisher checks the server's configured domain against `distribution.h` and uses that hostname for HTTPS verification, even when SSH uses an IP address.
 3. **Publish** uploads the MSI to a temporary file over SCP and checks its SHA-256 on the VM. The first run backs up the Caddyfile, adds a download route and mounts `$HOME/mapwalker/downloads` read-only in Caddy. Run the first publish between games because Caddy may briefly restart. The script stops for manual review if a Compose override already exists before setup.
 4. **Verify and share** only after the script prints `Verified download`. It downloads the public MSI over HTTPS and compares its SHA-256 with the local build. Anyone with the URL can download it. Older versions remain available under their own filenames.
 
-If you also publish to the original update server, the URL will be `https://mapwalker.guivi.one/downloads/MapWalker-1.9.22-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Select the published server or set `MAPWALKER_SERVER`, then run `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
+If you also publish to the original update server, the URL will be `https://mapwalker.guivi.one/downloads/MapWalker-1.9.23-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Select the published server or set `MAPWALKER_SERVER`, then run `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
 
 ## Loading a map
 

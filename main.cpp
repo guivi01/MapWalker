@@ -1130,7 +1130,7 @@ struct RoomMenu {
         online.visitPlaza(server,plazaHome.lat,plazaHome.lon);
     }
     bool switchMode=false;
-    bool flightMenu=false,hostFlight=false;
+    bool flightMenu=false,hostFlight=false,leavePublic=false;
     AirMode pending=AirMode::None;
     bool open=false,editingCode=true;
     double copiedUntil=0;
@@ -1205,8 +1205,12 @@ struct RoomMenu {
         if(!connecting && button(x,y+429,134,"Locations")) maps=true;
         if(!online.proposing() && !connecting && button(x+146,y+429,134,"Private rooms")) privateRooms=true;
         if(!online.proposing() && !connecting && button(x+292,y+429,134,"Server")) settings.show(server);
-        if(!connecting && !online.proposing() && button(x,y+490,278,"Flight games",Style::Primary)) flightMenu=true;
-        if(button(x+294,y+490,278,"Back to world    [L]")) menu=false;
+        // Keep the entire footer here so lobby actions cannot cover submenu buttons.
+        if(online.plaza && button(x,y+490,180,"Leave public lobby",Style::Leave)) leavePublic=true;
+        int width=online.plaza?180:278;
+        if(!connecting && !online.proposing() &&
+           button(x+(online.plaza?196:0),y+490,width,"Flight games",Style::Primary)) flightMenu=true;
+        if(button(x+572-width,y+490,width,"Back to world    [L]")) menu=false;
     }
     void draw(int x,int y,Online& online,bool& menu,const World& scene,const char* micStatus) {
         if(online.plaza || (libraryOpen && !online.busy())) {
@@ -3179,7 +3183,11 @@ static int run(int argc,char** argv) {
                     enterRoom();
                     menu=false;
                 }
-                if(connectedMenu && online.busy() && button(x+24,y+490,278,online.plazaGame?"Return to lobby":online.plaza?"Leave public lobby":online.host()?"Close room":"Leave room",Style::Leave))
+                if(room.leavePublic) {
+                    room.leavePublic=false;
+                    leaveRoom("Disconnected.");
+                } else if(connectedMenu && !libraryMenu && online.busy() &&
+                          button(x+24,y+490,278,online.plazaGame?"Return to lobby":online.host()?"Close room":"Leave room",Style::Leave))
                     leaveRoom("Disconnected.");
             }
         } else if(menu) {
@@ -3442,7 +3450,9 @@ static int run(int argc,char** argv) {
             if(GetTime()>30) throw runtime_error("Library preview timed out");
             if(online.busy() && !online.ready) continue;
             if(++frames==3) { TakeScreenshot("arrival.png"); menu=room.open=room.libraryOpen=true; }
-            if(frames==5) { TakeScreenshot("library.png"); room.solo=true; }
+            if(frames==5) { TakeScreenshot("library.png"); room.flightMenu=true; }
+            if(frames==6) { TakeScreenshot("flight-games.png"); room.flightMenu=false; }
+            if(frames==7) room.solo=true;
             if(frames==9) {
                 if(!soloGame || online.lobby) throw runtime_error("Solo game did not launch");
                 TakeScreenshot("survival.png");
