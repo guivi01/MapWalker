@@ -36,6 +36,99 @@ using namespace std;
 constexpr Color ink{24,41,52,245},mint{133,236,186,255},paper{249,245,227,255};
 static Vector3 at(Point p,float y=0) { return {p.x,y,p.z}; }
 static float length(Point p) { return hypotf(p.x,p.z); }
+void FlightGame::draw(Vector3 origin,int id) const {
+    if(race()) {
+        int next=pilots[id].score+1;
+        for(int i=std::min(gates,next+3);i>=next;i--) {
+            auto centre=Vector3Subtract(gate(i),origin);
+            auto n=normal(i);
+            auto point=[&](int k) {
+                float t=k*2*PI/48;
+                return Vector3Add(centre,{radius*cosf(t)*n.z,radius*sinf(t),-radius*cosf(t)*n.x});
+            };
+            for(int k=0;k<48;k++) {
+                Color color=i==next?(k%12<2?RAYWHITE:GOLD):(k%12<2?BLUE:SKYBLUE);
+                float r=i==next?2.2f:1.4f;
+                DrawCylinderEx(point(k),point(k+1),r,r,8,color);
+            }
+        }
+    } else for(int i=0;i<4;i++) {
+        auto& p=planes[i];
+        if(!p.active || pilots[i].flash<=0) continue;
+        auto a=Vector3Subtract(p.position,origin);
+        a.y+=1.35f;
+        DrawLine3D(Vector3Add(a,Vector3Scale(p.nose,4)),Vector3Add(a,Vector3Scale(p.nose,range)),GOLD);
+    }
+}
+
+void FlightGame::hud(Camera3D camera,Vector3 origin,int id,bool multiplayer,bool host) const {
+    auto& self=pilots[id];
+    auto& plane=planes[id];
+    int w=GetScreenWidth(),h=GetScreenHeight();
+    auto banner=[&](const char* text,int y,int size,Color color) {
+        int width=MeasureText(text,size);
+        DrawRectangle((w-width)/2-12,y-7,width+24,size+14,ink);
+        DrawText(text,(w-width)/2,y,size,color);
+    };
+    DrawRectangle(18,18,334,78,ink);
+    DrawText(race()?"SKY CIRCUIT":"DOGFIGHT",32,29,22,mint);
+    DrawText(TextFormat("P%d",id+1),301,29,20,GOLD);
+    if(race()) DrawText(TextFormat("Hoops  %02d / %d     %05.1f s",self.score,gates,std::max(0.f,time)),32,62,19,paper);
+    else DrawText(TextFormat("Hull  %d / 3     Kills  %d / %d",self.health,self.score,goal),32,62,19,paper);
+    auto forward=Vector3Normalize(Vector3Subtract(camera.target,camera.position));
+    auto right=Vector3Normalize(Vector3CrossProduct(forward,camera.up));
+    auto up=Vector3CrossProduct(right,forward);
+    auto marker=[&](Vector3 target,const char* text,Color color) {
+        Vector3 local=Vector3Subtract(target,origin);
+        Vector3 delta=Vector3Subtract(local,camera.position);
+        Vector2 p=GetWorldToScreen(local,camera);
+        bool visible=Vector3DotProduct(delta,forward)>0 && p.x>65 && p.x<w-65 && p.y>60 && p.y<h-50;
+        if(!visible) {
+            float x=Vector3DotProduct(delta,right),y=-Vector3DotProduct(delta,up);
+            if(Vector3DotProduct(delta,forward)<0 && fabsf(x)<1) x=1;
+            float scale=std::max(.001f,std::max(fabsf(x)/(w*.5f-78),fabsf(y)/(h*.5f-120)));
+            p={w*.5f+x/scale,h*.5f+y/scale};
+            DrawLineEx({p.x-x/scale*.08f,p.y-y/scale*.08f},p,5,color);
+        }
+        if(!race() || !visible) DrawRing(p,10,13,0,360,24,color);
+        int width=MeasureText(text,16);
+        DrawRectangle(int(p.x)-width/2-6,int(p.y)-43,width+12,23,ink);
+        DrawText(text,int(p.x)-width/2,int(p.y)-40,16,color);
+    };
+    int count=0;
+    for(int i=0;i<4;i++) if(planes[i].active) {
+        ++count;
+        if(i==id) continue;
+        auto d=Vector3Distance(plane.position,planes[i].position);
+        marker(planes[i].position,TextFormat("P%d  %.0f m",i+1,d),race()?SKYBLUE:ORANGE);
+        int y=102+26*(count-(i>id?2:1));
+        DrawRectangle(18,y,150,24,ink);
+        DrawText(TextFormat("P%d   %d %s",i+1,pilots[i].score,race()?"hoops":"kills"),30,y+4,16,paper);
+    }
+    if(winner>=0) {
+        banner(!multiplayer?"Circuit complete":winner==id?"You win!":TextFormat("Pilot %d wins",winner+1),h/2-55,32,GOLD);
+        banner(!multiplayer || host?"R   New round      M   Menu":"Waiting for host     M   Room",h/2+5,19,paper);
+    } else if(multiplayer && count<2) banner("Waiting for another pilot    /    M  Room",h/2-60,20,paper);
+    else {
+        if(race()) {
+            auto p=gate(self.score+1);
+            marker(p,TextFormat("%d   %.0f m",self.score+1,Vector3Distance(p,plane.position)),GOLD);
+        } else {
+            auto aim=Vector3Add(Vector3Subtract(plane.position,origin),Vector3Scale(plane.nose,260));
+            aim.y+=1.35f;
+            if(Vector3DotProduct(forward,plane.nose)>0) {
+                auto p=GetWorldToScreen(aim,camera);
+                Color color=self.flash>0 && self.hit>=0?RED:RAYWHITE;
+                DrawRing(p,14,16,0,360,32,color);
+                DrawCircleV(p,2,color);
+            }
+            if(self.shield>0) banner("Respawn shield",h/2-85,20,mint);
+            else if(self.feedback>0) banner(self.down?"Shootdown!":"Hit",h/2+40,20,self.down?GOLD:ORANGE);
+        }
+        if(time<0) banner(TextFormat("Ready   %d",int(ceilf(-time))),h/2-118,28,GOLD);
+    }
+}
+
 struct LandBuilder {
     World& w;
     void flatTriangle(Vector3 a,Vector3 b,Vector3 c,Color color,Finish finish) {
@@ -1037,6 +1130,8 @@ struct RoomMenu {
         online.visitPlaza(server,plazaHome.lat,plazaHome.lon);
     }
     bool switchMode=false;
+    bool flightMenu=false,hostFlight=false;
+    AirMode pending=AirMode::None;
     bool open=false,editingCode=true;
     double copiedUntil=0;
     string server=multiplayer::startup();
@@ -1044,6 +1139,21 @@ struct RoomMenu {
     string invite,notice;
     void drawLibrary(int x,int y,Online& online,bool& menu,const char* micStatus) {
         label("Game library",x,y+19,28,paper);
+        if(flightMenu) {
+            label("Sky Circuit",x,y+85,27,mint,true);
+            label("Fly through 14 hoops in order. Each race has a new route.",x,y+124,18,paper);
+            if(button(x,y+165,278,"Race solo",Style::Primary)) { pending=AirMode::Race; hostFlight=false; }
+            if(button(x+294,y+165,278,"Host race")) { pending=AirMode::Race; hostFlight=true; }
+            DrawRectangle(x,y+232,572,1,menuui::line);
+            label("Dogfight",x,y+258,27,ORANGE,true);
+            label("2-4 pilots. Aim with the nose and hold Space. First to 3 wins.",x,y+299,17,paper);
+            if(button(x,y+338,278,"Host dogfight")) { pending=AirMode::Dogfight; hostFlight=true; }
+            if(button(x+294,y+338,278,"Join with invite code")) privateRooms=true;
+            label("Choose any location next. Everyone starts in the air.",x,y+402,18,mint);
+            if(pending!=AirMode::None || privateRooms) flightMenu=false;
+            if(button(x,y+490,278,"Back to library")) flightMenu=false;
+            return;
+        }
         library::cover(x,y+68);
         bool connecting=online.plaza && !online.ready;
         if(connecting) {
@@ -1095,6 +1205,7 @@ struct RoomMenu {
         if(!connecting && button(x,y+429,134,"Locations")) maps=true;
         if(!online.proposing() && !connecting && button(x+146,y+429,134,"Private rooms")) privateRooms=true;
         if(!online.proposing() && !connecting && button(x+292,y+429,134,"Server")) settings.show(server);
+        if(!connecting && !online.proposing() && button(x,y+490,278,"Flight games",Style::Primary)) flightMenu=true;
         if(button(x+294,y+490,278,"Back to world    [L]")) menu=false;
     }
     void draw(int x,int y,Online& online,bool& menu,const World& scene,const char* micStatus) {
@@ -1102,7 +1213,7 @@ struct RoomMenu {
             drawLibrary(x,y,online,menu,micStatus);
             return;
         }
-        label(online.plazaGame?"Game party":online.busy() && online.lobby?"Social lobby":"Private rooms",x,y+20,28,paper);
+        label(online.flight.active()?online.flight.name():online.plazaGame?"Game party":online.busy() && online.lobby?"Social lobby":"Private rooms",x,y+20,28,paper);
         if(!online.busy()) {
             if(button(x+442,y+14,130,"Library")) { libraryOpen=true; return; }
             auto input=[&](int top,bool code,const char* hint,string& text) {
@@ -1187,6 +1298,20 @@ struct RoomMenu {
                 }
                 label(TextFormat("%d / 4 connected    %d ready",online.count(),online.readyCount()),x,y+220,22,mint);
                 label(fit(server,18,552).c_str(),x,y+260,18,paper);
+                if(online.flight.active()) {
+                    label(online.flight.race()?"Pass the gold hoops in order. First to finish wins.":
+                          "Hold Space to fire. Three hits down a plane. First to 3 wins.",x,y+315,18,paper);
+                    bool ready=online.readyCount()>=2 && online.readyCount()==online.count();
+                    label(online.running?"M opens this room. The match continues while you browse.":
+                          !ready?"Waiting for at least two pilots and all maps to load.":
+                          online.host()?"Ready for takeoff.":"Waiting for the host to start.",x,y+361,17,mint);
+                    if(online.ready && (online.running || (online.host() && ready)) &&
+                       button(x+294,y+490,278,online.running?"Resume flight":"Start flight",Style::Primary)) {
+                        online.running=true;
+                        menu=false;
+                    }
+                    return;
+                }
                 label(online.lobby?"No combat. Stay within 25 m to hear each other.":
                          online.running?"The match continues while this menu is open.":
                          online.host()?"Wait for your friends, then start the match.":"Waiting for the host...",x,y+324,18,paper);
@@ -1585,7 +1710,8 @@ static int run(int argc,char** argv) {
     bool cockpitPreview=preview=="cockpit-small" || preview=="cockpit";
     bool drivingPreview=preview=="driving" || preview=="driving-small";
     bool planePreview=cockpitPreview || preview=="plane" || edgePreview || regionPreview || pitchPreview || rollPreview;
-    bool vehiclePreview=drivingPreview || preview=="vehicles" || planePreview;
+    bool airPreview=preview=="sky-race" || preview=="dogfight";
+    bool vehiclePreview=airPreview || drivingPreview || preview=="vehicles" || planePreview;
     float rideZoom=10,orbit=0,walkTilt=0,rideTilt=0;
     optional<float> chaseYaw;
     float peekYaw=0,peekTilt=0;
@@ -1736,7 +1862,7 @@ static int run(int argc,char** argv) {
         matches=searchPlaces(field);
     }
     optional<FlightTerrain> previewTerrain;
-    if(regionPreview || groundPreview || cockpitPreview) {
+    if(regionPreview || groundPreview || cockpitPreview || airPreview) {
         // Repeatable ridges and a coast across every level of the terrain mesh.
         auto& grid=previewTerrain.emplace();
         for(int z=0;z<=grid.cells;z++) for(int x=0;x<=grid.cells;x++) {
@@ -1853,6 +1979,13 @@ static int run(int argc,char** argv) {
     }
     auto leaveRoom=[&](string reason) {
         games.visible=false;
+        if(online.flight.active()) {
+            stream.returnToStart(player);
+            cabinet=library::cabinet(stream);
+            airfield=airportPlane(stream);
+            cockpit.active=false;
+            orbit=rideTilt=0;
+        }
         bool publicSession=online.plaza || online.plazaGame;
         bool rejoin=online.plazaGame && !games.session.active() && (!smoke || partyPreview);
         online.leave(encounter);
@@ -1871,6 +2004,32 @@ static int run(int argc,char** argv) {
         if(online.lobby) zoom=previousZoom=10;
         if(online.plaza) menu=false;
     };
+    auto launchFlight=[&] {
+        online.lobby=true;
+        online.flight.mode=room.pending;
+        room.pending=AirMode::None;
+        field.clear();
+        matches.clear();
+        selected=0;
+        room.open=true;
+        room.libraryOpen=false;
+        room.notice.clear();
+        restart();
+        if(room.hostFlight) {
+            online.connect(room.server,"",true);
+            menu=true;
+        } else {
+            soloGame=true;
+            online.newFlight(stream);
+            menu=false;
+        }
+    };
+    if(airPreview) {
+        room.pending=AirMode::Race;
+        launchFlight();
+        online.flight.start(preview=="sky-race"?AirMode::Race:AirMode::Dogfight,382956,520);
+        online.flight.time=1;
+    }
     string destination;
     double loadStart=0;
     auto beginLoad=[&](string name,MapStage first) {
@@ -1942,7 +2101,8 @@ static int run(int argc,char** argv) {
                 if(stream.active().santaCruzView) { yaw=2.94f; zoom=113; }
                 if(stream.active().cathedralView) { yaw=lagunaYaw; zoom=lagunaZoom; }
                 if(stream.active().concepcionView) { yaw=concepcionYaw; zoom=concepcionZoom; }
-                if(online.canTravel()) {
+                if(room.pending!=AirMode::None) launchFlight();
+                else if(online.canTravel()) {
                     online.travel(stream.active(),encounter);
                     room.open=true;
                     room.libraryOpen=online.plaza;
@@ -1990,7 +2150,7 @@ static int run(int argc,char** argv) {
                     const auto& current=stream.active();
                     if(online.plaza && !room.plazaHome.matches(current)) {
                         request(room.plazaHome.name(),room.plazaHome.lat,room.plazaHome.lon);
-                    } else if(online.host() && online.lobby && !room.home.matches(current)) {
+                    } else if(online.host() && online.lobby && !online.flight.active() && !room.home.matches(current)) {
                         if(room.home.geographic) request(room.home.name(),room.home.lat,room.home.lon);
                         else {
                             beginLoad("Offline district",MapStage::Geometry);
@@ -2080,10 +2240,15 @@ static int run(int argc,char** argv) {
             }
         }
         else if(IsKeyPressed(KEY_ESCAPE)) {
-            if(menu && room.open && !online.busy() && !room.libraryOpen) room.libraryOpen=true;
+            if(room.pending!=AirMode::None && job.valid()) cancelLoad=true;
+            else if(room.flightMenu) room.flightMenu=false;
+            else if(room.pending!=AirMode::None && !job.valid()) {
+                room.pending=AirMode::None;
+                room.open=room.libraryOpen=room.flightMenu=true;
+            } else if(menu && room.open && !online.busy() && !room.libraryOpen && !soloGame) room.libraryOpen=true;
             else if(!online.busy() || online.running) menu=!menu;
         }
-        else if(!sound && online.lobby && (online.plaza || !online.busy()) &&
+        else if(!sound && !online.flight.active() && room.pending==AirMode::None && online.lobby && (online.plaza || !online.busy()) &&
                 (!menu || (room.open && room.libraryOpen)) && IsKeyPressed(KEY_L) &&
                 !job.valid() && (!online.busy() || online.ready)) {
             room.open=room.libraryOpen=true;
@@ -2115,7 +2280,41 @@ static int run(int argc,char** argv) {
         bool playing=!smoke && !menu && !encounter.dead() && !encounter.won() && IsWindowFocused();
         auto& ride=walker.vehicle;
         bool vehiclesAllowed=online.lobby && online.canStream() && !online.plazaGame;
-        auto obstacle=online.plaza || !online.busy()?cabinet:optional<Point>{};
+        auto& flight=online.flight;
+        bool airGame=flight.active() && flight.seed && (soloGame || online.running);
+        int pilot=online.pilot();
+        auto obstacle=!airGame && (online.plaza || !online.busy())?cabinet:optional<Point>{};
+        if(airGame) {
+            if(playing && flight.winner>=0 && (soloGame || online.host()) && IsKeyPressed(KEY_R))
+                online.newFlight(stream);
+            auto anchor=online.flightOrigin(stream);
+            bool retry=playing && flight.race() && flight.flying() && IsKeyPressed(KEY_F);
+            if(flight.spawned!=flight.seed || flight.life!=flight.pilots[pilot].livesLost ||
+               !ride.mounted || ride.altitude<8 || retry || length(player+Point{anchor.x,anchor.z})>1800) {
+                auto spawn=flight.spawn(pilot);
+                player={spawn.position.x-anchor.x,spawn.position.z-anchor.z};
+                Point previous=stream.origin();
+                stream.recenter(player,true);
+                Point shift=previous-stream.origin();
+                online.crossSection(shift,encounter);
+                encounter.rebase(shift);
+                ride={};
+                ride.kind=Ride::Plane;
+                ride.mounted=true;
+                ride.centre=player;
+                ride.yaw=atan2f(spawn.nose.x,spawn.nose.z);
+                ride.speed=42;
+                float floor=stream.flightHeight(player);
+                ride.altitude=clamp(spawn.position.y-stream.active().terrain.seaLevelOffset-floor,20.f,Vehicle::ceiling);
+                ride.height=floor+ride.altitude;
+                flight.spawned=flight.seed;
+                flight.life=flight.pilots[pilot].livesLost;
+                chaseYaw.reset();
+                rideZoom=20;
+                orbit=0;
+                rideTilt=.13f-flightAngle(ride.altitude);
+            }
+        }
         if(rollPreview) {
             if(!frames) {
                 ride.kind=Ride::Plane;
@@ -2181,7 +2380,7 @@ static int run(int argc,char** argv) {
                 rideTilt=frames==3?0.f:frames==2?-.97f:-.34f;
                 orbit=frames*1.3f;
             }
-        } else if(vehiclePreview) {
+        } else if(vehiclePreview && !airPreview) {
             ride={};
             player={};
             if(!ride.mount(frames<2?Ride::Hatchback:Ride::Trail,stream,player,{0,1},{}))
@@ -2191,7 +2390,7 @@ static int run(int argc,char** argv) {
             if(drivingPreview) cockpit.active=false;
         }
         bool wasMounted=ride.mounted;
-        if(playing && vehiclesAllowed) {
+        if(playing && vehiclesAllowed && !flight.active()) {
             Point previousOrigin=stream.origin();
             auto note=[&](const char* text){ rideNotice=text; rideNoticeUntil=GetTime()+2; };
             if(IsKeyPressed(KEY_F)) {
@@ -2233,7 +2432,7 @@ static int run(int argc,char** argv) {
         }
         if(!wasMounted && ride.mounted) rideTilt=0;
         if(!ride.mounted || !wasMounted) cockpit.active=false;
-        bool switchView=(playing && IsKeyPressed(KEY_V)) || cockpitPreview || drivingPreview;
+        bool switchView=(playing && IsKeyPressed(KEY_V)) || cockpitPreview || drivingPreview || (airPreview && frames==1);
         if(switchView && ride.mounted) {
             cockpit.active=!cockpit.active;
         } else if(switchView) {
@@ -2387,14 +2586,16 @@ static int run(int argc,char** argv) {
         if(ride.mounted) {
             Point origin=stream.origin();
             bool wasMounted=ride.mounted;
-        if(playing && vehiclesAllowed) {
-                float throttle=float(IsKeyDown(KEY_W)-IsKeyDown(KEY_S));
-                float steering=float(IsKeyDown(KEY_A)-IsKeyDown(KEY_D));
+            bool advanceFlight=airGame && flight.flying() && (soloGame?playing:online.readyCount()>1);
+            if(vehiclesAllowed && (airGame?advanceFlight:playing)) {
+                float throttle=playing?float(IsKeyDown(KEY_W)-IsKeyDown(KEY_S)):0.f;
+                float steering=playing?float(IsKeyDown(KEY_A)-IsKeyDown(KEY_D)):0.f;
                 if(ride.plane()) {
                     ride.fly(stream,player,throttle,steering,
-                        float(IsKeyDown(KEY_DOWN)-IsKeyDown(KEY_UP)),IsKeyDown(KEY_SPACE),dt,obstacle,
-                        float(IsKeyDown(KEY_RIGHT)-IsKeyDown(KEY_LEFT)));
-                    if(!ride.mounted) {
+                        playing?float(IsKeyDown(KEY_DOWN)-IsKeyDown(KEY_UP)):0.f,
+                        !airGame && IsKeyDown(KEY_SPACE),dt,obstacle,
+                        playing?float(IsKeyDown(KEY_RIGHT)-IsKeyDown(KEY_LEFT)):0.f);
+                    if(!ride.mounted && !airGame) {
                         rideNotice="Water landing: back at start";
                         rideNoticeUntil=GetTime()+3;
                         orbit=0;
@@ -2473,6 +2674,13 @@ static int run(int argc,char** argv) {
                 cabinet=library::cabinet(stream);
                 airfield=airportPlane(stream);
             }
+        }
+        if(airGame && (!menu || online.running))
+            online.updateFlight(stream,ride,playing && IsKeyDown(KEY_SPACE),dt);
+        if(airPreview && !flight.race()) {
+            flight.planes[1]=flight.spawn(1);
+            flight.planes[1].position.z=-55;
+            flight.planes[1].position.x=26;
         }
         photos.update(stream);
         const World& scene=stream.active();
@@ -2646,7 +2854,19 @@ static int run(int argc,char** argv) {
         render(stream,player,back,walker,encounter,photos,stand,sceneZoom,viewSlope,false,false,eyes,cockpit.active);
         if(lit) lighting.endScene();
         encounter.drawShots(stream,cam);
-        bool inLibraryWorld=online.lobby && (online.plaza || !online.busy());
+        if(airPreview && !flight.race()) {
+            Vehicle aircraft;
+            auto p=Vector3Subtract(flight.planes[1].position,online.flightOrigin(stream));
+            aircraft.kind=Ride::Plane;
+            aircraft.mounted=true;
+            aircraft.centre={p.x,p.z};
+            aircraft.yaw=PI;
+            aircraft.height=aircraft.altitude=p.y;
+            aircraft.beginDraw();
+            rlPopMatrix();
+        }
+        if(airGame) flight.draw(online.flightOrigin(stream),pilot);
+        bool inLibraryWorld=!flight.active() && online.lobby && (online.plaza || !online.busy());
         if(inLibraryWorld && cabinet && length(*cabinet-player)<45)
             library::drawCabinet(*cabinet,stream.height(*cabinet),scene.spawn);
         Atmosphere localAir=air;
@@ -2687,7 +2907,7 @@ static int run(int argc,char** argv) {
             if(++frames==216) break;
             continue;
         }
-        if(!menu) {
+        if(!menu && !airGame) {
             DrawRectangle(18,18,385,69,ink);
             DrawText("MAPWALKER",34,29,22,mint);
             if(scene.geographic) {
@@ -2795,6 +3015,8 @@ static int run(int argc,char** argv) {
                 label(attitude,width-255,170,16,mint,true);
             }
         }
+        if(airGame) controls=flight.race()?"W/S speed  A/D steer  Arrows pitch/roll  F retry  V view  M menu":
+                                           "Space fire   W/S speed   A/D steer   Arrows pitch/roll   V view";
         if(!menu) DrawText(controls,16,height-26,width<1120?12:15,paper);
         if(!menu) DrawText("OpenStreetMap contributors | ODbL",width-294,height-26,15,mint);
         if(!menu && scene.surveyedBuildings>0)
@@ -2823,12 +3045,12 @@ static int run(int argc,char** argv) {
             voice.mode==Voice::Open?(voice.transmitting?"Open mic live":"Mic idle"):
             releaseTalk?"Release T":voice.transmitting?"Talking":"Hold T to talk";
         if(online.running && !menu) {
-            online.labels(stream,encounter,cam,player);
+            if(!airGame) online.labels(stream,encounter,cam,player);
             int top=height-(online.lobby?82:218);
             DrawRectangle(18,top,544,30,ink);
             DrawText(micStatus,278,top+7,16,voice.transmitting?ORANGE:paper);
             DrawText("F8  Sound",460,top+7,16,mint);
-            DrawText(TextFormat("%s  %d / 4   |   M  Room",online.partyVoice()?"Party":online.plaza?"Plaza":online.lobby?"Lobby":"Co-op",online.partyVoice() && online.plaza?online.waiting+1:online.count()),32,top+7,16,mint);
+            DrawText(TextFormat("%s  %d / 4   |   M  Room",airGame?"Pilots":online.partyVoice()?"Party":online.plaza?"Plaza":online.lobby?"Lobby":"Co-op",online.partyVoice() && online.plaza?online.waiting+1:online.count()),32,top+7,16,mint);
             if(online.plaza) {
                 const char* activity=nullptr;
                 if(online.proposing()) activity=TextFormat(online.steamParty?"Voice party   /   %d joined    M  Manage":"Your game   /   %d waiting    M  Manage",online.waiting);
@@ -2848,6 +3070,7 @@ static int run(int argc,char** argv) {
                 encounter.radar(stream,cam,player,ride.mounted?ride.forward():walker.facing(),
                                 gameClock.minuteOfDay(),online.lobby);
         }
+        if(airGame && !menu) flight.hud(cam,online.flightOrigin(stream),pilot,online.busy(),online.host());
         if(sound) {
             if(soundPanel(voice,width,height)) toggleSound();
         } else if(games.visible) {
@@ -2871,10 +3094,15 @@ static int run(int argc,char** argv) {
         } else if(menu && soloGame) {
             int x=(width-572)/2,y=(height-290)/2;
             menuui::panel(x-24,y-20,620,320);
-            library::cover(x,y);
+            if(online.flight.active()) label("Sky Circuit",x,y+48,32,mint,true);
+            else library::cover(x,y);
             label("Solo game paused",x,y+143,21,mint,true);
             label("Returning to the lobby ends this run.",x,y+174,17,menuui::muted);
-            if(button(x,y+212,278,"Return to public lobby",Style::Leave)) {
+            if(online.flight.active() && button(x,y+212,278,"Return to library",Style::Leave)) {
+                soloGame=false;
+                leaveRoom("");
+                room.libraryOpen=true;
+            } else if(!online.flight.active() && button(x,y+212,278,"Return to public lobby",Style::Leave)) {
                 soloGame=false;
                 online.lobby=true;
                 restart();
@@ -2905,11 +3133,20 @@ static int run(int argc,char** argv) {
                                    IsKeyPressed(KEY_F2)))
                     picker.open(walker.survivor(),walker.characterFile());
                 if(button(x+(libraryMenu || connectedMenu?456:316),y+14,140,"Sound    [F8]")) toggleSound();
-                if(libraryMenu && (!online.busy() || online.ready) &&
+                if(libraryMenu && !room.flightMenu && (!online.busy() || online.ready) &&
                    button(x+462,y+429,134,"PC games",Style::Primary)) games.open();
-                if(!libraryMenu && online.connected() && (online.steamParty || (online.lobby && online.ready)) &&
+                if(!libraryMenu && !online.flight.active() && online.connected() && (online.steamParty || (online.lobby && online.ready)) &&
                    button(x+253,y+14,190,"PC games",Style::Primary)) games.open();
-                if(room.maps && online.canTravel()) {
+                if(room.pending!=AirMode::None) {
+                    online.leave(encounter);
+                    online.lobby=true;
+                    room.open=room.libraryOpen=false;
+                    field.clear();
+                    matches.clear();
+                    selected=0;
+                    message.clear();
+                    restart();
+                } else if(room.maps && online.canTravel()) {
                     room.maps=false;
                     room.open=false;
                     field.clear();
@@ -2949,7 +3186,7 @@ static int run(int argc,char** argv) {
             int x=(width-620)/2,y=(height-554)/2;
             menuui::panel(x,y);
             x+=24;
-            label("Locations",x,y+19,28,paper);
+            label(room.pending==AirMode::None?"Locations":"Fly from",x,y+19,28,paper);
             bool alreadyLoading=job.valid();
             if(button(x+148,y+14,115,"Sound  [F8]")) toggleSound();
             if(online.canTravel() && !job.valid() && !lookup.valid() &&
@@ -2959,7 +3196,7 @@ static int run(int argc,char** argv) {
                     beginLoad("Offline district",MapStage::Geometry);
                     job=async(launch::async,demo);
                 }
-            } else if(!online.busy() && !job.valid() && !lookup.valid() && button(x+274,y+14,134,"Private rooms")) {
+            } else if(room.pending==AirMode::None && !online.busy() && !job.valid() && !lookup.valid() && button(x+274,y+14,134,"Private rooms")) {
                 room.libraryOpen=false;
                 room.open=true;
             }
@@ -2985,7 +3222,12 @@ static int run(int argc,char** argv) {
                         else lookup=async(launch::async,searchPlaces,query);
                     }
                 }
-                if(matches.empty() && online.canTravel() && !online.plaza) {
+                if(matches.empty() && room.pending!=AirMode::None) {
+                    label(room.pending==AirMode::Dogfight?"Dogfight":room.hostFlight?"Sky Circuit   /   Private race":"Sky Circuit   /   Solo",x,y+147,24,mint,true);
+                    label("Search for a place or pick a destination below.",x,y+194,18,paper);
+                    label(room.hostFlight?"Share the room code after the map loads.":"Fly through each gold hoop to set your time.",x,y+228,17,paper);
+                    label("Search goes to Photon. Multiplayer shares the map with your room.",x,y+286,16,menuui::muted);
+                } else if(matches.empty() && online.canTravel() && !online.plaza) {
                     label("Private lobby",x,y+134,19,mint,true);
                     label("Travel keeps your invite and room. Other players stay where they are.",x,y+170,16,paper);
                     label("Choose the same destination to meet and talk nearby.",x,y+202,16,paper);
@@ -3040,7 +3282,10 @@ static int run(int argc,char** argv) {
                 preset(0,426,174,"Catedral La Laguna",lagunaLat,lagunaLon);
                 preset(184,426,161,"La Concepci\xc3\xb3n",28.488871,-16.321307);
                 preset(355,426,217,"Santa Cruz de Tenerife",28.467531,-16.246993);
-                if(button(x,y+490,130,online.canTravel() && !online.plaza?"Room menu":"Library")) room.open=room.libraryOpen=true;
+                if(button(x,y+490,130,online.canTravel() && !online.plaza?"Room menu":"Library")) {
+                    room.pending=AirMode::None;
+                    room.open=room.libraryOpen=true;
+                }
                 if(button(x+140,y+490,144,"Offline district") || (loadingPreview && frames==0)) {
                     beginLoad("Offline district",MapStage::Geometry);
                     job=async(launch::async,demo);
@@ -3054,7 +3299,10 @@ static int run(int argc,char** argv) {
                     (travelPreview && frames==3))
                     cancelLoad=true;
             }
-            if(button(x+294,y+490,278,job.valid()?"Explore while loading":online.canTravel()?"Back to world    [Esc]":"Explore locally    [Esc]")) menu=false;
+            if(room.pending!=AirMode::None) {
+                if(!job.valid() && !lookup.valid() && button(x+294,y+490,278,"Fly from current map",Style::Primary))
+                    launchFlight();
+            } else if(button(x+294,y+490,278,job.valid()?"Explore while loading":online.canTravel()?"Back to world    [Esc]":"Explore locally    [Esc]")) menu=false;
         } else if(job.valid()) {
             double elapsed=GetTime()-loadStart;
             DrawRectangleRounded({float(width/2-190),126,380,64},.18f,5,ink);
@@ -3116,7 +3364,7 @@ static int run(int argc,char** argv) {
         EndDrawing();
         if(vehiclePreview) {
             TakeScreenshot(TextFormat("vehicle-%d.png",frames));
-            if(++frames==4) break;
+            if(++frames==(airPreview?2:4)) break;
             continue;
         }
         if(steamPreview) {
@@ -3132,10 +3380,12 @@ static int run(int argc,char** argv) {
         }
         if(menuPreview) {
             switch(++frames) {
-                case 2: TakeScreenshot("library.png"); room.settings.show(room.server); break;
+                case 1: TakeScreenshot("library.png"); room.flightMenu=true; break;
+                case 2: TakeScreenshot("flight-games.png"); room.flightMenu=false; room.settings.show(room.server); break;
                 case 3: TakeScreenshot("server.png"); room.settings.open=room.libraryOpen=false; break;
                 case 4: TakeScreenshot("rooms.png"); room.open=false; break;
-                case 6: TakeScreenshot("locations.png"); sound=true; break;
+                case 5: TakeScreenshot("locations.png"); room.pending=AirMode::Race; break;
+                case 6: TakeScreenshot("flight-location.png"); room.pending=AirMode::None; sound=true; break;
                 case 8: TakeScreenshot("sound.png"); sound=false; soloGame=true; break;
                 case 10: TakeScreenshot("pause.png"); soloGame=menu=false; break;
                 case 12: TakeScreenshot("lobby.png"); picker.open(Survivor::Vex); break;

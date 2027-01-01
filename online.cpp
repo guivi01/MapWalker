@@ -110,6 +110,29 @@ void Online::state(Packet& p,Encounter& game,GameClock& clock) {
     int minutes=clock.minuteOfDay();
     p.value(minutes,0,1439);
     if(p.reading) clock=GameClock(minutes);
+    if(flight.active()) {
+        int oldSeed=flight.seed;
+        p.value(flight.seed,1,9999999);
+        if(p.reading && oldSeed!=flight.seed) {
+            flight.trigger=0;
+            flight.reload=0;
+            flight.spawned=0;
+        }
+        p.value(flight.base,-2000,20000);
+        p.value(flight.time,-3,10000000);
+        p.value(flight.winner,-1,3);
+        for(auto& pilot:flight.pilots) {
+            p.value(pilot.score,0,flight.race()?FlightGame::gates:FlightGame::goal);
+            p.value(pilot.health,1,3);
+            p.value(pilot.livesLost,0,12);
+            p.value(pilot.shield,0,3);
+            p.value(pilot.flash,0,1);
+            p.value(pilot.hit,-1,3);
+            p.value(pilot.feedback,0,2);
+            p.flag(pilot.down);
+        }
+        return;
+    }
     if(lobby) return; // No combat, supplies or wave state in a social room.
     // Snapshots use the round's fixed origin. Neither a send nor a receive
     // may shift the other player's simulation when just one crosses a seam.
@@ -292,7 +315,7 @@ void Online::travel(const World& destination,Encounter& game) {
 }
 
 void Online::crossSection(Point shift,Encounter& game) {
-    if(!ready) return;
+    if(!ready && !flight.active()) return;
     sectionOffset=sectionOffset-shift;
     for(auto& ally:game.allies) if(ally.present) ally.position=ally.position+shift;
 }
@@ -345,6 +368,7 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
             }
             peer.connected=true;
             peer.serial=serial;
+            if(host() && flight.active()) flight.pilots[id]={};
         }
         if(plaza) {
             if(!size) continue;
@@ -380,11 +404,16 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
             p.value(lon,-180,180);
             // Existing co-op packets use 0 (waiting) and 1 (playing).
             uint8_t phase=0;
-            p.value(phase,0,2);
+            // Private air games keep the v3 avatar prefix for relay voice.
+            // 3/4 are waiting rooms, 5/6 are running races/dogfights.
+            p.value(phase,0,6);
+            AirMode kind=phase<3?AirMode::None:phase%2?AirMode::Race:AirMode::Dogfight;
             require(!offered || round!=peer.avatar.round ||
                     (geo==geographic && lat==latitude && lon==longitude));
-            require(!offered || round!=peer.avatar.round || lobby==(phase==2));
-            lobby=phase==2;
+            require(!offered || round!=peer.avatar.round || (lobby==(phase>=2) && kind==flight.mode));
+            if(kind!=flight.mode || round!=peer.avatar.round) flight={};
+            flight.mode=kind;
+            lobby=phase>=2;
             geographic=geo;
             latitude=lat;
             longitude=lon;
@@ -394,7 +423,7 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
                 ready=running=false;
             }
             if(!ready) continue;
-            running=phase!=0;
+            running=phase==1 || phase==2 || phase>=5;
             state(p,game,clock);
         }
         require(p.input.empty());
@@ -441,7 +470,7 @@ void Online::begin(const MapStream& map,Point& player,Encounter& game) {
     sectionOffset=arrival().offset;
     if(lobby) {
         game.reset();
-        if(host() || plaza) running=true;
+        if((host() || plaza) && !flight.active()) running=true;
     }
     ready=true;
     game.team=true;
@@ -457,6 +486,7 @@ void Online::begin(const MapStream& map,Point& player,Encounter& game) {
         if(!lobby && geographic) sectionOffset=map.origin();
         latitude=lobby?map.active().latitude:map.originLatitude();
         longitude=lobby?map.active().longitude:map.originLongitude();
+        if(flight.active()) newFlight(map);
     } else {
         auto anchor=plaza?map.active().spawn:peers[0].avatar.position-sectionOffset;
         if(abs(anchor.x)>=limit || abs(anchor.z)>=limit) anchor=map.active().spawn;
@@ -473,6 +503,50 @@ void Online::begin(const MapStream& map,Point& player,Encounter& game) {
         peer.seenCollect=peer.avatar.round==round?peer.avatar.collect:0;
         peer.seenReload=peer.avatar.round==round?peer.avatar.reload:0;
     }
+}
+
+Vector3 Online::flightOrigin(const MapStream& map) const {
+    return {sectionOffset.x,map.active().terrain.seaLevelOffset,sectionOffset.z};
+}
+
+void Online::newFlight(const MapStream& map) {
+    float highest=map.flightHeight({-sectionOffset.x,-sectionOffset.z});
+    for(int x=-500;x<=500;x+=50) for(int z=-500;z<=500;z+=50)
+        highest=max(highest,map.flightHeight(Point{float(x),float(z)}-sectionOffset));
+    for(auto& b:map.active().blocks) highest=max(highest,b.ground+b.height);
+    flight.start(flight.mode,GetRandomValue(1,9999999),highest+map.active().terrain.seaLevelOffset+350);
+}
+
+void Online::updateFlight(const MapStream& map,const Vehicle& v,bool firing,float dt) {
+    auto& f=flight;
+    flightDatum=map.active().terrain.seaLevelOffset;
+    f.reload=max(0.f,f.reload-dt);
+    if(!f.race() && firing && readyCount()>1 && f.flying() && f.reload<=0 && !f.pilots[pilot()].shield) {
+        f.reload=.19f;
+        ++f.trigger;
+    }
+    for(int i=0;i<4;i++) {
+        auto& pose=f.planes[i];
+        if(i==pilot()) {
+            pose={{v.centre.x+sectionOffset.x,v.height+flightDatum,v.centre.z+sectionOffset.z},
+                  FlightGame::nose(v.yaw,v.pitch),v.mounted && v.plane(),f.trigger};
+        } else {
+            const auto& a=peers[i].avatar;
+            pose.active=peers[i].ready && a.round==round && a.low && a.eyes &&
+                a.move==Strike::LeftStomp && a.reload==f.pilots[i].livesLost;
+            if(!pose.active) continue;
+            if(a.collect<1800000 || a.collect>4000000 || a.pitch<-1 || a.pitch>=1) {
+                pose.active=false;
+                continue;
+            }
+            float pitch,roll;
+            decodePlanePose(a.pitch,pitch,roll);
+            pose.position={a.position.x,a.collect*.01f-20000,a.position.z};
+            pose.nose=FlightGame::nose(atan2f(a.face.x,a.face.z),pitch);
+            pose.trigger=a.attack;
+        }
+    }
+    if(!busy() || host()) f.advance(dt,busy());
 }
 
 void Online::attack(const Walker& walker,float range) {
@@ -544,7 +618,8 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
                 ride.roll=followAngle(ride.roll,roll,amount);
                 ride.bank=ride.lean=0;
                 ride.altitude+=(a.range*(Vehicle::ceiling/40.f)-ride.altitude)*amount;
-                ride.height=map.flightHeight(pos)+ride.altitude;
+                ride.height=flight.active()?a.collect*.01f-20000-map.active().terrain.seaLevelOffset:
+                    map.flightHeight(pos)+ride.altitude;
                 ride.spin=remainderf(ride.spin+dt*38,2*PI);
             } else if(a.low) {
                 ride.kind=a.move==Strike::LeftStomp?Ride::Plane:a.move==Strike::RightPunch?Ride::Trail:Ride::Hatchback;
@@ -638,12 +713,20 @@ void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point
             }
         }
     }
+    if(flight.active()) {
+        // Flight rounds do not use survival actions. Carry the trigger sequence,
+        // altitude in centimetres with a positive bias, and respawn acknowledgement.
+        wire.attack=flight.trigger;
+        wire.collect=int(roundf((walker.vehicle.height+flightDatum+20000)*100));
+        wire.reload=flight.life;
+    }
     wire.transfer(packet);
     if(host()) {
         packet.flag(geographic);
         packet.number(latitude);
         packet.number(longitude);
         uint8_t phase=lobby?2:running?1:0;
+        if(flight.active()) phase=(flight.race()?3:4)+(running?2:0);
         packet.number(phase);
         state(packet,game,clock);
     }
@@ -867,6 +950,48 @@ void testOnline(const char* sample) {
         });
     };
     testTravel();
+    for(auto mode:{AirMode::Race,AirMode::Dogfight}) {
+        ++host.round;
+        host.running=false;
+        host.flight.mode=mode;
+        host.begin(map,a,game);
+        until("Air game offered",[&]{ tick(); return !guest.ready && guest.flight.mode==mode; });
+        guest.begin(map,b,copy);
+        until("Pilots ready",[&]{ tick(); return host.readyCount()==2 && guest.flight.seed==host.flight.seed; });
+        require(!guest.running && !guest.canTravel());
+        host.running=true;
+        host.flight.time=0;
+        until("Air start",[&]{ tick(); return guest.running && guest.flight.time>=0; });
+        auto place=[](Vehicle& v,Point& pos,Vector3 p,float yaw) {
+            v={};
+            v.kind=Ride::Plane;
+            v.mounted=true;
+            v.centre=pos={p.x,p.z};
+            v.yaw=yaw;
+            v.altitude=v.height=p.y;
+        };
+        place(one.vehicle,a,{0,450,150},PI);
+        place(two.vehicle,b,{0,450,-150},0);
+        auto step=[&](bool fire=false) {
+            guest.updateFlight(map,two.vehicle,fire,.02f);
+            host.updateFlight(map,one.vehicle,false,.02f);
+            tick();
+        };
+        until("Flying together",[&]{ step(); return host.flight.planes[1].active && guest.flight.planes[0].active; });
+        if(mode==AirMode::Race) {
+            auto c=guest.flight.gate(1),n=guest.flight.normal(1);
+            place(two.vehicle,b,Vector3Subtract(c,n),0);
+            until("Gate approach",[&]{ step(); return Vector3Distance(host.flight.planes[1].position,c)<2; });
+            place(two.vehicle,b,Vector3Add(c,n),0);
+            until("Shared hoop score",[&]{ step(); return guest.flight.pilots[1].score==1; });
+        } else {
+            until("Guest downs host",[&]{ step(true); return guest.flight.pilots[1].score==1; });
+            require(host.flight.pilots[0].livesLost==1 && guest.flight.pilots[0].shield>0);
+        }
+        one.vehicle=two.vehicle={};
+        host.flight={};
+    }
+    a={-2,0}; b={};
     host.lobby=false;
     ++host.round;
     game.reset();

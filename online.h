@@ -2,6 +2,7 @@
 #include "encounter.h"
 #include "game_clock.h"
 #include "relay.h"
+#include "flight_game.h"
 
 struct MouseLook;
 struct Packet;
@@ -35,6 +36,7 @@ class Online {
     std::unique_ptr<Relay> proposed;
     bool partyActive=false;
     Point sectionOffset{};
+    float flightDatum=0;
     std::string proposalCode;
     int seat=-1;
     Weapon pendingPickup=Weapon::None;
@@ -43,6 +45,11 @@ class Online {
     void decode(const std::string&,Encounter&,GameClock&);
     friend void testOnline(const char*);
 public:
+    FlightGame flight;
+    int pilot() const { return seat<0?0:seat; }
+    Vector3 flightOrigin(const MapStream&) const;
+    void newFlight(const MapStream&);
+    void updateFlight(const MapStream&,const Vehicle&,bool firing,float dt);
     std::string code;
     bool geographic=false,offered=false,ready=false,running=false,lobby=false;
     bool plaza=false,plazaGame=false;
@@ -67,7 +74,7 @@ public:
     bool host() const { return !plaza && seat==0; }
     bool busy() const { return bool(relay); }
     bool canStream() const { return !busy() || (ready && running); }
-    bool canTravel() const { return lobby && ready && running && !plazaGame; }
+    bool canTravel() const { return lobby && !flight.active() && ready && running && !plazaGame; }
     void travel(const World& destination,Encounter& game);
     std::vector<Point> combatTeammates() const;
     struct Arrival {

@@ -31,6 +31,16 @@ between first person and your previous outside view in the car or on the
 bike. Hold Q/E or drag with the middle mouse button to look around.
 Release to face forward. Use the wheel to zoom outside. Other players can see you driving. Parking is local.
 
+Press L and choose Flight games. Select Race solo, Host race or Host
+dogfight, then pick any location. You start in the air. For multiplayer,
+share the private invite code and choose Start flight with 2-4 pilots.
+Guests use Flight games > Join with invite code on the same game version.
+Sky Circuit: fly through 14 gold hoops in order. Blue hoops show the route.
+F retries from the previous hoop. The clock keeps running.
+Dogfight: hold Space to fire. Three hits down a plane. First to three
+shootdowns wins. Press M for the menu. After a round the solo pilot or
+host can press R to play again.
+
 At a mapped airport, stand by the cabin and press F to board a plane.
 Press V to switch between the cockpit and your previous outside view.
 In the cockpit, hold Q/E or drag with the middle mouse button to look around.
@@ -129,7 +139,7 @@ Use a trusted relay and share the invite privately. A match supports
 four players with shared health, weapons
 and spare ammo. Each player loads their own guns. New map sections load as you walk,
 even when the team splits up. Joining mid-match places you near the host.
-All players need matching 1.9.21 clients.
+All players need matching 1.9.22 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map

@@ -1,4 +1,5 @@
 #include "vehicle.h"
+#include "flight_game.h"
 #include "streaming.h"
 #include <raylib.h>
 #include <rlgl.h>
@@ -709,6 +710,72 @@ void Vehicle::beginDraw() const {
 }
 
 void testVehicles() {
+    {
+        auto check=[](bool ok){ if(!ok) throw runtime_error("Flight game regression"); };
+        FlightGame f;
+        f.start(AirMode::Race,56312,650);
+        f.planes[0]=f.spawn(0);
+        f.advance(.05f,true);
+        check(f.time==-3);
+        f.time=0;
+        for(int i=1;i<=FlightGame::gates;i++) {
+            auto c=f.gate(i),n=f.normal(i);
+            check(!f.crossed(i,Vector3Add(c,n),Vector3Subtract(c,n)));
+            auto high=Vector3Add(c,{0,60,0});
+            check(!f.crossed(i,Vector3Subtract(high,n),Vector3Add(high,n)));
+            f.planes[0].position=Vector3Subtract(c,n);
+            f.advance(.05f,false);
+            f.planes[0].position=Vector3Add(c,n);
+            f.advance(.05f,false);
+            check(f.pilots[0].score==i);
+        }
+        check(f.winner==0 && Vector3Distance(f.gate(0),f.gate(f.gates))<.01f);
+        // Fly complete courses using normal steering and section rebasing.
+        for(int seed:{1,382956,7549201}) {
+            MapStream course(World{});
+            f.start(AirMode::Race,seed,500);
+            f.time=0;
+            auto start=f.spawn(0);
+            Vehicle plane;
+            plane.kind=Ride::Plane;
+            plane.mounted=true;
+            plane.speed=42;
+            plane.height=plane.altitude=f.base;
+            plane.yaw=atan2f(start.nose.x,start.nose.z);
+            Point p{start.position.x,start.position.z};
+            course.recenter(p,true);
+            for(int frame=0;frame<3600 && f.winner<0;frame++) {
+                auto goal=f.gate(f.pilots[0].score+1);
+                Point d=Point{goal.x,goal.z}-(p+course.origin());
+                float angle=remainderf(atan2f(d.x,d.z)-plane.yaw,2*PI);
+                plane.fly(course,p,0,clamp(angle*3,-1.f,1.f),0,false,.025f,{});
+                Point world=p+course.origin();
+                f.planes[0]={{world.x,plane.height,world.z},{},true};
+                f.advance(.025f,false);
+            }
+            check(f.winner==0);
+        }
+        f.start(AirMode::Dogfight,42,500);
+        f.planes[0]=f.spawn(0);
+        f.planes[1]=f.spawn(1);
+        f.time=0;
+        ++f.planes[0].trigger;
+        f.advance(.2f,true);
+        check(f.pilots[1].health==3);
+        f.planes[1].position.x=f.planes[0].position.x;
+        for(int kill=0;kill<3;kill++) {
+            for(int hit=0;hit<3;hit++) {
+                ++f.planes[0].trigger;
+                f.advance(.2f,true);
+            }
+            check(f.pilots[0].score==kill+1 && f.pilots[1].health==3);
+            ++f.planes[0].trigger;
+            f.advance(.2f,true);
+            check(f.pilots[1].health==3);
+            f.advance(3,true);
+        }
+        check(f.winner==0);
+    }
     {
         auto check=[](bool ok){ if(!ok) throw runtime_error("Airport flight regression"); };
         Cockpit seat;
