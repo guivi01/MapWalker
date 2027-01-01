@@ -27,6 +27,7 @@ class Online {
         Avatar avatar;
         std::string offer;
         bool voiceOnly=false;
+        AirMode airOffer=AirMode::None;
         unsigned serial=0;
         int seenAttack=0,seenCollect=0,seenReload=0;
         bool connected=false,ready=false,muted=false;
@@ -54,6 +55,8 @@ public:
     bool geographic=false,offered=false,ready=false,running=false,lobby=false;
     bool plaza=false,plazaGame=false;
     bool steamParty=false;
+    AirMode proposedFlight=AirMode::None;
+    AirMode flightOffer(int id) const { return peers.at(id).airOffer; }
     bool steamOffer(int id) const { return peers.at(id).voiceOnly; }
     bool publicVoice() const { return plaza || plazaGame; }
     bool visitor(int id) const { return peers.at(id).ready; }
@@ -65,7 +68,7 @@ public:
     int waiting=0;
     const std::string& offer(int id) const { return peers.at(id).offer; }
     void visitPlaza(const std::string& address,double lat,double lon);
-    void propose(const std::string& address,bool voiceOnly=false);
+    void propose(const std::string& address,bool voiceOnly=false,AirMode mode=AirMode::None);
     void cancelProposal();
     void enterProposal(const std::string& address,int id);
     double latitude=0,longitude=0;

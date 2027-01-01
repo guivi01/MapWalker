@@ -234,15 +234,17 @@ void Online::visitPlaza(const string& address,double lat,double lon) {
 }
 
 // Keep chatting in the plaza while a separate private room gathers players.
-void Online::propose(const string& address,bool voiceOnly) {
+void Online::propose(const string& address,bool voiceOnly,AirMode mode) {
     if(!plaza || !running || proposed) return;
     steamParty=voiceOnly;
+    proposedFlight=voiceOnly?AirMode::None:mode;
     proposalError.clear();
     proposed=make_unique<Relay>(address,"",Relay::Access::PlazaGame);
 }
 
 void Online::cancelProposal() {
     steamParty=false;
+    proposedFlight=AirMode::None;
     if(partyActive) relay->audio({}); // discard buffered plaza speech
     partyActive=false;
     proposed.reset();
@@ -256,12 +258,15 @@ void Online::enterProposal(const string& address,int id) {
     next.plazaGame=true;
     if(id<0) {
         if(!advertised() || steamParty) return;
+        next.flight.mode=proposedFlight;
         next.relay=move(proposed);
     } else {
         if(proposed || offer(id).empty()) return;
         next.steamParty=steamOffer(id);
+        next.flight.mode=flightOffer(id);
         next.relay=make_unique<Relay>(address,offer(id),Relay::Access::PlazaGame);
     }
+    next.lobby=next.flight.active();
     *this=move(next);
 }
 void Online::leave(Encounter& game) {
@@ -377,9 +382,16 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
             try {
                 Avatar avatar;
                 avatar.transfer(p);
-                // Voice-only offers carry no game identifier, URL or launch instruction.
-                peer.voiceOnly=p.input.size()==11 && p.input.back()=='+';
-                if(peer.voiceOnly) p.input.remove_suffix(1);
+                // Untagged invitations are survival. Only accept known party types.
+                peer.voiceOnly=false;
+                peer.airOffer=AirMode::None;
+                if(p.input.size()==11) {
+                    char tag=p.input.back();
+                    require(tag=='+' || tag=='R' || tag=='D');
+                    peer.voiceOnly=tag=='+';
+                    if(tag!='+') peer.airOffer=tag=='R'?AirMode::Race:AirMode::Dogfight;
+                    p.input.remove_suffix(1);
+                }
                 require(avatar.round==1 && (p.input.empty() || p.input.size()==10));
                 require(p.input.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")==string_view::npos);
                 peer.avatar=avatar;
@@ -388,6 +400,7 @@ void Online::decode(const string& frame,Encounter& game,GameClock& clock) {
             } catch(const runtime_error&) {
                 peer.ready=false;
                 peer.voiceOnly=false;
+                peer.airOffer=AirMode::None;
                 peer.offer.clear();
                 game.allies[id]={};
             }
@@ -733,6 +746,8 @@ void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point
     if(plaza) {
         packet.data+=proposalCode;
         if(steamParty && advertised()) packet.data+='+';
+        else if(advertised() && proposedFlight!=AirMode::None)
+            packet.data+=proposedFlight==AirMode::Race?'R':'D';
     }
     relay->publish(move(packet.data),walker.characterFile());
 }
@@ -1278,4 +1293,33 @@ void testOnline(const char* sample) {
     host.cancelProposal();
     require(!host.partyVoice() && !host.steamParty);
     host.leave(game);
+    for(auto mode:{AirMode::Race,AirMode::Dogfight}) {
+        host.visitPlaza(endpoint,28.488871,-16.316197);
+        until("MWGames host arrival",[&]{ host.poll(game,clock); return host.connected(); });
+        host.begin(map,a,game);
+        guest.visitPlaza(endpoint,28.488871,-16.316197);
+        until("MWGames guest arrival",[&]{ guest.poll(copy,remote); return guest.connected(); });
+        guest.begin(map,b,copy);
+        host.propose(endpoint,false,mode);
+        until("Named flight invitation",[&]{ tick(); return guest.flightOffer(0)==mode && !guest.offer(0).empty(); });
+        require(!guest.steamOffer(0) && guest.plaza && !guest.flight.active());
+        guest.enterProposal(endpoint,0);
+        until("Pilot opts in",[&]{ pollVoice(); return host.waiting==1 && guest.connected(); });
+        require(guest.flight.mode==mode && !guest.running);
+        host.enterProposal(endpoint,-1);
+        until("Flight party host",[&]{ host.poll(game,clock); return host.host(); });
+        require(host.flight.mode==mode && host.lobby);
+        host.begin(map,a,game);
+        host.running=true;
+        host.publish(game,clock,one,a,mouse,false);
+        until("Flight party map",[&]{ guest.poll(copy,remote); return guest.offered; });
+        guest.begin(map,b,copy);
+        until("Shared flight party",[&] {
+            tick();
+            return guest.running && guest.lobby && guest.flight.mode==mode && guest.flight.seed==host.flight.seed &&
+                   host.readyCount()==2 && guest.partyVoice();
+        });
+        guest.leave(copy);
+        host.leave(game);
+    }
 }

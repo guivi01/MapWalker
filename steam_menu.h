@@ -129,16 +129,20 @@ struct Browser {
         if(filter==Recent) std::sort(result.begin(),result.end(),[&](int a,int b){return rank(a)<rank(b);});
         return result;
     }
-    void draw(const char* voice,bool invite,bool& create,bool& endParty,bool hosting,bool preview=false) {
+    void draw(const char* voice,bool invite,bool& create,bool& endParty,bool hosting,bool preview=false,bool showBuiltIn=false) {
         using namespace menuui;
         int x=(GetScreenWidth()-714)/2,y=(GetScreenHeight()-554)/2;
         panel(x-23,y,760);
         label("PC games",x,y+19,28,white);
         if(detail<0) {
             const char* platforms[]={"All","Steam","Battle.net"};
-            int left=x+150;
+            int left=x+144;
+            if(showBuiltIn) {
+                if(button(left,y+14,104,"MWGames")) { back(); return; }
+                left+=110;
+            }
             for(int i=0;i<3;i++) {
-                int w=62+i*26;
+                int w=showBuiltIn?46+i*24:62+i*26;
                 if(button(left,y+14,w,platforms[i],provider==i?Style::Primary:Style::Normal)) {
                     provider=i; page=0;
                 }
@@ -151,7 +155,7 @@ struct Browser {
             catch(const std::exception&) { catalog={{},"Could not read installed games. Try refreshing."}; }
         }
         if(detail<0) {
-            if(button(x+446,y+14,118,"Refresh")) refresh();
+            if(button(x+480,y+14,84,"Refresh")) refresh();
             input(x,y+69,298,query,"Search installed games",true);
             if(button(x+305,y+70,66,"Clear")) { query.clear(); page=0; }
             const char* names[]={"Installed","Favourites","Recent"};

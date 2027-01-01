@@ -1,8 +1,8 @@
-# MapWalker 1.9.23
+# MapWalker 1.9.24
 
 [English](README.md) · **Español**
 
-**[Descargar MapWalker para Windows x64 (.msi)](https://github.com/guivi01/MapWalker/releases/download/v1.9.23/MapWalker-1.9.23-x64.msi)** | [Notas de la versión](https://github.com/guivi01/MapWalker/releases/tag/v1.9.23)
+**[Descargar MapWalker para Windows x64 (.msi)](https://github.com/guivi01/MapWalker/releases/download/v1.9.24/MapWalker-1.9.24-x64.msi)** | [Notas de la versión](https://github.com/guivi01/MapWalker/releases/tag/v1.9.24)
 
 > Los botones y mensajes del juego aparecen aquí en inglés para que puedas reconocerlos en pantalla. Antes de ejecutar los comandos, sustituye las rutas, direcciones y nombres de ejemplo cuando se indique. Las guías complementarias enlazadas están en inglés.
 
@@ -24,7 +24,7 @@ Si tienes un instalador de MapWalker para Windows de una fuente de confianza (un
 
 Al iniciarse, MapWalker busca actualizaciones, carga tu ubicación inicial y trata de entrar en una plaza pública. **El micrófono está abierto de forma predeterminada.** Si lo prefieres, siléncialo antes de entrar y pulsa **F8** para elegir **Muted** (silenciado) o **Hold T to talk** (mantén pulsada T para hablar). Los jugadores cercanos pueden oírte. El servidor recibe las coordenadas del mapa y el personaje que compartas. Para las pruebas, elige un lugar público conocido.
 
-- Muévete con **W A S D**, corre con **Mayús** y cambia de cámara con **V**. Pulsa **L** para abrir la biblioteca, **Locations** para viajar o **Play solo** para jugar a supervivencia en solitario. **Esc** vuelve atrás en los menús. Cierra la ventana para salir.
+- Muévete con **W A S D**, corre con **Mayús** y cambia de cámara con **V**. Pulsa **L** para abrir la biblioteca, **Locations** para viajar o **MWGames → Zombie Survival → Play solo** para jugar a supervivencia en solitario. **Esc** vuelve atrás en los menús. Cierra la ventana para salir.
 - Pulsa **Esc** mientras se carga el mapa inicial para explorar el distrito sin conexión. Así omites la carga del mapa, aunque el juego todavía puede hacer otras solicitudes de red. Para una primera prueba controlada, usa la [vista previa local](#vista-previa-local).
 - Si tus amigos usan otro servidor, ve a **L → Server → Save & join**. Antes de cambiar, consulta [cómo afecta a las actualizaciones](#actualizaciones-de-windows).
 
@@ -306,9 +306,9 @@ Cada jugador tiene un vehículo personal. Al elegir otro, sustituyes el aparcado
 
 ### Juegos de vuelo
 
-Pulsa **L → Flight games** en una sala local o pública. Elige **Race solo**, **Host race** o **Host dogfight**. Busca un lugar, introduce coordenadas o elige el mapa actual o el distrito sin conexión. Empiezas en el aire tras una cuenta atrás, sin necesidad de aeropuerto.
+Pulsa **L → MWGames** y selecciona **Sky Circuit** o **Dogfight**. Para una carrera individual, elige **Play solo**. Para crear una sala privada, elige **Generate access key**. Busca un lugar, introduce coordenadas o elige el mapa actual o el distrito sin conexión. Empiezas en el aire tras una cuenta atrás, sin necesidad de aeropuerto.
 
-Para jugar con amigos, comparte el código de la sala privada. Los demás pilotos deben usar la misma versión y elegir **Flight games → Join with invite code**. El anfitrión pulsa **Start flight** cuando los 2–4 pilotos estén listos.
+Para jugar con amigos, selecciona **Invite lobby** en una sala pública o comparte la clave de diez caracteres de la sala privada. Los demás pilotos deben usar la misma versión. Para entrar con clave, eligen **Join with key**, pegan la clave o la invitación completa y pulsan **Join room**. El anfitrión pulsa **Start flight** cuando los 2–4 pilotos estén listos.
 
 - **Sky Circuit** genera 14 aros por ronda. Cruza el aro dorado en el sentido del circuito. Los azules indican los próximos giros. **F** te devuelve al último punto de control sin detener el cronómetro. Compite contrarreloj en solitario o llega primero al último aro.
 - **Dogfight** requiere al menos dos pilotos. Apunta con la mira y mantén pulsada la **barra espaciadora** para disparar. Tres impactos derriban un avión. Al reaparecer tienes tres segundos de protección sin poder disparar. Gana quien consiga tres derribos.
@@ -347,7 +347,7 @@ Para buscar juegos sin abrirlos, ejecuta `MapWalker.exe --check-games` para amba
 
 ## Actualizaciones de Windows
 
-Si tienes una versión anterior a la 1.6.0, instala la 1.9.23 manualmente. Mientras se carga el mapa inicial, MapWalker consulta `/downloads/latest.txt` en el servidor multijugador de inicio (por defecto `https://mapwalker.guivi.one`). Descarga el instalador del mismo servidor y muestra el origen en el aviso. Si faltan los datos de actualización o son inválidos, omite la actualización sin cambiar de servidor. Si hay una versión nueva, te pregunta antes de entrar en la sala. Elige **Download & install** para descargarla o **Later** (Esc) para continuar y volver a comprobarlo en el próximo inicio. En v1.9.0, abre **L** y después **Locations** para ver el aviso. Puedes cancelar la descarga. Tras verificarla, el juego se cierra y se abre Windows Installer. Completa la instalación y abre MapWalker de nuevo. Si el servicio falla, puedes jugar sin conexión.
+Si tienes una versión anterior a la 1.6.0, instala la 1.9.24 manualmente. Mientras se carga el mapa inicial, MapWalker consulta `/downloads/latest.txt` en el servidor multijugador de inicio (por defecto `https://mapwalker.guivi.one`). Descarga el instalador del mismo servidor y muestra el origen en el aviso. Si faltan los datos de actualización o son inválidos, omite la actualización sin cambiar de servidor. Si hay una versión nueva, te pregunta antes de entrar en la sala. Elige **Download & install** para descargarla o **Later** (Esc) para continuar y volver a comprobarlo en el próximo inicio. En v1.9.0, abre **L** y después **Locations** para ver el aviso. Puedes cancelar la descarga. Tras verificarla, el juego se cierra y se abre Windows Installer. Completa la instalación y abre MapWalker de nuevo. Si el servicio falla, puedes jugar sin conexión.
 
 ## Plaza pública
 
@@ -355,9 +355,9 @@ MapWalker carga tu ubicación pública inicial y se conecta automáticamente. No
 
 **Viajar juntos o por separado.** En una sala pública pulsa **L**. En una sala social privada pulsa **M**. Elige **Locations** y un lugar predefinido, resultado de búsqueda o coordenadas. Conservas tu plaza, invitaciones y ubicación inicial. Los demás siguen en sus mapas. Elegid el mismo destino para encontraros y hablar a menos de 25 metros. La voz de grupo funciona entre destinos. Las coordenadas se comparten con el servidor y los miembros de la sala. **Lobby map** vuelve al punto de encuentro original. Si cancelas o falla la carga, conservas el mapa anterior.
 
-**Cambiar la ubicación pública inicial.** Viajar no modifica el lugar de inicio. Pulsa **L** y elige **Play solo** para empezar Zombie Survival allí. Para guardar ese lugar, vuelve a **L → Locations** y elige **Save current map and join**. **Reset to La Laguna** restaura el punto original. En Windows se guarda en `%LOCALAPPDATA%\MapWalker-plaza.txt`. Al entrar se envía el centro del mapa al servidor. La preferencia de la sala privada se guarda aparte.
+**Cambiar la ubicación pública inicial.** Viajar no modifica el lugar de inicio. Pulsa **L** y elige **MWGames → Zombie Survival → Play solo** para empezar allí. Para guardar ese lugar, vuelve a **L → Locations** y elige **Save current map and join**. **Reset to La Laguna** restaura el punto original. En Windows se guarda en `%LOCALAPPDATA%\MapWalker-plaza.txt`. Al entrar se envía el centro del mapa al servidor. La preferencia de la sala privada se guarda aparte.
 
-**Jugar juntos.** Abre la biblioteca con **L** o **M** y elige **Invite lobby to play**. Otros visitantes pueden unirse con **Join player 1**, por ejemplo. Cuando estén todos, el organizador elige **Start survival**. La partida empieza en su mapa, incluso si ha viajado. Pulsa **M** durante la partida para volver a la sala pública. Si sale el líder, termina la partida. Cada jugador vuelve a una sala disponible en su ubicación guardada. Si se llena, pueden acabar en instancias distintas.
+**Jugar juntos.** Abre la biblioteca con **L** o **M** y selecciona la miniatura de un juego de **MWGames**. Pulsa **Invite lobby** y los demás podrán elegir **Join** junto al número del jugador y al título. Cuando estén todos, el organizador elige **Start survival** o **Start flight**. La partida empieza en su mapa, incluso si ha viajado. Pulsa **M** durante la partida para volver a la sala pública. Si sale el líder, termina la partida. Cada jugador vuelve a una sala disponible en su ubicación guardada. Si se llena, pueden acabar en instancias distintas.
 
 **Hablar.** Por defecto, el micrófono está abierto y te oyen los jugadores de la sala pública en un radio de 25 metros. El organizador pasa a voz de grupo cuando entra la primera persona. Los miembros pueden hablar en la sala de espera, en la biblioteca y en la partida a cualquier distancia. Si usas pulsar para hablar, suelta **T** y vuelve a pulsarla tras cambiar de canal. Un micrófono silenciado sigue silenciado. Prueba los dispositivos con **F8**. El archivo .mwc seleccionado se comparte con toda la sala pública y los grupos a los que te unas.
 
@@ -365,7 +365,7 @@ Usa el [servidor actualizado](server/README.md#upgrading-an-existing-relay-for-t
 
 ## Sala social privada
 
-Pulsa **L**, elige **Private rooms** y después **Create social lobby**. Al abrir las salas privadas sales de la pública. Copia la invitación, envíala a tus amigos y elige **Enter lobby**. Tus amigos deben pegarla en **Join a friend** y pulsar **Join room**. Usad clientes compatibles con salas sociales. El servidor admite cuatro personas por sala.
+Pulsa **L**, elige **Private rooms** y después **Create social lobby**. Al abrir las salas privadas sales de la pública. Copia la invitación, envíala a tus amigos y elige **Enter lobby**. Tus amigos deben pegarla en **Join with an access key** y pulsar **Join room**. Usad clientes compatibles con salas sociales. El servidor admite cuatro personas por sala.
 
 La primera sala privada se abre en la **Catedral de La Laguna**. Para cambiar el lugar predeterminado, carga un distrito, pulsa **M**, abre **Private rooms** y elige **Use current map**. **Reset to La Laguna** restaura la catedral. En Windows se guarda en `%LOCALAPPDATA%\MapWalker-lobby.txt`. Al entrar en otra sala usas el mapa del anfitrión sin cambiar el tuyo. Se guarda la ubicación. Cada sala nueva tiene su propia invitación.
 
@@ -373,11 +373,11 @@ Camina con **WASD**, cambia de vista con **V** y habla con jugadores cercanos si
 
 ## Cooperativo en línea
 
-Usad clientes MapWalker 1.9.23 compatibles y un [servidor Linux](server/README.md) en marcha. Cada jugador inicia una conexión saliente. El anfitrión puede jugar detrás de un router doméstico sin abrir puertos.
+Usad clientes MapWalker 1.9.24 compatibles y un [servidor Linux](server/README.md) en marcha. Cada jugador inicia una conexión saliente. El anfitrión puede jugar detrás de un router doméstico sin abrir puertos.
 
 1. Elige personaje. El anfitrión elige ubicación, pulsa **M** y selecciona **Private rooms**. El lugar inicial es la Catedral de La Laguna. Para jugar sin datos geográficos, elige **Offline district**.
 2. El anfitrión pulsa **Create survival game** y después **Copy invite**. Empieza una nueva partida de equipo en el distrito actual y comparte la ubicación con el servidor y los invitados. El servidor predeterminado es `mapwalker.guivi.one`. Edita **Relay server** para esta sesión o usa **L → Server** para guardar otro servidor.
-3. Los amigos pegan la invitación completa en **Join a friend** y pulsan **Join room**. Si todos usan el mismo servidor, basta el código de diez caracteres.
+3. Los amigos pegan la invitación completa en **Join with an access key** y pulsan **Join room**. Si todos usan el mismo servidor, basta el código de diez caracteres.
 4. Cuando todos estén listos, el anfitrión elige **Start match**. Hasta cuatro supervivientes comparten salud, armas desbloqueadas, munición, suministros y oleadas de zombis. El anfitrión controla la hora y puede pulsar **R** para reiniciar tras ganar o perder.
 
 Podéis salir del distrito inicial juntos o separaros. Quien se incorpora a una partida en curso empieza cerca del anfitrión. Pulsa **M** para volver a la sala, copiar la invitación o salir. La partida continúa con el menú abierto. El anfitrión debe permanecer conectado. Al salir vuelves a una sala local. Los visitantes de la plaza pública pueden formar sus propios grupos.
@@ -540,7 +540,7 @@ Ambas rutas deberían devolver `True`. Si tu caché de NuGet está en otro lugar
 El ejemplo muestra la versión actual del proyecto. Antes de publicar, establece una versión nueva en `version.h` y ajusta el ejemplo. Volver a compilar con la misma versión sustituye el MSI local de esa versión. Archiva por separado los paquetes y manifiestos publicados.
 
 ```powershell
-$Version = '1.9.23'
+$Version = '1.9.24'
 ./installer/Build.ps1 -Version $Version
 ```
 
@@ -558,12 +558,12 @@ Ejecuta el siguiente comando solo cuando quieras publicar en ese servidor.
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
 ```
 
-1. **Build** crea `build/dist/MapWalker-1.9.23-x64.msi`. El MSI no está firmado. Define la nueva versión de tres números en `version.h` antes de compilar y conserva el código de actualización de WiX de tu edición.
+1. **Build** crea `build/dist/MapWalker-1.9.24-x64.msi`. El MSI no está firmado. Define la nueva versión de tres números en `version.h` antes de compilar y conserva el código de actualización de WiX de tu edición.
 2. **CheckOnly** firma la versión, el tamaño en bytes y el SHA-256 con la clave de usuario de Windows `MapWalker.UpdateSigning.v1`. Verifica la firma con el cliente compilado y comprueba el archivo local y la configuración remota sin subir nada. Contrasta el dominio configurado en el servidor con `distribution.h` y usa ese nombre para la verificación HTTPS incluso si SSH usa una IP.
 3. **Publish** sube el MSI a un archivo temporal mediante SCP y comprueba su SHA-256 en la máquina virtual. La primera vez hace una copia de Caddyfile, añade una ruta de descarga y monta `$HOME/mapwalker/downloads` en Caddy en modo de solo lectura. Haz la primera publicación entre partidas porque Caddy puede reiniciarse brevemente. Si ya existe una configuración complementaria de Compose antes de preparar el servicio, el script se detiene para que la revises.
 4. **Verifica y comparte** solo después de ver `Verified download`. El script descarga el MSI público por HTTPS y compara su SHA-256 con el de la copia local. Cualquiera con la URL puede descargarlo. Las versiones anteriores siguen disponibles con sus respectivos nombres.
 
-Si también publicas en el servidor de actualizaciones original, la URL será `https://mapwalker.guivi.one/downloads/MapWalker-1.9.23-x64.msi`. Tras verificar el MSI público, Publish.ps1 sustituye el manifiesto firmado en una sola operación. Selecciona el servidor publicado o configura `MAPWALKER_SERVER` y ejecuta `build/Release/MapWalker.exe --test-update-feed` para descargar y verificar la versión actual sin abrir el instalador. Una etiqueta de Git por sí sola no sube un instalador.
+Si también publicas en el servidor de actualizaciones original, la URL será `https://mapwalker.guivi.one/downloads/MapWalker-1.9.24-x64.msi`. Tras verificar el MSI público, Publish.ps1 sustituye el manifiesto firmado en una sola operación. Selecciona el servidor publicado o configura `MAPWALKER_SERVER` y ejecuta `build/Release/MapWalker.exe --test-update-feed` para descargar y verificar la versión actual sin abrir el instalador. Una etiqueta de Git por sí sola no sube un instalador.
 
 ## Cargar un mapa
 

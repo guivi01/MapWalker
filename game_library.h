@@ -47,6 +47,77 @@ inline void drawCabinet(Point p,float ground,Point spawn) {
     rlPopMatrix();
 }
 
+// Original card art in a 180 x 94 canvas. The library works without downloaded assets.
+inline void thumbnail(int left,int top,int game,float scale=1) {
+    BeginScissorMode(left,top,int(180*scale),int(94*scale));
+    rlPushMatrix();
+    rlTranslatef(float(left),float(top),0);
+    rlScalef(scale,scale,1);
+    constexpr Color night{15,26,44,255},sun{255,220,133,255};
+    if(game==0) {
+        DrawRectangleGradientV(0,0,180,94,{120,37,61,255},{255,149,66,255});
+        DrawCircle(112,48,34,sun);
+        for(int i=0;i<23;i++) {
+            int h=10+(i*31)%29;
+            DrawRectangle(i*8,94-h,9,h,{103,48,56,255});
+            if(i%3==0) DrawRectangle(i*8+3,84-h,2,12,night);
+            for(int j=0;j<h/8;j++) DrawRectangle(i*8+2,98-h+j*7,2,3,ORANGE);
+        }
+        for(int i:{0,1,2}) {
+            float x=40.f+i*57,y=i==1?32.f:53.f;
+            DrawCircleV({x,y},i==1?11:9,night);
+            DrawLineEx({x,y+7},{x+9,104},i==1?29:23,night);
+            DrawLineEx({x,y+20},{x-29,y+11},10,night);
+            DrawLineEx({x-27,y+12},{x-43,y-5},7,night);
+            DrawLineEx({x+4,y+19},{x+24,y+32},9,night);
+            DrawRectangle(int(x)-8,int(y)-1,4,2,sun);
+            DrawRectangle(int(x)-1,int(y)-1,4,2,sun);
+        }
+    } else {
+        bool race=game==1;
+        DrawRectangleGradientV(0,0,180,94,race?Color{28,114,181,255}:Color{28,31,76,255},
+                               race?Color{174,245,236,255}:Color{245,107,71,255});
+        DrawCircle(race?35:140,38,22,race?Color{255,244,196,255}:sun);
+        for(int i=0;i<8;i++) {
+            float x=float(i*31-27),y=float(38+(i*13)%31);
+            DrawTriangle({x,y},{x-38,94},{x+51,94},race?Color{62,141,151,255}:Color{84,57,95,255});
+            DrawTriangle({x,y},{x+8,94},{x+51,94},race?Color{49,101,131,255}:Color{53,44,82,255});
+        }
+        DrawTriangle({0,64},{0,94},{180,94},night);
+        if(race) {
+            for(int i=0;i<3;i++) {
+                float r=32.f-i*11;
+                Vector2 c{75.f+i*41,45.f-i*6};
+                DrawRing(c,r,r+4,0,360,48,{255,169,18,255});
+                for(int k=0;k<4;k++) DrawRing(c,r,r+4,k*90.f,k*90.f+16,6,RAYWHITE);
+            }
+        } else {
+            for(float i:{0.f,7.f}) {
+                DrawLineEx({0,81+i},{57,66+i},2,Fade(WHITE,.6f));
+                DrawLineEx({85,54+i},{105,41+i},2,YELLOW);
+                DrawLineEx({111,37+i},{121,31+i},2,YELLOW);
+            }
+        }
+        auto plane=[](float x,float y,float angle,float size,Color body,Color stripe) {
+            rlPushMatrix();
+            rlTranslatef(x,y,0);
+            rlRotatef(angle,0,0,1);
+            rlScalef(size,size,1);
+            DrawRectangle(-46,-5,92,8,body);
+            for(int side:{-1,1}) DrawRectangle(side*40-3,-5,6,8,stripe);
+            DrawEllipse(0,3,8,11,body);
+            DrawRectangle(-18,6,36,4,body);
+            DrawRectangle(-2,-12,4,23,stripe);
+            DrawRectangle(-5,-4,10,5,{22,41,59,255});
+            rlPopMatrix();
+        };
+        if(!race) plane(131,25,20,.54f,night,RED);
+        plane(race?70:56,race?57:62,-17,1,RAYWHITE,race?BLUE:RED);
+    }
+    rlPopMatrix();
+    EndScissorMode();
+}
+
 // Built-in game cover. Keep the artwork independent of map downloads.
 inline void cover(int x,int y) {
     Color dark{19,26,40,255},shadow{73,47,55,255};

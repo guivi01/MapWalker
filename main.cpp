@@ -1130,61 +1130,107 @@ struct RoomMenu {
         online.visitPlaza(server,plazaHome.lat,plazaHome.lon);
     }
     bool switchMode=false;
-    bool flightMenu=false,hostFlight=false,leavePublic=false;
+    int selectedGame=-1,browser=-1;
+    bool hostSurvival=false,hostFlight=false,leavePublic=false;
     AirMode pending=AirMode::None;
     bool open=false,editingCode=true;
     double copiedUntil=0;
     string server=multiplayer::startup();
     multiplayer::Settings settings;
     string invite,notice;
-    void drawLibrary(int x,int y,Online& online,bool& menu,const char* micStatus) {
-        label("Game library",x,y+19,28,paper);
-        if(flightMenu) {
-            label("Sky Circuit",x,y+85,27,mint,true);
-            label("Fly through 14 hoops in order. Each race has a new route.",x,y+124,18,paper);
-            if(button(x,y+165,278,"Race solo",Style::Primary)) { pending=AirMode::Race; hostFlight=false; }
-            if(button(x+294,y+165,278,"Host race")) { pending=AirMode::Race; hostFlight=true; }
-            DrawRectangle(x,y+232,572,1,menuui::line);
-            label("Dogfight",x,y+258,27,ORANGE,true);
-            label("2-4 pilots. Aim with the nose and hold Space. First to 3 wins.",x,y+299,17,paper);
-            if(button(x,y+338,278,"Host dogfight")) { pending=AirMode::Dogfight; hostFlight=true; }
-            if(button(x+294,y+338,278,"Join with invite code")) privateRooms=true;
-            label("Choose any location next. Everyone starts in the air.",x,y+402,18,mint);
-            if(pending!=AirMode::None || privateRooms) flightMenu=false;
-            if(button(x,y+490,278,"Back to library")) flightMenu=false;
+    static const char* title(AirMode mode) {
+        return mode==AirMode::Race?"Sky Circuit":mode==AirMode::Dogfight?"Dogfight":"Zombie Survival";
+    }
+    void gameDetails(int x,int y,Online& online) {
+        AirMode mode=AirMode(selectedGame);
+        bool survival=mode==AirMode::None,dogfight=mode==AirMode::Dogfight;
+        library::thumbnail(x,y+76,selectedGame,1.5f);
+        label(dogfight?"MULTIPLAYER   /   2-4":"SOLO + MULTIPLAYER   /   1-4",x+291,y+86,16,mint,true);
+        label(title(mode),x+291,y+121,26,paper,true);
+        label(survival?"Survive the zombie waves.":dogfight?"First to three shootdowns wins.":"Race through 14 golden hoops.",x+291,y+165,17,paper);
+        label(survival?"Find supplies and fight together.":dogfight?"Hold Space to fire.":"Press F to retry a checkpoint.",x+291,y+191,16,menuui::muted);
+        if(!dogfight && button(x,y+240,278,"Play solo",Style::Primary)) {
+            if(survival) solo=true;
+            else { pending=mode; hostFlight=false; }
+            selectedGame=-1;
             return;
         }
-        library::cover(x,y+68);
+        if(button(x+(dogfight?0:294),y+240,dogfight?572:278,"Join with access key")) {
+            privateRooms=true;
+            editingCode=true;
+            selectedGame=-1;
+            return;
+        }
+        DrawRectangle(x,y+302,572,1,menuui::line);
+        label("Host multiplayer",x,y+318,20,mint,true);
+        if(online.plaza) {
+            if(button(x,y+354,278,"Invite lobby",Style::Primary)) {
+                online.propose(server,false,mode);
+                selectedGame=-1;
+                return;
+            }
+        } else if(button(x,y+354,278,"Join public lobby")) {
+            visit(online);
+            return;
+        }
+        if(button(x+294,y+354,278,"Generate access key",Style::Primary)) {
+            if(survival) hostSurvival=true;
+            else { pending=mode; hostFlight=true; }
+            selectedGame=-1;
+            return;
+        }
+        label(online.plaza?"Lobby invites use your current map.":"Join a public lobby to invite its players.",x,y+410,17,paper);
+        label(survival?"A private room creates a key for this map.":"For a private key, pick a location or use your current map.",x,y+439,16,menuui::muted);
+        if(button(x,y+490,278,"Back to MWGames    [Esc]")) selectedGame=-1;
+    }
+    void drawLibrary(int x,int y,Online& online,bool& menu,const char* micStatus) {
+        label("Game library",x,y+19,28,paper);
         bool connecting=online.plaza && !online.ready;
+        if(selectedGame>=0 && !connecting && !online.proposing()) {
+            gameDetails(x,y,online);
+            return;
+        }
+        button(x,y+64,180,"MWGames",Style::Primary);
+        if(!connecting) {
+            if(button(x+196,y+64,180,"Steam")) browser=1;
+            if(button(x+392,y+64,180,"Battle.net")) browser=2;
+        }
+        for(int i=0;i<3;i++) {
+            int left=x+i*196;
+            Rectangle card{float(left),float(y+116),180,133};
+            bool over=!connecting && !online.proposing() && CheckCollisionPointRec(GetMousePosition(),card);
+            DrawRectangleRounded(card,.09f,6,over?mint:menuui::line);
+            library::thumbnail(left,y+116,i);
+            label(title(AirMode(i)),left+8,y+220,17,over?ink:paper,true);
+            if(over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) selectedGame=i;
+        }
         if(connecting) {
-            label("Joining the public lobby...",x,y+221,20,mint);
-            label(fit(plazaHome.name(),18,560).c_str(),x,y+255,18,paper);
+            label("Joining the public lobby...",x,y+274,20,mint);
+            label(fit(plazaHome.name(),18,560).c_str(),x,y+316,18,paper);
         } else if(!online.plaza) {
-            if(button(x,y+210,278,"Play solo",Style::Primary)) solo=true;
-            if(button(x+294,y+210,278,"Join public lobby")) visit(online);
-            DrawRectangle(x,y+274,572,1,menuui::line);
-            label("Offline lobby",x,y+294,20,mint,true);
-            label(fit(notice.empty()?"Join a public lobby to play with nearby people.":notice,17,566).c_str(),
-                  x,y+325,17,menuui::muted);
-            label("To play with friends using an invite code, choose Private rooms.",x,y+355,16,menuui::muted);
+            label("Select a game to play solo or host a private room.",x,y+270,17,paper);
+            DrawRectangle(x,y+310,572,1,menuui::line);
+            label("Offline lobby",x,y+328,20,mint,true);
+            label(fit(notice.empty()?"Join a public lobby to invite nearby players.":notice,17,566).c_str(),
+                  x,y+362,17,menuui::muted);
         } else {
             if(online.proposing()) {
-                if(online.advertised() && !online.steamParty && button(x,y+210,278,"Start survival",Style::Primary)) launch=-1;
-                if(online.steamParty) label("Game voice party",x,y+220,20,mint,true);
-                if(button(x+294,y+210,278,online.steamParty?"End voice party":"Cancel invitation",Style::Leave)) online.cancelProposal();
-                label(online.advertised()?TextFormat("Invitation sent.  %d joined your party.",online.waiting):
-                      "Creating your party...",x,y+263,17,mint);
+                bool air=online.proposedFlight!=AirMode::None;
+                if(online.advertised() && !online.steamParty && (!air || online.waiting)) {
+                    if(button(x,y+260,180,air?"Start flight":"Start survival",Style::Primary)) launch=-1;
+                } else label(online.steamParty?"Voice party":"Waiting for pilots",x,y+271,17,mint,true);
+                label(TextFormat("%s   +%d",online.steamParty?"Voice":title(online.proposedFlight),online.waiting),x+190,y+271,16,paper);
+                if(button(x+392,y+260,180,online.steamParty?"End voice party":"Cancel invitation",Style::Leave)) online.cancelProposal();
             } else {
-                if(button(x,y+210,278,"Play solo",Style::Primary)) solo=true;
-                if(button(x+294,y+210,278,"Invite lobby to play")) online.propose(server);
                 int slot=0;
                 for(int i=0;i<4;i++) if(!online.offer(i).empty()) {
-                    if(button(x+196*slot++,y+260,180,TextFormat(online.steamOffer(i)?"Join P%d voice party":"Join player %d",i+1),Style::Primary)) {
+                    auto name=online.steamOffer(i)?"voice party":title(online.flightOffer(i));
+                    if(button(x+196*slot++,y+260,180,TextFormat("Join P%d  %s",i+1,name),Style::Primary)) {
                         launch=i;
                         return;
                     }
                 }
-                if(!slot) label(fit(online.proposalError.empty()?"Invitations from other players will appear here.":online.proposalError,16,560).c_str(),
+                if(!slot) label(fit(online.proposalError.empty()?"Select a game to play solo, invite the lobby or create a private key.":online.proposalError,16,560).c_str(),
                                x,y+271,16,online.proposalError.empty()?menuui::muted:ORANGE);
             }
             DrawRectangle(x,y+310,572,1,menuui::line);
@@ -1205,12 +1251,15 @@ struct RoomMenu {
         if(!connecting && button(x,y+429,134,"Locations")) maps=true;
         if(!online.proposing() && !connecting && button(x+146,y+429,134,"Private rooms")) privateRooms=true;
         if(!online.proposing() && !connecting && button(x+292,y+429,134,"Server")) settings.show(server);
-        // Keep the entire footer here so lobby actions cannot cover submenu buttons.
-        if(online.plaza && button(x,y+490,180,"Leave public lobby",Style::Leave)) leavePublic=true;
-        int width=online.plaza?180:278;
-        if(!connecting && !online.proposing() &&
-           button(x+(online.plaza?196:0),y+490,width,"Flight games",Style::Primary)) flightMenu=true;
-        if(button(x+572-width,y+490,width,"Back to world    [L]")) menu=false;
+        if(!connecting && button(x+438,y+429,134,"PC games")) browser=0;
+        if(online.plaza) {
+            if(button(x,y+490,180,"Leave public lobby",Style::Leave)) leavePublic=true;
+        } else if(button(x,y+490,180,"Join public lobby")) visit(online);
+        if(!connecting && !online.proposing() && button(x+196,y+490,180,"Join with key")) {
+            privateRooms=true;
+            editingCode=true;
+        }
+        if(button(x+392,y+490,180,"Back to world    [L]")) menu=false;
     }
     void draw(int x,int y,Online& online,bool& menu,const World& scene,const char* micStatus) {
         if(online.plaza || (libraryOpen && !online.busy())) {
@@ -1238,7 +1287,7 @@ struct RoomMenu {
                 editingCode=true;
             }
             for(char& c:invite) if(c>='a' && c<='z') c-=32;
-            label("Join a friend",x,y+76,19,mint,true);
+            label("Join with an access key",x,y+76,19,mint,true);
             input(y+104,true,"Paste an invite or 10-character code",invite);
             bool join=button(x+395,y+105,177,"Join room",Style::Primary) ||
                       (editingCode && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)));
@@ -1281,7 +1330,10 @@ struct RoomMenu {
                     return;
                 }
                 if(online.plazaGame) {
-                    library::cover(x,y+82);
+                    if(online.flight.active()) {
+                        library::thumbnail(x,y+82,int(online.flight.mode),1.5f);
+                        label(online.flight.name(),x+294,y+127,26,mint,true);
+                    } else library::cover(x,y+82);
                     label(online.running?"In game":"Waiting for the party leader to launch",x,y+246,20,mint);
                     label(TextFormat("Party voice   /   %s",micStatus),x,y+288,18,paper);
                     int left=x;
@@ -1293,7 +1345,7 @@ struct RoomMenu {
                     if(online.running && button(x+294,y+490,278,"Resume game",Style::Primary)) menu=false;
                     return;
                 }
-                label(online.host()?"Share this invite code":"Private room",x,y+101,19,mint);
+                label(online.host()?"Share this access key":"Private room",x,y+101,19,mint);
                 label(online.code.c_str(),x,y+138,38,paper);
                 if(online.canTravel() && button(x+386,y+193,186,"Locations")) maps=true;
                 if(button(x+386,y+134,186,GetTime()<copiedUntil?"Copied!":"Copy invite")) {
@@ -1983,6 +2035,7 @@ static int run(int argc,char** argv) {
     }
     auto leaveRoom=[&](string reason) {
         games.visible=false;
+        room.selectedGame=-1;
         if(online.flight.active()) {
             stream.returnToStart(player);
             cabinet=library::cabinet(stream);
@@ -2245,10 +2298,11 @@ static int run(int argc,char** argv) {
         }
         else if(IsKeyPressed(KEY_ESCAPE)) {
             if(room.pending!=AirMode::None && job.valid()) cancelLoad=true;
-            else if(room.flightMenu) room.flightMenu=false;
+            else if(menu && room.open && room.selectedGame>=0) room.selectedGame=-1;
             else if(room.pending!=AirMode::None && !job.valid()) {
+                room.selectedGame=int(room.pending);
                 room.pending=AirMode::None;
-                room.open=room.libraryOpen=room.flightMenu=true;
+                room.open=room.libraryOpen=true;
             } else if(menu && room.open && !online.busy() && !room.libraryOpen && !soloGame) room.libraryOpen=true;
             else if(!online.busy() || online.running) menu=!menu;
         }
@@ -2283,7 +2337,7 @@ static int run(int argc,char** argv) {
         float dt=min(frameTime,.05f);
         bool playing=!smoke && !menu && !encounter.dead() && !encounter.won() && IsWindowFocused();
         auto& ride=walker.vehicle;
-        bool vehiclesAllowed=online.lobby && online.canStream() && !online.plazaGame;
+        bool vehiclesAllowed=online.lobby && online.canStream() && (!online.plazaGame || online.flight.active());
         auto& flight=online.flight;
         bool airGame=flight.active() && flight.seed && (soloGame || online.running);
         int pilot=online.pilot();
@@ -3059,7 +3113,7 @@ static int run(int argc,char** argv) {
                 const char* activity=nullptr;
                 if(online.proposing()) activity=TextFormat(online.steamParty?"Voice party   /   %d joined    M  Manage":"Your game   /   %d waiting    M  Manage",online.waiting);
                 else for(int i=0;i<4;++i) if(!online.offer(i).empty()) {
-                    activity=TextFormat(online.steamOffer(i)?"P%d offers voice chat    M  Join":"P%d offers zombie survival    M  Join",i+1);
+                    activity=TextFormat("P%d offers %s    M  Join",i+1,online.steamOffer(i)?"voice chat":RoomMenu::title(online.flightOffer(i)));
                     break;
                 }
                 if(activity) {
@@ -3092,7 +3146,7 @@ static int run(int argc,char** argv) {
                     privateVoice?"Private lobby   /   Hold F10 to talk within 25 m":"Party chat   /   Hold F10 to talk while playing":
                 invite?"Invite lobby players to keep talking while playing.":
                 online.proposing()?"Waiting for players to join your party.":"No party. Open the public lobby to invite players.";
-            games.draw(info,invite,create,endParty,online.steamParty && online.plaza,smoke);
+            games.draw(info,invite,create,endParty,online.steamParty && online.plaza,smoke,online.plaza || !online.busy());
             if(create) online.propose(room.server,true);
             if(endParty) online.cancelProposal();
         } else if(menu && soloGame) {
@@ -3137,11 +3191,23 @@ static int run(int argc,char** argv) {
                                    IsKeyPressed(KEY_F2)))
                     picker.open(walker.survivor(),walker.characterFile());
                 if(button(x+(libraryMenu || connectedMenu?456:316),y+14,140,"Sound    [F8]")) toggleSound();
-                if(libraryMenu && !room.flightMenu && (!online.busy() || online.ready) &&
-                   button(x+462,y+429,134,"PC games",Style::Primary)) games.open();
+                if(libraryMenu && room.browser>=0) {
+                    games.provider=room.browser;
+                    games.page=0;
+                    games.detail=-1;
+                    games.open();
+                    room.browser=-1;
+                }
                 if(!libraryMenu && !online.flight.active() && online.connected() && (online.steamParty || (online.lobby && online.ready)) &&
                    button(x+253,y+14,190,"PC games",Style::Primary)) games.open();
-                if(room.pending!=AirMode::None) {
+                if(room.hostSurvival) {
+                    room.hostSurvival=false;
+                    online.leave(encounter);
+                    room.libraryOpen=false;
+                    room.notice.clear();
+                    online.connect(room.server,"");
+                    restart();
+                } else if(room.pending!=AirMode::None) {
                     online.leave(encounter);
                     online.lobby=true;
                     room.open=room.libraryOpen=false;
@@ -3388,8 +3454,8 @@ static int run(int argc,char** argv) {
         }
         if(menuPreview) {
             switch(++frames) {
-                case 1: TakeScreenshot("library.png"); room.flightMenu=true; break;
-                case 2: TakeScreenshot("flight-games.png"); room.flightMenu=false; room.settings.show(room.server); break;
+                case 1: TakeScreenshot("library.png"); room.selectedGame=1; break;
+                case 2: TakeScreenshot("sky-circuit.png"); room.selectedGame=-1; room.settings.show(room.server); break;
                 case 3: TakeScreenshot("server.png"); room.settings.open=room.libraryOpen=false; break;
                 case 4: TakeScreenshot("rooms.png"); room.open=false; break;
                 case 5: TakeScreenshot("locations.png"); room.pending=AirMode::Race; break;
@@ -3450,9 +3516,9 @@ static int run(int argc,char** argv) {
             if(GetTime()>30) throw runtime_error("Library preview timed out");
             if(online.busy() && !online.ready) continue;
             if(++frames==3) { TakeScreenshot("arrival.png"); menu=room.open=room.libraryOpen=true; }
-            if(frames==5) { TakeScreenshot("library.png"); room.flightMenu=true; }
-            if(frames==6) { TakeScreenshot("flight-games.png"); room.flightMenu=false; }
-            if(frames==7) room.solo=true;
+            if(frames==5) { TakeScreenshot("library.png"); room.selectedGame=2; }
+            if(frames==6) { TakeScreenshot("dogfight.png"); room.selectedGame=0; }
+            if(frames==7) { TakeScreenshot("survival-card.png"); room.selectedGame=-1; room.solo=true; }
             if(frames==9) {
                 if(!soloGame || online.lobby) throw runtime_error("Solo game did not launch");
                 TakeScreenshot("survival.png");
