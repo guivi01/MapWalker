@@ -60,8 +60,10 @@ void drawBuilding(const Building& building,bool shadowPass,bool fine,const Photo
 // Frustum bounds for the current render pass in section-local coordinates.
 class ViewBounds {
     Matrix clip;
+    float pixelScale;
 public:
     ViewBounds(Point offset={},float height=0);
     bool visible(Point centre,float y,float halfX,float halfY,float halfZ) const;
+    float pixelsPerMetre(Point centre,float y,float halfX,float halfY,float halfZ) const;
 };
 void drawLand(const World& world,bool shadowPass,const ViewBounds& view,float flightHeight=0);

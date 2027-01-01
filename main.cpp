@@ -151,6 +151,27 @@ void buildLand(World& w) {
                                           {(hi.p-lo.p)*.5f,(hi.y-lo.y)*.5f}});
         first=end;
     }
+    // Include objects extending past the tile (roofs, canopies and banks).
+    // Built once on the loading worker, shared by all three camera passes.
+    Vertex low{},high{};
+    auto include=[&](Point p,float y,float margin) {
+        low.p.x=min(low.p.x,p.x-margin); high.p.x=max(high.p.x,p.x+margin);
+        low.p.z=min(low.p.z,p.z-margin); high.p.z=max(high.p.z,p.z+margin);
+        low.y=min(low.y,y-margin); high.y=max(high.y,y+margin);
+    };
+    for(auto& batch:w.landBatches) {
+        auto c=batch.centre,e=batch.extent;
+        include(c.p-e.p,c.y-e.y,0);
+        include(c.p+e.p,c.y+e.y,0);
+    }
+    for(auto& b:w.blocks) {
+        include(b.lo,b.foundation,2);
+        include(b.hi,b.ground+b.height,2);
+    }
+    for(auto& t:w.trees) include(t.p,w.terrain.at(t.p)+t.height*.5f,t.height*.6f+.22f);
+    for(auto& bank:w.banks) include(bank.p,bank.level,1);
+    w.renderCentre={(low.p+high.p)*.5f,(low.y+high.y)*.5f};
+    w.renderExtent={(high.p-low.p)*.5f,(high.y-low.y)*.5f};
 }
 
 static void ground(const World& w) {
@@ -467,8 +488,10 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
         Point local=p-offset;
         float dy=w.terrain.seaLevelOffset-active.terrain.seaLevelOffset;
         float reach=radius+limit+abs(dy-y)/cameraSlope+(shadowPass?170.f:60.f);
-        if(abs(local.x)>reach || abs(local.z)>reach) continue;
+        if(!flying && (abs(local.x)>reach || abs(local.z)>reach)) continue;
         ViewBounds view(offset,dy);
+        auto c=w.renderCentre,e=w.renderExtent;
+        if(!view.visible(c.p,c.y,e.p.x,e.y,e.p.z)) continue;
         rlPushMatrix();
         rlTranslatef(offset.x,dy,offset.z);
         if(pass==0) drawLand(w,shadowPass,view,flying?walker.vehicle.altitude:0.f);
@@ -477,14 +500,14 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
                 drawTrees(w,local,back,flying?240.f:radius,visible && !eyes && !flying,zoom,view,cameraSlope);
             if(altitude<100) drawBanks(w,local,flying?150.f:radius,view);
             for(auto& b:w.blocks) {
-                if(w.geographic && b.id) {
-                    auto owner=owners.emplace(b.id,&w).first;
-                    if(owner->second!=&w) continue;
-                }
                 Point half=(b.hi-b.lo)*.5f;
                 // Include roof overhangs, foundations and facade trim.
                 float top=b.ground+b.height;
                 if(!view.visible(b.lo+half,(top+b.foundation)*.5f,half.x+2,(top-b.foundation)*.5f+2,half.z+2)) continue;
+                if(w.geographic && b.id) {
+                    auto owner=owners.emplace(b.id,&w).first;
+                    if(owner->second!=&w) continue;
+                }
                 if(shadowPass) {
                     // Camera cutaways never change the physical shadow casters.
                     drawBuilding(b,true,false);
@@ -498,9 +521,10 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
                     drawFootprint(stream,b,offset,w.terrain);
                     continue;
                 }
-                float range=flying?hypotf(length(half-local),altitude):0;
-                if(range>220) drawBuilding(b,false,false,nullptr,true);
-                else drawBuilding(b,false,visible && zoom<85 && range<90,&photos);
+                float range=flying?hypotf(length(b.lo+half-local),altitude):0;
+                float density=view.pixelsPerMetre(b.lo+half,(top+b.foundation)*.5f,half.x, (top-b.foundation)*.5f,half.z);
+                if(range>220 || density<3) drawBuilding(b,false,false,nullptr,true);
+                else drawBuilding(b,false,visible && zoom<85 && range<90 && density>=8,&photos);
             }
         }
         rlPopMatrix();
@@ -1537,7 +1561,8 @@ static int run(int argc,char** argv) {
     bool weatherPreview=preview=="weather" || snowPreview || tracksPreview;
     bool harbourPreview=preview=="harbour";
     bool firstPerson=eyePreview || reloadEyes,captured=false;
-    bool planePreview=preview=="plane";
+    bool edgePreview=preview=="plane-edge";
+    bool planePreview=preview=="plane" || edgePreview;
     bool vehiclePreview=preview=="vehicles" || planePreview;
     float rideZoom=10,orbit=0,walkTilt=0,rideTilt=0;
     float peekYaw=0,peekTilt=0;
@@ -2050,7 +2075,22 @@ static int run(int argc,char** argv) {
         auto& ride=walker.vehicle;
         bool vehiclesAllowed=online.lobby && online.canStream() && !online.plazaGame;
         auto obstacle=online.plaza || !online.busy()?cabinet:optional<Point>{};
-        if(planePreview) {
+        if(edgePreview) {
+            // Hold back downloads for a repeatable outbound and return pass.
+            if(!frames) {
+                ride.kind=Ride::Plane;
+                ride.mounted=true;
+                player=ride.centre={240,0};
+                ride.speed=30;
+                ride.height=ride.altitude=65;
+            }
+            rideZoom=frames==2?31.f:16.f;
+            ride.yaw=frames==3?-PI/2:PI/2;
+            orbit=frames==2?PI:0;
+            constexpr int steps[]={0,10,30,45};
+            for(int i=0;i<steps[frames];i++) ride.fly(stream,player,0,0,0,false,.05f,{});
+            if(stream.contains(player)!=(frames==0 || frames==3)) throw runtime_error("Flight preview crossing failed");
+        } else if(planePreview) {
             if(!airfield) throw runtime_error("No plane on test runway");
             ride=*airfield;
             ride.mounted=true;
@@ -2308,8 +2348,22 @@ static int run(int argc,char** argv) {
                 moved=player-before-shift;
             }
         }
-        stream.update(player,GetTime(),(menu && !online.running) || job.valid() || !online.canStream() || harbourPreview,
-                      online.combatTeammates(),ride.mounted && ride.plane()?optional<Point>{ride.forward()}:nullopt);
+        bool overRegional=ride.mounted && ride.plane() && !stream.contains(player);
+        float datum=stream.active().terrain.seaLevelOffset;
+        stream.update(player,GetTime(),(menu && !online.running) || job.valid() || !online.canStream() || harbourPreview || edgePreview,
+                      online.combatTeammates(),ride.mounted && ride.plane()?optional<Point>{ride.forward()}:nullopt,!smoke);
+        if(overRegional) {
+            // A download can replace the ground and its vertical reference
+            // between frames, even while the controls are paused.
+            float ground=stream.flightHeight(player);
+            ride.height+=datum-stream.active().terrain.seaLevelOffset;
+            ride.altitude=clamp(ride.height-ground,1.f,Vehicle::ceiling);
+            ride.height=ground+ride.altitude;
+            if(stream.contains(player)) {
+                cabinet=library::cabinet(stream);
+                airfield=airportPlane(stream);
+            }
+        }
         photos.update(stream);
         const World& scene=stream.active();
         double lat=scene.latitude-player.z/111320.;
@@ -2529,13 +2583,17 @@ static int run(int argc,char** argv) {
                     }
                 }
                 DrawRectangle(18,87,385,28,ink);
-                const char* info=scene.terrain.available?
+                const char* info=piloting && !stream.contains(player)?
+                    (stream.flightTerrain()?"Regional terrain":"Estimated ground level"):scene.terrain.available?
                     TextFormat("%.1f m   /   Mapzen terrain",scene.terrain.seaLevelOffset+elevation):
                     "Elevation unavailable   /   Flat map";
                 DrawText(info,34,89,16,mint);
                 photos.hud(scene);
             } else DrawText(scene.source.c_str(),34,58,16,paper);
-            if(!stream.status.empty()) {
+            if(piloting && !stream.contains(player)) {
+                DrawRectangle(18,121,385,32,ink);
+                DrawText("Landing needs detailed map data",34,129,16,mint);
+            } else if(!stream.status.empty() && !(piloting && ride.altitude>0 && stream.status=="Loading nearby map...")) {
                 DrawRectangle(18,121,385,32,ink);
                 DrawText(stream.status.c_str(),34,129,16,mint);
             }
@@ -2593,7 +2651,9 @@ static int run(int argc,char** argv) {
             if(piloting) {
                 controls="W/S speed   A/D turn   Up/Down climb/dive   Space brake   F exit";
                 hint=TextFormat("%d km/h    %d m AGL",int(roundf(ride.speed*3.6f)),int(roundf(ride.altitude)));
-                if(!ride.altitude && ride.speed<18)
+                if(!stream.contains(player))
+                    hint=TextFormat("%d km/h    ~%d m AGL",int(roundf(ride.speed*3.6f)),int(roundf(ride.altitude)));
+                else if(!ride.altitude && ride.speed<18)
                     hint=TextFormat("%d km/h   W + Up to lift",int(roundf(ride.speed*3.6f)));
             } else if((stand && stand->nearby(player) && !ride.mounted) || (ride.plane() && ride.nearby(player)))
                 hint="[F] Board light plane";

@@ -180,6 +180,8 @@ void drawTrees(const World& world,Point focus,Point back,float radius,bool cutaw
         float along=d.x*back.x+d.z*back.z;
         float ground=world.terrain.at(tree.p);
         if(!view.visible(tree.p,ground+.5f*h,.53f*h,.6f*h+.22f,.53f*h)) continue;
+        float pixels=h*view.pixelsPerMetre(tree.p,ground+.5f*h,.53f*h,.6f*h+.22f,.53f*h);
+        if(pixels<1) continue;
         Vector3 foot{tree.p.x,ground-.22f,tree.p.z};
         float lateral=d.x*back.z-d.z*back.x;
         float vertical=(focusHeight+1.3f+cameraSlope*along-ground-.64f*h)/hypotf(1,cameraSlope);
@@ -193,14 +195,22 @@ void drawTrees(const World& world,Point focus,Point back,float radius,bool cutaw
                      obscures?.96f:h*(isPalm?.79f:.64f)+.22f,7,{100,75,51,255});
         if(obscures) continue;
         unsigned seed=tree.seed;
-        if(tree.conifer) {
+        if(tree.conifer && pixels>=24) {
             pine(tree,ground,world.foliage);
             continue;
         }
         Color green=greens[seed%6];
         if(world.foliage) green=ColorLerp(green,GetColor((world.foliage<<8)|255),.48f);
-        auto crown=zoom>95 || dist>110*110 ? foliage<5,3> : foliage<8,5>;
-        if(fan) { fanPalm(tree,ground,zoom<65 && dist<80*80); continue; }
+        if(pixels<24) {
+            if(tree.conifer)
+                DrawCylinder({foot.x,ground+.15f*h,foot.z},0,.24f*h,.85f*h,6,green);
+            else
+                foliage<5,3>({foot.x,ground+h*(isPalm?.81f:.65f),foot.z},
+                             h*(narrow?.12f:isPalm?.32f:.39f),h*(isPalm?.17f:.35f),green,seed);
+            continue;
+        }
+        auto crown=zoom>95 || dist>110*110 || pixels<60 ? foliage<5,3> : foliage<8,5>;
+        if(fan) { fanPalm(tree,ground,zoom<65 && dist<80*80 && pixels>=60); continue; }
         if(isPalm) { palm(tree,ground,green); continue; }
         if(narrow) {
             for(int layer=0;layer<4;layer++) {

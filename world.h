@@ -125,6 +125,7 @@ struct World {
     Terrain terrain;
     std::vector<Face> land;
     std::vector<LandBatch> landBatches;
+    Vertex renderCentre{},renderExtent{};
     std::size_t baseCount=0;
     Point spawn;
     int surveyedBuildings=0;

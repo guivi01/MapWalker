@@ -116,12 +116,19 @@ vec3 regionalLand(vec3 n) {
     vec2 p=world.xz+origin.xz;
     float relief=noise(p*.0013)+.45*noise(p*.004)+.19*noise(p*.014);
     vec2 plots=mat2(.92,.39,-.39,.92)*p*vec2(.006,.009)+relief*.38;
-    float fields=hash(floor(plots));
+    // Filter field borders over a screen pixel to avoid shimmering in motion.
+    vec2 pixel=max(fwidth(plots),vec2(.0001));
+    vec2 cell=floor(plots+.5);
+    vec2 blend=smoothstep(-.5*pixel,.5*pixel,plots-cell);
+    float fields=mix(mix(hash(cell-1.),hash(cell-vec2(0,1)),blend.x),
+                     mix(hash(cell-vec2(1,0)),hash(cell),blend.x),blend.y);
+    fields=mix(fields,.5,smoothstep(.5,1.,max(pixel.x,pixel.y)));
     vec3 meadow=mix(vec3(.35,.47,.24),vec3(.68,.62,.37),fields);
     vec3 forest=mix(vec3(.14,.30,.21),vec3(.25,.41,.26),noise(p*.026)+.5);
     vec3 land=mix(meadow,forest,smoothstep(.02,.29,relief));
     float rock=smoothstep(.12,.55,1.-n.y);
-    return mix(land,vec3(.55,.51,.46),rock)*(1.+.12*noise(p*.06));
+    float detail=1.-smoothstep(.3,1.,length(fwidth(p))*.06);
+    return mix(land,vec3(.55,.51,.46),rock)*(1.+.12*detail*noise(p*.06));
 }
 vec3 material(vec3 n) {
     if(finish==24) return regionalLand(n);
@@ -768,14 +775,17 @@ void Daylight::endScene() {
 }
 
 ViewBounds::ViewBounds(Point offset,float height) {
-    clip=MatrixMultiply(rlGetMatrixModelview(),rlGetMatrixProjection());
+    Matrix projection=rlGetMatrixProjection();
+    pixelScale=.5f*GetRenderHeight()*fabsf(projection.m5);
+    clip=MatrixMultiply(rlGetMatrixModelview(),projection);
     clip.m12+=clip.m0*offset.x+clip.m4*height+clip.m8*offset.z;
     clip.m13+=clip.m1*offset.x+clip.m5*height+clip.m9*offset.z;
+    clip.m14+=clip.m2*offset.x+clip.m6*height+clip.m10*offset.z;
     clip.m15+=clip.m3*offset.x+clip.m7*height+clip.m11*offset.z;
 }
 
 bool ViewBounds::visible(Point p,float y,float xh,float yh,float zh) const {
-    // Test the box against w +/- x and w +/- y before the perspective divide.
+    // Test all six clip planes before the perspective divide.
     auto plane=[&](float a,float b,float c,float d) {
         return a*p.x+b*y+c*p.z+d+fabsf(a)*xh+fabsf(b)*yh+fabsf(c)*zh>=-.0001f;
     };
@@ -783,7 +793,15 @@ bool ViewBounds::visible(Point p,float y,float xh,float yh,float zh) const {
         return plane(clip.m3+a,clip.m7+b,clip.m11+c,clip.m15+d) &&
                plane(clip.m3-a,clip.m7-b,clip.m11-c,clip.m15-d);
     };
-    return inside(clip.m0,clip.m4,clip.m8,clip.m12) && inside(clip.m1,clip.m5,clip.m9,clip.m13);
+    return inside(clip.m0,clip.m4,clip.m8,clip.m12) && inside(clip.m1,clip.m5,clip.m9,clip.m13)
+        && inside(clip.m2,clip.m6,clip.m10,clip.m14);
+}
+
+float ViewBounds::pixelsPerMetre(Point p,float y,float xh,float yh,float zh) const {
+    // Use the nearest part of the box so a long facade stays detailed up close.
+    float depth=clip.m3*p.x+clip.m7*y+clip.m11*p.z+clip.m15
+               -fabsf(clip.m3)*xh-fabsf(clip.m7)*yh-fabsf(clip.m11)*zh;
+    return pixelScale/std::max(.001f,depth);
 }
 
 // Draw a low-resolution height field outside the detailed tiles. Its vertices
@@ -794,22 +812,18 @@ void drawFlightTerrain(const MapStream& map,Point player) {
     static_assert(step*side==2*limit);
     auto region=map.flightTerrain();
     float datum=map.active().terrain.seaLevelOffset;
-    Point origin=map.origin();
     ViewBounds view;
-    auto sample=[&](Point p) {
-        if(std::abs(p.x)<=751 && std::abs(p.z)<=751) {
-            // Snap shared corners to the high resolution grid on either side.
-            for(float dx:{-.1f,.1f}) for(float dz:{-.1f,.1f}) {
-                Point q=p+Point{dx,dz};
-                if(map.contains(q)) return map.height(q);
-            }
+    // Adjacent sections share vertices. Cache them for this pass only so
+    // newly arrived detail and rebases always get fresh seam heights.
+    constexpr int width=(2*radius+1)*side+1;
+    float heights[width][width];
+    bool sampled[width][width]{};
+    auto sample=[&](int x,int z,Point p) {
+        if(!sampled[z][x]) {
+            heights[z][x]=map.flightNode(p);
+            sampled[z][x]=true;
         }
-        if(!region) return 0.f;
-        Point relative=p+origin-region->centre;
-        constexpr int n=FlightTerrain::cells;
-        int x=std::clamp(n/2+int(roundf(relative.x/step)),0,n);
-        int z=std::clamp(n/2+int(roundf(relative.z/step)),0,n);
-        return std::max(0.f,region->metres[z*(n+1)+x])-datum;
+        return heights[z][x];
     };
     auto emit=[&](Vertex a,Vertex b,Vertex c) {
         bool sea=region && a.y+datum<=0 && b.y+datum<=0 && c.y+datum<=0;
@@ -819,12 +833,13 @@ void drawFlightTerrain(const MapStream& map,Point player) {
     for(int z=-radius;z<=radius;z++) for(int x=-radius;x<=radius;x++) {
         Point centre{2*limit*x,2*limit*z};
         if(map.contains(centre) || hypotf(centre.x-player.x,centre.z-player.z)>7000) continue;
-        float h=sample(centre);
+        int col=(x+radius)*side,row=(z+radius)*side;
+        float h=sample(col+side/2,row+side/2,centre);
         if(!view.visible(centre,h,limit,1500,limit)) continue;
         Vertex nodes[side+1][side+1];
         for(int j=0;j<=side;j++) for(int i=0;i<=side;i++) {
             Point p=centre+Point{i*step-limit,j*step-limit};
-            nodes[j][i]={p,sample(p)};
+            nodes[j][i]={p,sample(col+i,row+j,p)};
         }
         bool west=map.contains(centre-Point{500,0}),east=map.contains(centre+Point{500,0});
         bool north=map.contains(centre-Point{0,500}),south=map.contains(centre+Point{0,500});
@@ -846,7 +861,7 @@ void drawFlightTerrain(const MapStream& map,Point player) {
                     if(k>=2) first=15-first;
                     for(float t=first;t<step;t+=Terrain::step) {
                         Point p=ring[k].p+delta*(t/step);
-                        Vertex next{p,sample(p)};
+                        Vertex next{p,map.flightNode(p)};
                         emit(mid,prev,next);
                         prev=next;
                     }

@@ -26,6 +26,7 @@ void MapStream::reset(World first) {
     nextRegion=0;
     startTile={};
     current={};
+    ahead.reset();
     teamSections.clear();
     lat=first.latitude; lon=first.longitude; scale=first.scale;
     loaded.emplace(current,move(first));
@@ -41,6 +42,31 @@ Point MapStream::offset(Section key) const {
 Section MapStream::locate(Point p) const {
     return {current.first+int(floor((p.x+limit)/span)),
             current.second+int(floor((p.z+limit)/span))};
+}
+
+float MapStream::flightNode(Point p) const {
+    // Match the detailed grid on shared edges, including diagonal neighbours.
+    if(abs(p.x)<=1251 && abs(p.z)<=1251)
+        for(float dx:{-.1f,.1f}) for(float dz:{-.1f,.1f}) {
+            Point q=p+Point{dx,dz};
+            if(contains(q)) return height(q);
+        }
+    if(!region) return 0;
+    Point relative=p+origin()-region->centre;
+    constexpr int n=FlightTerrain::cells;
+    int x=clamp(n/2+int(roundf(relative.x/FlightTerrain::step)),0,n);
+    int z=clamp(n/2+int(roundf(relative.z/FlightTerrain::step)),0,n);
+    return max(0.f,region->metres[z*(n+1)+x])-active().terrain.seaLevelOffset;
+}
+
+float MapStream::flightHeight(Point p) const {
+    if(contains(p)) return height(p);
+    constexpr float step=FlightTerrain::step;
+    Point a{floorf(p.x/step)*step,floorf(p.z/step)*step};
+    Point t=(p-a)*(1.f/step);
+    // Use the same diagonal as the regional terrain triangles.
+    return flightNode(a)*(1-max(t.x,t.z))+flightNode(a+Point{step,step})*min(t.x,t.z)
+        +flightNode(a+(t.x>t.z?Point{step,0}:Point{0,step}))*abs(t.x-t.z);
 }
 
 float MapStream::height(Point p) const {
@@ -137,12 +163,14 @@ bool MapStream::clearPath(Point from,Point to,float treeClearance) const {
 }
 
 bool MapStream::retain(Section key) const {
+    if(ahead && key==*ahead) return true;
     if(adjacent(current,key)) return true;
     for(auto centre:teamSections) if(adjacent(centre,key)) return true;
     return false;
 }
 
 void MapStream::returnToStart(Point& player) {
+    ahead.reset();
     current={};
     trim();
     player=active().spawn;
@@ -165,7 +193,8 @@ void MapStream::trim() {
         if(!retain(it->first)) it=loaded.erase(it); else ++it;
     for(auto it=retry.begin();it!=retry.end();)
         if(!retain(it->first)) it=retry.erase(it); else ++it;
-    if(task.valid() && !retain(pending)) stop();
+    // A stale detail request must not cancel the independent horizon download.
+    if(task.valid() && !retain(pending)) *cancel=true;
 }
 
 void MapStream::advance(Point& p,Point movement) {
@@ -181,11 +210,19 @@ void MapStream::advance(Point& p,Point movement) {
     }
 }
 
-void MapStream::recenter(Point& p) {
+void MapStream::recenter(Point& p,bool airborne) {
     auto key=locate(p);
-    if(key!=current && loaded.count(key)) {
+    if(key!=current && (airborne || loaded.count(key))) {
+        if(!loaded.count(key)) {
+            flightFrame.geographic=active().geographic;
+            flightFrame.terrain.seaLevelOffset=active().terrain.seaLevelOffset;
+            flightFrame.scale=scale;
+            flightFrame.latitude=lat-key.second*span/111320.;
+            flightFrame.longitude=lon+key.first*span/(111320.*scale);
+        }
         p=p-offset(key);
         current=key;
+        ahead.reset();
         trim();
     }
 }
@@ -211,14 +248,15 @@ void MapStream::updateRegion(bool flying,double now,bool paused) {
 }
 
 void MapStream::update(Point player,double now,bool paused,const vector<Point>& teammates,
-                       optional<Point> flightDirection) {
+                       optional<Point> flightDirection,bool preload) {
     updateRegion(flightDirection.has_value(),now,paused);
     status.clear();
     // The survival host needs collision data near each teammate, even when
     // that section no longer borders the host's own rendering window.
     vector<Section> centres;
     for(Point p:teammates) centres.push_back(locate(p));
-    if(centres!=teamSections) {
+    if(centres!=teamSections || (ahead && !flightDirection)) {
+        if(!flightDirection) ahead.reset();
         teamSections=move(centres);
         trim();
     }
@@ -239,20 +277,22 @@ void MapStream::update(Point player,double now,bool paused,const vector<Point>& 
     }
     if(paused) return;
 
-    // Load only approached edges, including the shared corner. Prioritise
-    // the closest unfinished section and keep at most one request in flight.
+    // Warm the local window without competing with approaching players.
+    // Teammates and targeted checks only need the edges they approach.
     float best=1e6f;
+    bool urgent=false;
     Section target{};
-    auto consider=[&](Point p,Section centre) {
+    auto consider=[&](Point p,Section centre,bool localPlayer) {
         Point local=p-offset(centre);
         for(int x=-1;x<=1;x++) for(int z=-1;z<=1;z++) {
             Section key{centre.first+x,centre.second+z};
             if(loaded.count(key)) continue;
             float dx=x?limit-x*local.x:0,dz=z?limit-z*local.z:0;
-            bool flight=flightDirection && centre==current;
-            if(!flight && max(dx,dz)>200) continue;
+            bool flight=flightDirection && localPlayer;
+            bool nearEdge=max(dx,dz)<=200;
+            if(!nearEdge && !(localPlayer && (preload || flight))) continue;
             if(auto it=retry.find(key);it!=retry.end() && now<it->second.until) {
-                status="Section unavailable. Retrying in "+to_string(int(ceil(it->second.until-now)))+" s";
+                if(nearEdge) status="Section unavailable. Retrying in "+to_string(int(ceil(it->second.until-now)))+" s";
                 continue;
             }
             float distance=(x || z)?hypotf(dx,dz):-1.f;
@@ -262,14 +302,38 @@ void MapStream::update(Point player,double now,bool paused,const vector<Point>& 
                 float along=(flightDirection->x*x*dx+flightDirection->z*z*dz)/distance;
                 distance*=1-.75f*along;
             }
-            if(distance<best) { best=distance; target=key; }
+            if(!nearEdge && !flight) distance+=500;
+            if(distance<best) { best=distance; target=key; urgent=nearEdge; }
         }
     };
-    consider(player,current);
-    for(size_t i=0;i<teammates.size();++i) consider(teammates[i],teamSections[i]);
+    consider(player,current,true);
+    for(size_t i=0;i<teammates.size();++i) consider(teammates[i],teamSections[i],false);
+    if(flightDirection && preload && !task.valid() && now>=nextRequest) {
+        // Trace the heading just past the outer edge of the 3 x 3 window.
+        // Keep at most one extra section, even when circling an airport.
+        Point f=*flightDirection;
+        auto exitDistance=[](float p,float d) {
+            return abs(d)<.0001f?1e9f:(copysignf(3*limit,d)-p)/d;
+        };
+        float t=min(exitDistance(player.x,f.x),exitDistance(player.z,f.z));
+        if(t<1e9f) {
+            Section next=locate(player+f*(t+1));
+            Section edge=locate(player+f*(t-1));
+            if(loaded.count(edge) && !loaded.count(next) && best>t*.25f &&
+               (!retry.count(next) || now>=retry.at(next).until)) {
+                ahead=next;
+                trim();
+                if(!loaded.count(next)) {
+                    best=t*.25f;
+                    target=next;
+                    urgent=false;
+                }
+            }
+        }
+    }
     if(best==1e6f) return;
     if(task.valid() || now<nextRequest) {
-        if(status.empty()) status="Loading nearby map...";
+        if(urgent && status.empty()) status="Loading nearby map...";
         return;
     }
     pending=target;
@@ -294,7 +358,7 @@ void MapStream::update(Point player,double now,bool paused,const vector<Point>& 
         return loadSection(latitude,longitude,factor,borders,*token);
     });
     nextRequest=now+(offline?0.:1.);
-    status="Loading nearby map...";
+    if(urgent) status="Loading nearby map...";
 }
 
 namespace {
@@ -362,6 +426,25 @@ void testStream() {
     if(!stream.contains({1500,0})) throw runtime_error("Missing distant teammate section");
     settle(stream,{},15);
     if(stream.sections().size()!=1) throw runtime_error("Departed teammate section retained");
+
+    auto warm=[&](Point player,optional<Point> heading={}) {
+        stream.update(player,20,false,{},heading,true);
+        while(stream.busy()) {
+            this_thread::sleep_for(chrono::milliseconds(2));
+            stream.update(player,20,true,{},heading,true);
+        }
+    };
+    for(int i=0;i<8;i++) warm({});
+    if(stream.sections().size()!=9 || !stream.status.empty()) throw runtime_error("Startup window incomplete");
+    warm({},Point{1,0});
+    if(stream.sections().size()!=10 || !stream.contains({1000,0})) throw runtime_error("Missing flight lookahead");
+    p={251,0};
+    stream.recenter(p);
+    if(!stream.contains({500,0}) || stream.sections().size()>9) throw runtime_error("Lost prefetched neighbour");
+    warm(p,Point{1,0});
+    if(stream.sections().size()>10) throw runtime_error("Flight window grew beyond limit");
+    warm(p);
+    if(stream.sections().size()>9) throw runtime_error("Flight window retained after landing");
 }
 
 void checkStream(double lat,double lon) {

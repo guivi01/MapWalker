@@ -16,10 +16,13 @@ struct FightTarget {
 
 class MapStream {
     std::map<Section,World> loaded;
+    // Coordinate frame only. Never counted as loaded for collision or radar.
+    World flightFrame;
     // Keep the starting tile available for an immediate offline respawn,
     // outside the set used for rendering and collision while far away.
     std::map<Section,World>::node_type startTile;
     Section current{}, pending{};
+    std::optional<Section> ahead;
     std::vector<Section> teamSections;
     double lat=0,lon=0,scale=1;
     std::future<World> task;
@@ -41,13 +44,18 @@ public:
     void stop();
     void reset(World first);
     void update(Point player,double now,bool paused=false,const std::vector<Point>& teammates={},
-                std::optional<Point> flightDirection={});
+                std::optional<Point> flightDirection={},bool preload=false);
     const FlightTerrain* flightTerrain() const { return region?&*region:nullptr; }
     void advance(Point& player,Point movement);
-    void recenter(Point& player);
+    void recenter(Point& player,bool airborne=false);
+    float flightNode(Point p) const;
+    float flightHeight(Point p) const;
     void returnToStart(Point& player);
     std::optional<float> waterLevel(Point p) const;
-    const World& active() const { return loaded.at(current); }
+    const World& active() const {
+        auto it=loaded.find(current);
+        return it==loaded.end()?flightFrame:it->second;
+    }
     const auto& sections() const { return loaded; }
     bool contains(Point p) const { return loaded.count(locate(p))!=0; }
     Point offset(Section key) const;

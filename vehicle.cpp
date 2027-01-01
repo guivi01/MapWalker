@@ -153,14 +153,12 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
     float angle=remainderf(yaw+rate*dt,2*PI);
     Point q=p+heading(angle)*(speed*dt);
     spin=remainderf(spin+dt*(6+abs(speed)*1.5f),2*PI);
-    // Hold at an unloaded boundary. Keep airspeed for the next section.
+    // Only ground operations require detailed coverage under both wings.
+    bool mapped=true;
     for(float x:{-6.f,6.f}) for(float z:{-6.f,6.f})
-        if(!map.contains(q+Point{x,z})) {
-            if(!flying) speed=0;
-            else yaw=angle;
-            return;
-        }
-    float floor=map.height(q);
+        if(!map.contains(q+Point{x,z})) mapped=false;
+    if(!mapped && !flying) { speed=0; return; }
+    float floor=map.flightHeight(q);
     float climb=elevator*(elevator>0?8.f:6.f);
     if(speed<18) climb=flying?-3.f:0;
     float above=flying?height+dt*climb-floor:max(0.f,dt*climb);
@@ -171,7 +169,7 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
         *this={};
         return;
     }
-    if(above<=0 && fits(map,q,angle,cabinet)) {
+    if(mapped && above<=0 && fits(map,q,angle,cabinet)) {
         yaw=angle;
         p=q;
         map.recenter(p);
@@ -182,7 +180,7 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
 
     // Assisted flight keeps the wings clear of roofs and trees and prevents
     // touchdown on obstructed ground. Terrain datum changes at seams.
-    float clearance=above<=0?1.f:0.f;
+    float clearance=!mapped || above<=0?1.f:0.f;
     if(cabinet && norm(*cabinet-q)<6) clearance=3;
     for(auto& [key,w]:map.sections()) {
         Point local=q-map.offset(key);
@@ -197,9 +195,9 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
     altitude=min(ceiling,max(clearance,above));
     yaw=angle;
     p=q;
-    map.recenter(p);
+    map.recenter(p,true);
     centre=p;
-    height=map.height(p)+altitude;
+    height=map.flightHeight(p)+altitude;
     pitch=approach(pitch,-atan2f(climb,speed)*.65f,dt*.7f);
     bank=approach(bank,-turn*min(.55f,altitude*.12f),dt*1.3f);
 }
@@ -460,8 +458,18 @@ void testVehicles() {
         v.speed=30;
         v.yaw=PI/2;
         p={243,0};
+        for(int i=0;i<8;i++) v.fly(field,p,0,0,0,false,.05f,{});
+        check(field.origin().x==500 && !field.contains(p) && !field.canEnter(p));
+        check(abs(p.x+245)<.01f && v.speed==30 && v.altitude==60);
+        v.yaw=-PI/2;
+        for(int i=0;i<8;i++) v.fly(field,p,0,0,0,false,.05f,{});
+        check(field.origin().x==0 && abs(p.x-243)<.01f && v.altitude==60);
+        v.yaw=PI/2;
+        v.altitude=v.height=0;
         v.fly(field,p,0,0,0,false,.05f,{});
-        check(p.x==243 && v.speed==30);
+        check(p.x==243 && v.speed==0);
+        v.altitude=v.height=60;
+        v.speed=30;
         field.update(p,1);
         while(field.busy()) {
             this_thread::sleep_for(chrono::milliseconds(2));
@@ -472,6 +480,19 @@ void testVehicles() {
         v.yaw=-PI/2;
         for(int i=0;i<8;i++) v.fly(field,p,0,0,0,false,.05f,{});
         check(field.origin().x==0 && abs(p.x-243)<.01f && v.altitude==60);
+        // Outrun several downloads, descend and let detail catch up in place.
+        v.yaw=PI/2;
+        for(int i=0;i<800;i++) v.fly(field,p,0,0,i<400?0:-1,false,.05f,{});
+        check(field.origin().x==1500 && !field.contains(p) && v.mounted && v.altitude>0);
+        check(abs(field.origin().x+p.x-1443)<.01f);
+        field.update(p,2,false,{},v.forward());
+        while(field.busy()) {
+            this_thread::sleep_for(chrono::milliseconds(2));
+            field.update(p,2,true,{},v.forward());
+        }
+        check(field.contains(p) && field.sections().size()==1);
+        field.returnToStart(p);
+        check(airportPlane(field).has_value());
         World lake;
         lake.spawn={40,12};
         Area water;

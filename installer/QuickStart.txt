@@ -37,9 +37,9 @@ to exit. Touching water returns you to the lobby map starting point.
 Drag with the middle mouse button to orbit and tilt the camera. Use the
 radar + and - buttons to zoom. Hold Left Alt in first person to click.
 
-Walk towards a map edge to load the next section automatically in public
-or private social lobbies, local exploration and solo play. If the next
-section is unavailable, MapWalker retries while you stay nearby.
+Nearby sections load in the background as soon as play starts. In flight, the game
+also prepares one extra section ahead. Keep flying while details load. A ~ before
+the altitude means it is estimated. Taxiing and landing need detailed coverage.
 
 Press L in a public lobby or M in a private social lobby. Choose Locations
 to travel without leaving the room. Other players stay where they are.
@@ -122,7 +122,7 @@ Use a trusted relay and share the invite privately. A match supports
 four players with shared health, weapons
 and spare ammo. Each player loads their own guns. New map sections load as you walk,
 even when the team splits up. Joining mid-match places you near the host.
-All players need matching 1.9.15 clients.
+All players need matching 1.9.16 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map
