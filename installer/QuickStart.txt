@@ -26,8 +26,10 @@ after playing on Battle.net or if Steam does not report the game closing.
 
 In a lobby, press 1 for the hatchback or 2 for the trail bike on open
 ground. Use W/S to drive or reverse, A/D to steer and Space to brake.
-Stop and press F to park. Press F nearby to get back in. V changes the
-driving view. Other players can see you driving. Parking is local.
+Stop and press F to park. Press F nearby to get back in. Press V to switch
+between first person and your previous outside view in the car or on the
+bike. Hold Q/E or drag with the middle mouse button to look around.
+Release to face forward. Use the wheel to zoom outside. Other players can see you driving. Parking is local.
 
 At a mapped airport, stand by the cabin and press F to board a plane.
 Press V to switch between the cockpit and your previous outside view.
@@ -127,7 +129,7 @@ Use a trusted relay and share the invite privately. A match supports
 four players with shared health, weapons
 and spare ammo. Each player loads their own guns. New map sections load as you walk,
 even when the team splits up. Joining mid-match places you near the host.
-All players need matching 1.9.20 clients.
+All players need matching 1.9.21 clients.
 The menu does not pause the match. The host leaving closes the room.
 
 Real locations need internet access on first use. Searches and map

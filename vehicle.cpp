@@ -480,9 +480,10 @@ void trail(const Vehicle& v) {
 }
 
 namespace {
-Camera3D pilotSeat(float yaw,float tilt) {
-    Vector3 eye{0,1.77f,.14f};
-    float a=tilt-.14f;
+Camera3D vehicleSeat(const Vehicle& v,float yaw,float tilt) {
+    Vector3 eye=v.plane()?Vector3{0,1.77f,.14f}:
+                v.car()?Vector3{.29f,1.245f,-.17f}:Vector3{0,1.56f,-.24f};
+    float a=tilt-(v.plane()?.14f:v.car()?.15f:.18f);
     Vector3 forward{sinf(yaw)*cosf(a),sinf(a),cosf(yaw)*cosf(a)};
     return {eye,Vector3Add(eye,forward),{0,1,0},68,CAMERA_PERSPECTIVE};
 }
@@ -513,7 +514,7 @@ void dial(int x,float value,float limit,const char* units,bool estimated=false) 
 }
 
 Camera3D Cockpit::camera(const Vehicle& v) const {
-    Camera3D cam=pilotSeat(yaw,tilt);
+    Camera3D cam=vehicleSeat(v,yaw,tilt);
     Quaternion q=attitude(v);
     auto rotate=[&](Vector3 p){ return Vector3RotateByQuaternion(p,q); };
     Vector3 forward=rotate(Vector3Subtract(cam.target,cam.position));
@@ -527,11 +528,26 @@ Camera3D Cockpit::camera(const Vehicle& v) const {
 }
 
 void Cockpit::instruments(const Vehicle& v,bool estimated) {
-    if(!panel.id) {
-        panel=LoadRenderTexture(1440,400);
+    int width=v.plane()?1440:480;
+    if(panel.texture.width!=width) {
+        close();
+        panel=LoadRenderTexture(width,v.plane()?400:180);
         SetTextureFilter(panel.texture,TEXTURE_FILTER_BILINEAR);
     }
     BeginTextureMode(panel);
+    if(!v.plane()) {
+        ClearBackground({9,21,27,255});
+        Color accent=v.braking?Color{255,109,71,255}:Color{80,235,202,255};
+        float speed=abs(v.speed);
+        for(int i=0;i<22;i++) DrawRectangle(22+i*20,16,15,14,
+            i* (v.car()?21.f:15.f)<speed*22?accent:charcoal);
+        DrawText(v.speed<0?"R":"D",32,70,62,accent);
+        auto digits=TextFormat("%.0f",speed*3.6f);
+        DrawText(digits,286-MeasureText(digits,112),44,112,RAYWHITE);
+        DrawText("KM/H",313,90,42,chrome);
+        EndTextureMode();
+        return;
+    }
     ClearBackground({44,54,64,255});
     for(int x:{50,1390}) {
         for(int y:{45,350}) {
@@ -564,9 +580,98 @@ void Cockpit::instruments(const Vehicle& v,bool estimated) {
     EndTextureMode();
 }
 
+namespace {
+void displayPanel(Texture2D display,float x,float y,float z,float w,float h) {
+    rlSetTexture(display.id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(255,255,255,255);
+    rlTexCoord2f(0,1); rlVertex3f(x+w,y+h,z);
+    rlTexCoord2f(0,0); rlVertex3f(x+w,y-h,z);
+    rlTexCoord2f(1,0); rlVertex3f(x-w,y-h,z);
+    rlTexCoord2f(1,1); rlVertex3f(x-w,y+h,z);
+    rlEnd();
+    rlSetTexture(0);
+}
+
+void driverView(const Vehicle& v,Texture2D display) {
+    constexpr Color paint{26,146,159,255},trim{15,97,115,255};
+    shell({.86f,.84f,.78f,1.86f,.15f},{.95f,.81f,.75f,1.05f,.11f},paint);
+    box(0,1.45f,0,1.4f,.065f,.82f,charcoal);
+    rod({-.68f,1.426f,.4f},{.68f,1.426f,.4f},.032f,rubber);
+    for(float s:{-1.f,1.f}) {
+        rod({s*.802f,.94f,.94f},{s*.679f,1.45f,.32f},.049f,charcoal);
+        rod({s*.784f,.94f,.91f},{s*.661f,1.45f,.29f},.025f,rubber);
+        box(s*.79f,.73f,0,.11f,.45f,1.92f,rubber);
+        box(s*.738f,.91f,0,.016f,.015f,1.86f,paint);
+        box(s*.91f,.99f,.69f,.22f,.105f,.14f,trim);
+        box(s*.91f,.99f,.615f,.16f,.07f,.012f,chrome);
+        rod({s*.57f,.947f,1.095f},{s*.50f,.871f,1.81f},.009f,trim,6);
+    }
+    box(0,.74f,.72f,1.56f,.49f,.52f,charcoal);
+    box(0,.968f,.72f,1.56f,.06f,.56f,rubber);
+    box(0,.872f,.451f,1.54f,.018f,.025f,paint);
+    for(int i=0;i<5;i++) box(-.16f,.923f-i*.018f,.44f,.32f,.011f,.03f,rubber);
+    box(.29f,1.014f,.571f,.30f,.123f,.12f,rubber);
+    displayPanel(display,.29f,1.021f,.51f,.127f,.048f);
+    // Steering wheel and centre mark rotate with the front wheels.
+    rlPushMatrix();
+    rlTranslatef(.29f,.825f,.29f);
+    rlRotatef(18,1,0,0);
+    rlRotatef(-110*v.turn,0,0,1);
+    for(int i=0;i<40;i++) {
+        rod({0,.176f,0},{.0275f,.174f,0},.018f,i==0 || i==39?paint:rubber);
+        rlRotatef(9,0,0,1);
+    }
+    box(0,0,0,.348f,.052f,.032f,charcoal);
+    box(0,-.095f,0,.05f,.155f,.028f,charcoal);
+    rod({0,0,-.035f},{0,0,.04f},.076f,rubber,24);
+    rod({0,0,-.037f},{0,0,-.036f},.033f,chrome,16);
+    rod({0,0,-.039f},{0,0,-.038f},.027f,trim,16);
+    rlPopMatrix();
+}
+
+void riderView(const Vehicle& v,Texture2D display) {
+    rlPushMatrix();
+    rlTranslatef(0,1.18f,.46f);
+    rlRotatef(v.turn*.42f*RAD2DEG,0,1,0);
+    rod({-.24f,0,0},{.24f,0,0},.018f,chrome);
+    for(float s:{-1.f,1.f}) {
+        rod({s*.095f,-.28f,-.05f},{s*.24f,0,0},.019f,chrome);
+        rod({s*.24f,0,0},{s*.385f,0,-.06f},.026f,rubber);
+        box(s*.215f,0,0,.065f,.073f,.062f,charcoal);
+        box(s*.215f,.02f,-.034f,.036f,.018f,.014f,red);
+        rod({s*.23f,.018f,.02f},{s*.29f,.02f,.07f},.009f,charcoal);
+        rod({s*.29f,.02f,.07f},{s*.393f,.01f,.022f},.008f,chrome);
+        rod({s*.08f,-.07f,0},{s*.08f,.015f,0},.024f,rubber);
+        // The rider grips the bars throughout the steering travel.
+        Vector3 wrist{s*.333f,-.02f,-.105f};
+        rod({s*.405f,-.17f,-.34f},wrist,.048f,rubber);
+        rod({s*.339f,-.035f,-.13f},wrist,.052f,charcoal);
+        rod(wrist,{s*.31f,.018f,-.032f},.047f,rubber);
+        for(int i=0;i<4;i++) {
+            float x=s*(.277f+i*.022f);
+            rod({x,.044f,-.051f},{x,.032f,.006f-i*.009f},.013f,charcoal);
+        }
+    }
+    rlTranslatef(0,.042f,.04f);
+    rlRotatef(25,1,0,0);
+    box(0,0,0,.197f,.089f,.05f,rubber);
+    box(0,.046f,0,.192f,.008f,.05f,red);
+    displayPanel(display,0,0,-.026f,.087f,.033f);
+    rlPopMatrix();
+    DrawSphereEx({0,.816f,.195f},.174f,12,20,chrome);
+}
+}
+
 void Cockpit::draw(const Vehicle& v) const {
     // Keep close surfaces in aircraft coordinates to avoid jitter far from the map origin.
-    BeginMode3D(pilotSeat(yaw,tilt));
+    BeginMode3D(vehicleSeat(v,yaw,tilt));
+    if(!v.plane()) {
+        if(v.car()) driverView(v,panel.texture);
+        else riderView(v,panel.texture);
+        EndMode3D();
+        return;
+    }
     lightPlane(v,true);
     box(0,1.37f,.88f,1.26f,.37f,.15f,rubber);
     box(0,1.56f,.88f,1.3f,.04f,.22f,charcoal);
@@ -579,18 +684,7 @@ void Cockpit::draw(const Vehicle& v) const {
     // Leave room for the fixed-size radar on narrow windows.
     float clearance=GetScreenWidth()*.5f-208;
     float shift=clamp(clearance*1.05f/GetScreenHeight()-.43f,-.08f,0.f);
-    rlPushMatrix();
-    rlTranslatef(-shift,0,0);
-    rlSetTexture(panel.texture.id);
-    rlBegin(RL_QUADS);
-    rlColor4ub(255,255,255,255);
-    rlTexCoord2f(0,1); rlVertex3f(.535f,1.54f,.8f);
-    rlTexCoord2f(0,0); rlVertex3f(.535f,1.243f,.8f);
-    rlTexCoord2f(1,0); rlVertex3f(-.535f,1.243f,.8f);
-    rlTexCoord2f(1,1); rlVertex3f(-.535f,1.54f,.8f);
-    rlEnd();
-    rlSetTexture(0);
-    rlPopMatrix();
+    displayPanel(panel.texture,-shift,1.3915f,.8f,.535f,.1485f);
     EndMode3D();
 }
 
@@ -620,6 +714,7 @@ void testVehicles() {
         Cockpit seat;
         seat.tilt=.14f;
         Vehicle aircraft;
+        aircraft.kind=Ride::Plane;
         aircraft.altitude=aircraft.height=100;
         aircraft.yaw=PI/2;
         auto cam=seat.camera(aircraft);
@@ -796,6 +891,12 @@ void testVehicles() {
         Point p{};
         Vehicle v;
         check(v.mount(type,map,p,{0,1},{}));
+        Cockpit seat;
+        auto cam=seat.camera(v);
+        check(abs(cam.position.y-v.height-(v.car()?1.245f:1.56f))<.001f);
+        check(cam.target.z>cam.position.z+95);
+        seat.yaw=PI/3;
+        check(seat.camera(v).target.x>cam.position.x+80);
         for(int i=0;i<40;i++) v.drive(map,p,1,0,false,.025f,{});
         check(p.z>1 && v.speed>3 && !v.park(map,p,{}));
         v.drive(map,p,1,1,false,.05f,{});

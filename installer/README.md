@@ -15,7 +15,7 @@ in the local package cache. Pass `-Packages` for a non-default cache.
 From the repository root, run the following for the next release.
 
 ```powershell
-./installer/Build.ps1 -Version 1.9.20
+./installer/Build.ps1 -Version 1.9.21
 ```
 
 Increase the three-part version in `version.h` for each release. Keep the UpgradeCode
