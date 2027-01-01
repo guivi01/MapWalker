@@ -1237,7 +1237,8 @@ void Encounter::radar(const MapStream& map,Camera camera,Point player,Point faci
     int x=GetScreenWidth()-107,y=GetScreenHeight()-176;
     float range=float(radarRanges[radarZoom]);
     Point back{camera.position.x-camera.target.x,camera.position.z-camera.target.z};
-    back=back*(1/distance(back));
+    float span=distance(back);
+    back=span>.0001f?back*(1/span):facing*(-1);
     auto rotate=[&](Point d,float scale) {
         return Vector2{x+(back.z*d.x-back.x*d.z)*scale,y+(back.x*d.x+back.z*d.z)*scale};
     };

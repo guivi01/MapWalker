@@ -477,7 +477,7 @@ static float drawRadius(float zoom) {
     return .5f*zoom*hypotf(float(GetScreenWidth())/GetScreenHeight(),hypotf(1,1/slopeFor(zoom)));
 }
 
-static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,const PhotoLayer& photos,const Vehicle* stand,float zoom,float cameraSlope,bool shadowPass,bool reflection=false,const FirstPersonView* eyes=nullptr) {
+static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,const PhotoLayer& photos,const Vehicle* stand,float zoom,float cameraSlope,bool shadowPass,bool reflection=false,const FirstPersonView* eyes=nullptr,bool cockpit=false) {
     bool visible=!shadowPass && !reflection;
     float y=stream.height(p);
     bool flying=walker.vehicle.plane() && walker.vehicle.mounted;
@@ -567,7 +567,7 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
         parked.beginDraw();
         rlPopMatrix();
     }
-    walker.draw(shadowPass,false,visible && eyes?&eyes->hands:nullptr);
+    if(!cockpit) walker.draw(shadowPass,false,visible && eyes?&eyes->hands:nullptr);
 }
 
 using menuui::button;
@@ -1442,13 +1442,14 @@ static int run(int argc,char** argv) {
     bool check=checkPhotos || waterCheck || checkLight || (argc==2 && string(argv[1])=="--check-layers");
     SetConfigFlags(FLAG_MSAA_4X_HINT|FLAG_WINDOW_RESIZABLE|((smoke || check)?FLAG_WINDOW_HIDDEN:0));
     bool creatorPreview=smoke && argc==3 && string(argv[2])=="creator";
+    bool smallCockpit=smoke && argc==3 && string(argv[2])=="cockpit-small";
     bool smallMenus=creatorPreview || (smoke && argc==3 && string(argv[2])=="menus-small");
     bool battlePreview=smoke && argc==3 && string(argv[2])=="battlenet";
     bool steamPreview=battlePreview || (smoke && argc==3 && string(argv[2])=="steam");
     bool cancelPreview=smoke && argc==5 && string(argv[2])=="cancel-location";
     bool locationPreview=cancelPreview || (smoke && argc==5 && string(argv[2])=="location");
     bool menuPreview=smallMenus || (smoke && argc==3 && string(argv[2])=="menus");
-    InitWindow(smallMenus?800:1280,smallMenus?600:800,"MapWalker " MAPWALKER_VERSION);
+    InitWindow((smallMenus || smallCockpit)?800:1280,(smallMenus || smallCockpit)?600:800,"MapWalker " MAPWALKER_VERSION);
     if(!IsWindowReady()) return 1;
     if(check) {
         int result=checkPhotos?checkFacades():waterCheck?checkWater():checkLight?checkLighting():checkLayers();
@@ -1579,7 +1580,9 @@ static int run(int argc,char** argv) {
     bool pitchPreview=preview=="pitch";
     bool rollPreview=preview=="roll";
     bool groundPreview=preview=="region-ground";
-    bool planePreview=preview=="plane" || edgePreview || regionPreview || pitchPreview || rollPreview;
+    Cockpit cockpit;
+    bool cockpitPreview=smallCockpit || preview=="cockpit";
+    bool planePreview=cockpitPreview || preview=="plane" || edgePreview || regionPreview || pitchPreview || rollPreview;
     bool vehiclePreview=preview=="vehicles" || planePreview;
     float rideZoom=10,orbit=0,walkTilt=0,rideTilt=0;
     optional<float> chaseYaw;
@@ -1731,7 +1734,7 @@ static int run(int argc,char** argv) {
         matches=searchPlaces(field);
     }
     optional<FlightTerrain> previewTerrain;
-    if(regionPreview || groundPreview) {
+    if(regionPreview || groundPreview || cockpitPreview) {
         // Repeatable ridges and a coast across every level of the terrain mesh.
         auto& grid=previewTerrain.emplace();
         for(int z=0;z<=grid.cells;z++) for(int x=0;x<=grid.cells;x++) {
@@ -2162,6 +2165,14 @@ static int run(int argc,char** argv) {
                 ride.pitch=0;
                 encounter.zoomRadar(3);
             }
+            if(cockpitPreview) {
+                cockpit.active=false;
+                orbit=0;
+                ride.speed=frames?45.f:0.f;
+                ride.height=ride.altitude=frames*130.f;
+                ride.pitch=frames==2?.095f:0;
+                ride.roll=frames==2?.48f:frames==3?PI:0;
+            }
             if(regionPreview) {
                 ride.pitch=0;
                 ride.height=ride.altitude=frames==3?4800.f:frames*1200.f+50;
@@ -2218,11 +2229,15 @@ static int run(int argc,char** argv) {
             }
         }
         if(!wasMounted && ride.mounted) rideTilt=0;
-        if(playing && ride.mounted && IsKeyPressed(KEY_V)) {
+        if(!ride.mounted || !ride.plane() || !wasMounted) cockpit.active=false;
+        bool switchView=(playing && IsKeyPressed(KEY_V)) || cockpitPreview;
+        if(switchView && ride.mounted && ride.plane()) {
+            cockpit.active=!cockpit.active;
+        } else if(switchView && ride.mounted) {
             rideTilt=0;
-            rideZoom=ride.plane()?(rideZoom>22?16.f:31.f):rideZoom>14?(ride.car()?10.f:7.f):23.f;
+            rideZoom=rideZoom>14?(ride.car()?10.f:7.f):23.f;
             orbit=0;
-        } else if(playing && IsKeyPressed(KEY_V)) {
+        } else if(switchView) {
             firstPerson=!firstPerson;
             if(firstPerson) mouse.face(walker.facing());
         }
@@ -2236,6 +2251,10 @@ static int run(int argc,char** argv) {
             if(capture) DisableCursor();
             else EnableCursor();
             captured=capture;
+        } else if(drag && dragging && cockpit.active) {
+            Vector2 delta=GetMouseDelta();
+            cockpit.yaw-=delta.x*.004f;
+            cockpit.tilt-=delta.y*.004f;
         } else if(drag && dragging) {
             float& angle=ride.mounted?orbit:peek?peekYaw:yaw;
             float& tilt=ride.mounted?rideTilt:peek?peekTilt:walkTilt;
@@ -2244,7 +2263,15 @@ static int run(int argc,char** argv) {
         } else if(captured && !drag && !dragging) mouse.turn(GetMouseDelta());
         dragging=drag;
         float cameraTilt=ride.mounted?rideTilt:peek?peekTilt:walkTilt;
-        if(playing && ride.mounted) {
+        if(cockpit.active && playing) {
+            int turn=IsKeyDown(KEY_Q)-IsKeyDown(KEY_E);
+            cockpit.yaw=clamp(cockpit.yaw+turn*dt*1.8f,-1.35f,1.35f);
+            cockpit.tilt=clamp(cockpit.tilt,-.38f,.38f);
+            if(!drag && !turn) {
+                cockpit.yaw*=expf(-12*dt);
+                cockpit.tilt*=expf(-12*dt);
+            }
+        } else if(playing && ride.mounted) {
             orbit+=(IsKeyDown(KEY_E)-IsKeyDown(KEY_Q))*dt*1.8f;
             rideZoom=clamp(rideZoom*powf(.88f,GetMouseWheelMove()),ride.plane()?10.f:ride.car()?4.5f:3.f,36.f);
         } else if(!menu && !eyesActive && !ride.mounted) {
@@ -2492,6 +2519,8 @@ static int run(int argc,char** argv) {
         lighting.origin={offset.x,scene.terrain.seaLevelOffset,offset.z};
         const Vehicle* stand=vehiclesAllowed && airfield && !ride.plane()?&*airfield:nullptr;
         bool piloting=ride.mounted && ride.plane();
+        if(!piloting) cockpit.active=false;
+        if(!cockpit.active) cockpit.yaw=cockpit.tilt=0;
         float elevation=piloting?ride.height:stream.height(player);
         float slopeX=stream.height(player+Point{.5f,0})-stream.height(player-Point{.5f,0});
         float slopeZ=stream.height(player+Point{0,.5f})-stream.height(player-Point{0,.5f});
@@ -2542,7 +2571,8 @@ static int run(int argc,char** argv) {
         if(online.voiceAvailable()) streams=online.audio(microphone);
         if(!smoke) voice.play(sound,listen,streams,online.distances(player));
         Camera3D cam=eyes?eyes->camera:streetCamera(scene,player,back,sceneZoom,elevation,cameraTilt);
-        if(piloting) {
+        if(cockpit.active) cam=cockpit.camera(ride);
+        else if(piloting) {
             float angle=clamp(flightAngle(ride.altitude)+cameraTilt,
                               -min(.85f,ride.altitude/45),1.46f);
             float distance=rideZoom*.9f;
@@ -2565,6 +2595,7 @@ static int run(int argc,char** argv) {
             cam={{5*sinf(angle),2.6f,-3.65f+5*cosf(angle)},{0,1.28f,-3.65f},{0,1,0},1.92f,CAMERA_ORTHOGRAPHIC};
         }
         int width=GetScreenWidth(),height=GetScreenHeight();
+        if(cockpit.active) cockpit.instruments(ride,!stream.contains(player));
         BeginDrawing();
         SkyLight sky=report.sunrise>=0?report.sky(gameClock.minuteOfDay()):gameClock.sky();
         if(smoke && !levelPreview) sky={previewAngle,1.24f,1,0};
@@ -2576,7 +2607,10 @@ static int run(int argc,char** argv) {
         if(lit) {
             lighting.setSky(sky);
             lighting.updateTracks(tracks,player+offset);
-            lighting.setWeather(air,cam,windTravel,horizon,snowpack,piloting?ride.altitude:-1.f);
+            // Cloud height follows the aircraft even when the pilot looks straight up.
+            Camera3D weatherView=cam;
+            if(cockpit.active) weatherView.target.y=ride.height+2;
+            lighting.setWeather(air,weatherView,windTravel,horizon,snowpack,piloting?ride.altitude:-1.f);
             lighting.beginShadow(player,sceneZoom,sky.angle,elevation,sky.slope);
             render(stream,player,back,walker,encounter,photos,stand,sceneZoom,viewSlope,true,false,eyes);
             lighting.endShadow();
@@ -2599,13 +2633,13 @@ static int run(int argc,char** argv) {
             }
         }
         ClearBackground(horizon);
-        if(lit && (weatherPreview || !report.label.empty())) lighting.drawSky(cam);
+        if(lit && (cockpit.active || weatherPreview || !report.label.empty())) lighting.drawSky(cam);
         double nearClip=rlGetCullDistanceNear(),farClip=rlGetCullDistanceFar();
         bool longView=piloting || (eyes && stream.flightTerrain());
-        if(longView) rlSetClipPlanes(piloting?max(1.f,rideZoom*.25f):.1f,45000);
+        if(longView) rlSetClipPlanes(piloting && !cockpit.active?max(1.f,rideZoom*.25f):.1f,45000);
         BeginMode3D(cam);
         if(lit) lighting.beginScene(benchmark?3.f:float(GetTime()));
-        render(stream,player,back,walker,encounter,photos,stand,sceneZoom,viewSlope,false,false,eyes);
+        render(stream,player,back,walker,encounter,photos,stand,sceneZoom,viewSlope,false,false,eyes,cockpit.active);
         if(lit) lighting.endScene();
         encounter.drawShots(stream,cam);
         bool inLibraryWorld=online.lobby && (online.plaza || !online.busy());
@@ -2620,6 +2654,7 @@ static int run(int argc,char** argv) {
         }
         drawPrecipitation(cam,localAir,lighting.origin,windTravel,weatherPreview?3.f:float(GetTime()),sky.daylight);
         EndMode3D();
+        if(cockpit.active) cockpit.draw(ride);
         if(longView) rlSetClipPlanes(nearClip,farClip);
         if(weatherPreview) {
             EndDrawing();
@@ -2730,8 +2765,8 @@ static int run(int argc,char** argv) {
                 ride.speed<0?"R ":"",int(roundf(abs(ride.speed)*3.6f))):
                 ride.nearby(player)?"[F] Get in     1 Car    2 Bike":"[1] Hatchback     [2] Trail bike";
             if(piloting) {
-                controls=ride.altitude>0?"W/S speed   A/D turn   Up/Down pitch   Left/Right roll":
-                                         "W/S speed   A/D turn   Up/Down pitch   Space brake   F exit";
+                controls=ride.altitude>0?"W/S speed   A/D turn   Arrows pitch/roll   V view":
+                                         "W/S speed  A/D turn  Up/Down pitch  Space brake  F exit  V view";
                 hint=TextFormat("%d km/h    %d m AGL",int(roundf(ride.speed*3.6f)),int(roundf(ride.altitude)));
                 if(!stream.contains(player))
                     hint=TextFormat("%d km/h    ~%d m AGL",int(roundf(ride.speed*3.6f)),int(roundf(ride.altitude)));
@@ -3279,6 +3314,7 @@ static int run(int argc,char** argv) {
     games.clearArt();
     picker.unload();
     photos.reset();
+    cockpit.close();
     lighting.close();
     menuui::unload();
     CloseWindow();

@@ -1,5 +1,6 @@
 #pragma once
 #include "world.h"
+#include <raylib.h>
 
 class MapStream;
 enum class Ride { Foot, Hatchback, Trail, Plane };
@@ -27,6 +28,16 @@ struct Vehicle {
     void drive(MapStream& map,Point& p,float throttle,float steering,bool brake,float dt,std::optional<Point> cabinet);
     void ground(const MapStream& map,Point p);
     void beginDraw() const;
+};
+
+struct Cockpit {
+    bool active=false;
+    float yaw=0,tilt=0;
+    RenderTexture2D panel{};
+    Camera3D camera(const Vehicle& plane) const;
+    void instruments(const Vehicle& plane,bool estimated);
+    void draw(const Vehicle& plane) const;
+    void close();
 };
 
 std::optional<Vehicle> airportPlane(const MapStream& map);

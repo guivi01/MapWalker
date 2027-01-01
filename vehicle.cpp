@@ -346,12 +346,16 @@ void shell(Ring bottom,Ring top,Color paint) {
     rlTexCoord2f(0,0);
     rlEnd();
 }
-void lightPlane(const Vehicle& v) {
+void lightPlane(const Vehicle& v,bool inside=false) {
     constexpr Color white{243,241,224,255},blue{26,78,133,255},gold{245,163,36,255};
     // Cockpit, engine cowling and tapered tail boom.
-    shell({.68f,.47f,-1.2f,2.15f,.21f},{1.32f,.66f,-1.45f,2.33f,.21f},white);
-    shell({1.32f,.66f,-1.45f,2.33f,.21f},{1.43f,.63f,-1.43f,2.28f,.2f},blue);
-    shell({1.43f,.63f,-1.43f,1.26f,.16f},{2.07f,.56f,-.88f,.71f,.13f},glass);
+    if(inside) {
+        shell({1.32f,.66f,.86f,2.33f,.21f},{1.43f,.63f,.86f,2.28f,.2f},blue);
+    } else {
+        shell({.68f,.47f,-1.2f,2.15f,.21f},{1.32f,.66f,-1.45f,2.33f,.21f},white);
+        shell({1.32f,.66f,-1.45f,2.33f,.21f},{1.43f,.63f,-1.43f,2.28f,.2f},blue);
+        shell({1.43f,.63f,-1.43f,1.26f,.16f},{2.07f,.56f,-.88f,.71f,.13f},glass);
+    }
     DrawCylinderEx({0,1.18f,-.84f},{0,1.49f,-5.3f},.64f,.14f,16,white);
     box(0,1.48f,-4.83f,3.85f,.105f,.82f,white);
     rlPushMatrix();
@@ -382,8 +386,10 @@ void lightPlane(const Vehicle& v) {
     rlPushMatrix();
     rlTranslatef(0,1.13f,2.43f);
     rlRotatef(v.spin*RAD2DEG,0,0,1);
-    box(0,0,0,.12f,1.98f,.06f,rubber);
-    for(float y:{-.91f,.91f}) box(0,y,0,.13f,.11f,.07f,gold);
+    if(!inside) {
+        box(0,0,0,.12f,1.98f,.06f,rubber);
+        for(float y:{-.91f,.91f}) box(0,y,0,.13f,.11f,.07f,gold);
+    }
     DrawCylinderEx({0,0,-.14f},{0,0,.29f},.21f,.03f,16,blue);
     rlPopMatrix();
 }
@@ -473,6 +479,126 @@ void trail(const Vehicle& v) {
 }
 }
 
+namespace {
+Camera3D pilotSeat(float yaw,float tilt) {
+    Vector3 eye{0,1.77f,.14f};
+    float a=tilt-.14f;
+    Vector3 forward{sinf(yaw)*cosf(a),sinf(a),cosf(yaw)*cosf(a)};
+    return {eye,Vector3Add(eye,forward),{0,1,0},68,CAMERA_PERSPECTIVE};
+}
+
+Quaternion attitude(const Vehicle& v) {
+    return QuaternionMultiply(QuaternionFromAxisAngle({0,1,0},v.yaw),
+           QuaternionMultiply(QuaternionFromAxisAngle({1,0,0},v.pitch),
+                              QuaternionFromAxisAngle({0,0,1},v.roll+v.bank-v.lean)));
+}
+
+void dial(int x,float value,float limit,const char* units,bool estimated=false) {
+    constexpr Color amber{255,186,61,255};
+    DrawCircle(x,198,175,BLACK);
+    DrawCircle(x,198,165,rubber);
+    auto mark=[&](float fraction,float radius) {
+        float angle=(fraction*260-220)*DEG2RAD;
+        return Vector2{x+radius*cosf(angle),198+radius*sinf(angle)};
+    };
+    for(int i=0;i<=40;i++)
+        DrawLineEx(mark(i/40.f,155),mark(i/40.f,i%5?143:128),i%5?3.f:6.f,chrome);
+    DrawLineEx(mark(value/limit,-16),mark(value/limit,144),8,amber);
+    DrawCircle(x,198,13,chrome);
+    auto number=TextFormat(estimated?"~%.0f":"%.0f",value);
+    DrawRectangle(x-95,222,190,70,BLACK);
+    DrawText(number,x-MeasureText(number,60)/2,226,60,RAYWHITE);
+    DrawText(units,x-MeasureText(units,32)/2,302,32,chrome);
+}
+}
+
+Camera3D Cockpit::camera(const Vehicle& v) const {
+    Camera3D cam=pilotSeat(yaw,tilt);
+    Quaternion q=attitude(v);
+    auto rotate=[&](Vector3 p){ return Vector3RotateByQuaternion(p,q); };
+    Vector3 forward=rotate(Vector3Subtract(cam.target,cam.position));
+    // Match the airborne pivot in Vehicle::beginDraw, including inverted flight.
+    float pivot=v.altitude>0?1.35f:0.f;
+    cam.position.y-=pivot;
+    cam.position=Vector3Add({v.centre.x,v.height+pivot,v.centre.z},rotate(cam.position));
+    cam.target=Vector3Add(cam.position,Vector3Scale(forward,100.f));
+    cam.up=rotate(cam.up);
+    return cam;
+}
+
+void Cockpit::instruments(const Vehicle& v,bool estimated) {
+    if(!panel.id) {
+        panel=LoadRenderTexture(1440,400);
+        SetTextureFilter(panel.texture,TEXTURE_FILTER_BILINEAR);
+    }
+    BeginTextureMode(panel);
+    ClearBackground({44,54,64,255});
+    for(int x:{50,1390}) {
+        for(int y:{45,350}) {
+            DrawCircle(x,y,12,chrome);
+            DrawLine(x-6,y-6,x+6,y+6,BLACK);
+        }
+        for(int i=0;i<7;i++) DrawRectangle(x-38,114+i*24,76,12,rubber);
+    }
+    dial(330,v.speed*3.6f,240,"KM/H");
+    dial(1110,v.altitude,Vehicle::ceiling,"M AGL",estimated);
+    // Project world up into the aircraft frame to keep the horizon continuous through loops.
+    Vector3 up=Vector3RotateByQuaternion({0,1,0},QuaternionInvert(attitude(v)));
+    DrawCircle(720,198,180,BLACK);
+    rlPushMatrix();
+    rlTranslatef(720,198,0);
+    rlRotatef(-atan2f(up.x,up.y)*RAD2DEG,0,0,1);
+    float horizon=clamp(up.z*330,-164.f,164.f);
+    DrawCircle(0,0,165,{69,152,203,255});
+    constexpr Color earth{156,93,53,255};
+    float angle=acosf(horizon/165)*RAD2DEG;
+    DrawCircleSector({0,0},165,90-angle,90+angle,64,earth);
+    float half=sqrtf(165*165-horizon*horizon);
+    Vector2 a{-half,horizon},b{half,horizon};
+    if(horizon<0) DrawTriangle({0,0},b,a,earth);
+    else DrawTriangle({0,0},a,b,{69,152,203,255});
+    DrawLineEx(a,b,5,WHITE);
+    rlPopMatrix();
+    for(int sign:{-1,1}) DrawRectangle(720+sign*80-50,192,100,12,GOLD);
+    DrawCircle(720,198,10,GOLD);
+    EndTextureMode();
+}
+
+void Cockpit::draw(const Vehicle& v) const {
+    // Keep close surfaces in aircraft coordinates to avoid jitter far from the map origin.
+    BeginMode3D(pilotSeat(yaw,tilt));
+    lightPlane(v,true);
+    box(0,1.37f,.88f,1.26f,.37f,.15f,rubber);
+    box(0,1.56f,.88f,1.3f,.04f,.22f,charcoal);
+    rod({-.65f,1.55f,.77f},{.65f,1.55f,.77f},.02f,rubber);
+    for(float s:{-1.f,1.f}) {
+        rod({s*.60f,1.4f,1.08f},{s*.52f,2.08f,.56f},.041f,rubber);
+        box(s*.615f,1.42f,.25f,.08f,.12f,1.6f,rubber);
+    }
+    box(0,2.04f,.39f,1.15f,.04f,.56f,charcoal);
+    // Leave room for the fixed-size radar on narrow windows.
+    float clearance=GetScreenWidth()*.5f-208;
+    float shift=clamp(clearance*1.05f/GetScreenHeight()-.43f,-.08f,0.f);
+    rlPushMatrix();
+    rlTranslatef(-shift,0,0);
+    rlSetTexture(panel.texture.id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(255,255,255,255);
+    rlTexCoord2f(0,1); rlVertex3f(.535f,1.54f,.8f);
+    rlTexCoord2f(0,0); rlVertex3f(.535f,1.243f,.8f);
+    rlTexCoord2f(1,0); rlVertex3f(-.535f,1.243f,.8f);
+    rlTexCoord2f(1,1); rlVertex3f(-.535f,1.54f,.8f);
+    rlEnd();
+    rlSetTexture(0);
+    rlPopMatrix();
+    EndMode3D();
+}
+
+void Cockpit::close() {
+    if(panel.id) UnloadRenderTexture(panel);
+    panel={};
+}
+
 void Vehicle::beginDraw() const {
     rlPushMatrix();
     rlTranslatef(centre.x,height,centre.z);
@@ -491,6 +617,19 @@ void Vehicle::beginDraw() const {
 void testVehicles() {
     {
         auto check=[](bool ok){ if(!ok) throw runtime_error("Airport flight regression"); };
+        Cockpit seat;
+        seat.tilt=.14f;
+        Vehicle aircraft;
+        aircraft.altitude=aircraft.height=100;
+        aircraft.yaw=PI/2;
+        auto cam=seat.camera(aircraft);
+        check(cam.target.x>99 && abs(cam.position.y-101.77f)<.001f);
+        aircraft.roll=PI;
+        cam=seat.camera(aircraft);
+        check(cam.up.y<-.999f && abs(cam.position.y-100.93f)<.001f);
+        aircraft.pitch=-PI/2;
+        cam=seat.camera(aircraft);
+        check(cam.target.y-cam.position.y>99 && abs(cam.up.x)>.999f);
         World strip;
         strip.roads.push_back({{{0,-250},{0,250}},30,Finish::Asphalt,true});
         MapStream field(move(strip));
