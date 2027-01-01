@@ -77,9 +77,7 @@ float seam(float d,float size,float pixel) {
     return 1.-smoothstep(size-pixel,size+pixel,d);
 }
 // Metre-scale patterns. Filter the smallest grains as the camera pulls back.
-vec3 landscape(vec3 n) {
-    vec2 p=world.xz+origin.xz;
-    float pixel=length(fwidth(p));
+vec3 detailedLandscape(vec3 n,vec2 p,float pixel) {
     float fine=1.-smoothstep(.035,.15,pixel);
     float broad=noise(p*.31), medium=noise(p*2.9);
     float grains=noise(p*18.)*fine;
@@ -112,6 +110,14 @@ vec3 landscape(vec3 n) {
     }
     return tint;
 }
+vec3 landscape(vec3 n) {
+    vec2 p=world.xz+origin.xz;
+    float pixel=length(fwidth(p));
+    float detail=1.-smoothstep(32.,50.,length(world-observer.xyz));
+    vec3 base=finish==14?tint*vec3(.82,.76,.74):finish==12?vec3(.37,.49,.22):tint*.96;
+    if(detail<=0.) return base;
+    return mix(base,detailedLandscape(n,p,pixel),detail);
+}
 vec3 regionalLand(vec3 n) {
     vec2 p=world.xz+origin.xz;
     float relief=noise(p*.0013)+.45*noise(p*.004)+.19*noise(p*.014);
@@ -126,12 +132,26 @@ vec3 regionalLand(vec3 n) {
     vec3 meadow=mix(vec3(.35,.47,.24),vec3(.68,.62,.37),fields);
     vec3 forest=mix(vec3(.14,.30,.21),vec3(.25,.41,.26),noise(p*.026)+.5);
     vec3 land=mix(meadow,forest,smoothstep(.02,.29,relief));
-    float rock=smoothstep(.12,.55,1.-n.y);
+    // Broad environmental cues from the elevation model. The patterned
+    // vegetation is illustrative, not surveyed land cover.
+    float height=world.y+origin.y;
+    float rock=max(smoothstep(.06,.40,1.-n.y),smoothstep(1700.,3100.,height));
     float detail=1.-smoothstep(.3,1.,length(fwidth(p))*.06);
-    return mix(land,vec3(.55,.51,.46),rock)*(1.+.12*detail*noise(p*.06));
+    vec3 ground=mix(land,vec3(.55,.51,.46),rock);
+    return ground*(1.+.12*detail*noise(p*.06));
 }
 vec3 material(vec3 n) {
     if(finish==24) return regionalLand(n);
+    if(finish==25) {
+        // Suggest window rows on distant walls without modelling each pane.
+        if(abs(n.y)>.01) return tint;
+        vec3 p=world+origin;
+        vec2 uv=vec2(dot(p.xz,vec2(n.z,-n.x))/3.,p.y/3.2);
+        vec2 pixel=max(fwidth(uv),vec2(.001));
+        vec2 pane=1.-smoothstep(vec2(.21)-pixel*.5,vec2(.21)+pixel*.5,abs(fract(uv)-.5));
+        float glass=mix(pane.x*pane.y,.18,smoothstep(.25,.85,max(pixel.x,pixel.y)));
+        return mix(tint,vec3(.17,.27,.38),glass*.83);
+    }
     if(flight.x>0. && finish==13 && facadeUV.y<-.5 && facadeUV.y>-1.5)
         return mix(landscape(n),regionalLand(n),smoothstep(100.,600.,length(world-observer.xyz)));
     if(finish==32) {
@@ -251,6 +271,9 @@ float visibility(vec3 n,float facing) {
 }
 vec3 waterSurface(float light) {
     vec2 p=world.xz+origin.xz;
+    float distant=finish==23?smoothstep(750.,1500.,length(world-observer.xyz)):0.;
+    vec3 farSea=vec3(.13,.31,.43)*(.71+light*.43);
+    if(distant>=1.) return farSea;
     float t=elapsed;
     float fade=1.-smoothstep(.08,.36,length(fwidth(p)));
     float curl=noise(p*.69+t*.12);
@@ -282,7 +305,7 @@ vec3 waterSurface(float light) {
     }
     vec3 water=mix(body,reflection,.34+fresnel*.53);
     float glint=pow(max(dot(normal,normalize(sun+toEye)),0.),115.);
-    return water*(.71+light*.43+.048*wave.x)+vec3(1.,.93,.73)*glint*light*.85;
+    return mix(water*(.71+light*.43+.048*wave.x)+vec3(1.,.93,.73)*glint*light*.85,farSea,distant);
 }
 void main() {
     vec3 n=normalize(cross(dFdx(world),dFdy(world)));
@@ -361,8 +384,9 @@ void main() {
             lit=mix(lit,cloud,mask);
             mist*=1.-.84*mask;
         }
-        mist=mix(mist,1.,smoothstep(4200.,6500.,length(ray.xz)));
     }
+    if(flight.x>0. || finish==24 || finish==23)
+        mist=mix(mist,1.,smoothstep(19000.,34000.,length(world.xz-observer.xz)));
     finalColor=vec4(mix(lit,hazeColor,mist),1.);
 }
 )glsl";
@@ -412,7 +436,7 @@ void main() {
 }
 )glsl";
 
-void triangle(const Face& f,bool shadowPass,bool land=false) {
+void triangle(const Face& f,bool shadowPass,bool land=false,bool distant=false) {
     if(!shadowPass) {
         // Use a constant plane basis. Derivatives of large world positions
         // can rotate tiny mortar joints as the player walks.
@@ -421,7 +445,7 @@ void triangle(const Face& f,bool shadowPass,bool land=false) {
         };
         auto n=Vector3CrossProduct(edge(f.b),edge(f.c));
         rlNormal3f(n.x,n.y,n.z);
-        rlTexCoord2f(float(f.finish),land?-1.f:-2.f);
+        rlTexCoord2f(distant?25.f:float(f.finish),land?-1.f:-2.f);
         rlColor4ub((f.rgb>>16)&255,(f.rgb>>8)&255,f.rgb&255,255);
     }
     rlVertex3f(f.a.p.x,f.a.y,f.a.p.z);
@@ -477,7 +501,7 @@ void drawBuilding(const Building& b,bool shadowPass,bool fine,const PhotoLayer* 
         return;
     }
     rlBegin(RL_TRIANGLES);
-    for(auto& face:b.shell) triangle(face,shadowPass);
+    for(auto& face:b.shell) triangle(face,shadowPass,false,shellOnly);
     if(!shadowPass && !shellOnly) {
         for(auto& face:b.details) triangle(face,false);
         if(fine) for(auto& face:b.trim) triangle(face,false);
@@ -807,42 +831,65 @@ float ViewBounds::pixelsPerMetre(Point p,float y,float xh,float yh,float zh) con
 // Draw a low-resolution height field outside the detailed tiles. Its vertices
 // stay fixed in map space, including when the active section changes.
 void drawFlightTerrain(const MapStream& map,Point player) {
-    constexpr float step=FlightTerrain::step;
-    constexpr int side=4, radius=14;
-    static_assert(step*side==2*limit);
     auto region=map.flightTerrain();
     float datum=map.active().terrain.seaLevelOffset;
     ViewBounds view;
-    // Adjacent sections share vertices. Cache them for this pass only so
-    // newly arrived detail and rebases always get fresh seam heights.
-    constexpr int width=(2*radius+1)*side+1;
-    float heights[width][width];
-    bool sampled[width][width]{};
-    auto sample=[&](int x,int z,Point p) {
-        if(!sampled[z][x]) {
-            heights[z][x]=map.flightNode(p);
-            sampled[z][x]=true;
-        }
-        return heights[z][x];
+    // Split only nearby patches. With this distance rule, neighbouring
+    // patches differ by at most one level, even across root boundaries.
+    auto distanceSquared=[&](Point centre,float half) {
+        Point d=centre-player;
+        float x=std::max(0.f,std::abs(d.x)-half),z=std::max(0.f,std::abs(d.z)-half);
+        return x*x+z*z;
     };
-    auto emit=[&](Vertex a,Vertex b,Vertex c) {
-        bool sea=region && a.y+datum<=0 && b.y+datum<=0 && c.y+datum<=0;
+    auto split=[&](Point centre,float half) {
+        return half>limit && distanceSquared(centre,half)<25*half*half;
+    };
+    auto surface=[](Vertex a,Vertex b,Vertex c,bool sea) {
         triangle({a,b,c,sea?0x307c98u:0x799253u,sea?Finish::Sea:Finish::Regional},false,true);
     };
-    rlBegin(RL_TRIANGLES);
-    for(int z=-radius;z<=radius;z++) for(int x=-radius;x<=radius;x++) {
-        Point centre{2*limit*x,2*limit*z};
-        if(map.contains(centre) || hypotf(centre.x-player.x,centre.z-player.z)>7000) continue;
-        int col=(x+radius)*side,row=(z+radius)*side;
-        float h=sample(col+side/2,row+side/2,centre);
-        if(!view.visible(centre,h,limit,1500,limit)) continue;
+    auto emit=[&](Vertex a,Vertex b,Vertex c) {
+        if(!region) return surface(a,b,c,false);
+        bool wetA=a.y+datum<=0,wetB=b.y+datum<=0,wetC=c.y+datum<=0;
+        if(wetA==wetB && wetB==wetC) return surface(a,b,c,wetA);
+        // Split only mixed triangles at sea level. Rotate the lone wet
+        // (or dry) corner to the front without changing the winding.
+        if(wetA==wetB) { std::swap(a,c); std::swap(b,c); }
+        else if(wetA==wetC) { std::swap(a,b); std::swap(b,c); }
+        bool sea=a.y+datum<=0;
+        auto shore=[&](Vertex v) {
+            Vertex water=sea?a:v,land=sea?v:a;
+            float depth=std::max(1.f,-map.flightNode(water.p,true)-datum);
+            float t=depth/(depth+land.y+datum);
+            return Vertex{water.p+(land.p-water.p)*t,-datum};
+        };
+        Vertex ab=shore(b),ac=shore(c);
+        surface(a,ab,ac,sea);
+        surface(ab,b,c,!sea);
+        surface(ab,c,ac,!sea);
+    };
+    auto detailed=[&](Point centre) {
+        return std::abs(centre.x)<=1000 && std::abs(centre.z)<=1000 && map.contains(centre);
+    };
+    auto drawPatch=[&](Point centre,float half) {
+        constexpr int side=4;
+        static_assert(FlightTerrain::step*side==2*limit);
+        if(half==limit && detailed(centre)) return;
+        float step=2*half/side;
         Vertex nodes[side+1][side+1];
+        float low=1e9f,high=-1e9f;
         for(int j=0;j<=side;j++) for(int i=0;i<=side;i++) {
-            Point p=centre+Point{i*step-limit,j*step-limit};
-            nodes[j][i]={p,sample(col+i,row+j,p)};
+            Point p=centre+Point{i*step-half,j*step-half};
+            float h=map.flightNode(p);
+            nodes[j][i]={p,h};
+            low=std::min(low,h); high=std::max(high,h);
         }
-        bool west=map.contains(centre-Point{500,0}),east=map.contains(centre+Point{500,0});
-        bool north=map.contains(centre-Point{0,500}),south=map.contains(centre+Point{0,500});
+        auto finer=[&](Point delta) {
+            Point other=centre+delta*(2*half);
+            return half==limit?detailed(other):split(other,half);
+        };
+        bool west=finer({-1,0}),east=finer({1,0}),north=finer({0,-1}),south=finer({0,1});
+        if(!west && !east && !north && !south &&
+           !view.visible(centre,(low+high)*.5f,half,(high-low)*.5f,half)) return;
         for(int j=0;j<side;j++) for(int i=0;i<side;i++) {
             Vertex a=nodes[j][i],b=nodes[j+1][i],c=nodes[j+1][i+1],d=nodes[j][i+1];
             bool stitch[]={i==0 && west,j==side-1 && south,i==side-1 && east,j==0 && north};
@@ -850,7 +897,8 @@ void drawFlightTerrain(const MapStream& map,Point player) {
                 emit(a,b,c); emit(a,c,d);
                 continue;
             }
-            // Subdivide just the edge against the 10 m walking grid.
+            // Match the next finer patch at its midpoint, or all 10 m
+            // edge vertices where regional terrain meets a walking tile.
             Vertex mid{(a.p+c.p)*.5f,(a.y+b.y+c.y+d.y)*.25f};
             Vertex ring[]={a,b,c,d,a};
             for(int k=0;k<4;k++) {
@@ -859,7 +907,8 @@ void drawFlightTerrain(const MapStream& map,Point player) {
                     Point delta=end.p-prev.p;
                     float first=((k%2?i:j)%2)?5.f:10.f;
                     if(k>=2) first=15-first;
-                    for(float t=first;t<step;t+=Terrain::step) {
+                    if(half>limit) first=step*.5f;
+                    for(float t=first;t<step;t+=(half>limit?step:Terrain::step)) {
                         Point p=ring[k].p+delta*(t/step);
                         Vertex next{p,map.flightNode(p)};
                         emit(mid,prev,next);
@@ -869,7 +918,24 @@ void drawFlightTerrain(const MapStream& map,Point player) {
                 emit(mid,prev,end);
             }
         }
-    }
+    };
+    auto patch=[&](auto& self,Point centre,float half)->void {
+        if(distanceSquared(centre,half)>34500.f*34500.f) return;
+        // Reject entire branches before sampling. Allow for all valid DEM
+        // elevations and the flat fallback at the active section's datum.
+        if(!view.visible(centre,4500-datum,half,4600,half) && !view.visible(centre,0,half,1,half)) return;
+        if(!split(centre,half)) return drawPatch(centre,half);
+        float child=half*.5f;
+        for(float dz:{-child,child}) for(float dx:{-child,child})
+            self(self,centre+Point{dx,dz},child);
+    };
+    constexpr float root=8000;
+    Point origin=map.origin();
+    Point anchor{std::floor((origin.x+limit)/root)*root-origin.x-limit,
+                 std::floor((origin.z+limit)/root)*root-origin.z-limit};
+    rlBegin(RL_TRIANGLES);
+    for(int z=-5;z<=5;z++) for(int x=-5;x<=5;x++)
+        patch(patch,anchor+Point{(x+.5f)*root,(z+.5f)*root},root*.5f);
     rlEnd();
     rlNormal3f(0,1,0);
     rlTexCoord2f(0,0);

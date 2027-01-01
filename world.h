@@ -61,6 +61,14 @@ struct Tree {
     float radius() const { return height*(form==CrownType::FanPalm?.023f:.034f); }
 };
 constexpr float limit=250;
+constexpr float detailRadius=50;
+// Distance to the nearest part of the object, including height above terrain.
+inline bool closeDetail(Point p,float y,Point lo,Point hi,float bottom,float top) {
+    float x=p.x<lo.x?lo.x-p.x:p.x>hi.x?p.x-hi.x:0;
+    float z=p.z<lo.z?lo.z-p.z:p.z>hi.z?p.z-hi.z:0;
+    float dy=y<bottom?bottom-y:y>top?y-top:0;
+    return x*x+z*z+dy*dy<=detailRadius*detailRadius;
+}
 constexpr bool nearTenerifeSurvey(double lat,double lon) {
     return lat>28.39 && lat<28.60 && lon>-16.43 && lon< -16.11;
 }
@@ -74,10 +82,10 @@ struct Terrain {
     float& node(int x,int z) { return grid[z*(cells+1)+x]; }
     void drape(const Face& face,std::vector<Face>& output) const;
 };
-// Coarse regional elevations, in absolute metres, for the flight view only.
+// Coarse regional elevations in absolute metres, separate from collision.
 // Four cells per detailed section keep both grids aligned after rebasing.
 struct FlightTerrain {
-    static constexpr int cells=160;
+    static constexpr int cells=640;
     static constexpr float step=125, radius=cells*step/2;
     Point centre;
     std::vector<float> metres=std::vector<float>((cells+1)*(cells+1));

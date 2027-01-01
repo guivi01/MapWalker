@@ -11,6 +11,7 @@ struct Vehicle {
     float yaw=0,speed=0,turn=0,spin=0,lean=0,height=0,pitch=0,bank=0;
     static constexpr float ceiling=5000.f;
     float altitude=0; // metres above terrain
+    float levelHold=0; // brief stop at level when pitching through zero
     bool plane() const { return kind==Ride::Plane; }
     bool car() const { return kind==Ride::Hatchback; }
     Point forward() const;

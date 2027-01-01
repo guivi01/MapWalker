@@ -44,7 +44,7 @@ Section MapStream::locate(Point p) const {
             current.second+int(floor((p.z+limit)/span))};
 }
 
-float MapStream::flightNode(Point p) const {
+float MapStream::flightNode(Point p,bool includeDepth) const {
     // Match the detailed grid on shared edges, including diagonal neighbours.
     if(abs(p.x)<=1251 && abs(p.z)<=1251)
         for(float dx:{-.1f,.1f}) for(float dz:{-.1f,.1f}) {
@@ -56,7 +56,8 @@ float MapStream::flightNode(Point p) const {
     constexpr int n=FlightTerrain::cells;
     int x=clamp(n/2+int(roundf(relative.x/FlightTerrain::step)),0,n);
     int z=clamp(n/2+int(roundf(relative.z/FlightTerrain::step)),0,n);
-    return max(0.f,region->metres[z*(n+1)+x])-active().terrain.seaLevelOffset;
+    float metres=region->metres[z*(n+1)+x];
+    return (includeDepth?metres:max(0.f,metres))-active().terrain.seaLevelOffset;
 }
 
 float MapStream::flightHeight(Point p) const {
@@ -227,8 +228,8 @@ void MapStream::recenter(Point& p,bool airborne) {
     }
 }
 
-void MapStream::updateRegion(bool flying,double now,bool paused) {
-    if(!flying && regionalCancel) *regionalCancel=true;
+void MapStream::updateRegion(bool enabled,double now,bool paused) {
+    if(!enabled && regionalCancel) *regionalCancel=true;
     if(regionalTask.valid() && regionalTask.wait_for(chrono::seconds(0))==future_status::ready) {
         try {
             auto next=regionalTask.get();
@@ -237,9 +238,9 @@ void MapStream::updateRegion(bool flying,double now,bool paused) {
             if(!*regionalCancel) nextRegion=now+60;
         }
     }
-    if(!flying || paused || !active().geographic || regionalTask.valid() || now<nextRegion) return;
+    if(!enabled || paused || !active().geographic || regionalTask.valid() || now<nextRegion) return;
     Point centre=origin();
-    if(region && abs(region->centre.x-centre.x)<2500 && abs(region->centre.z-centre.z)<2500) return;
+    if(region && abs(region->centre.x-centre.x)<5000 && abs(region->centre.z-centre.z)<5000) return;
     regionalCancel=make_shared<atomic<bool>>(false);
     regionalTask=async(launch::async,[latitude=active().latitude,longitude=active().longitude,
                                      factor=scale,centre,token=regionalCancel] {
@@ -249,7 +250,7 @@ void MapStream::updateRegion(bool flying,double now,bool paused) {
 
 void MapStream::update(Point player,double now,bool paused,const vector<Point>& teammates,
                        optional<Point> flightDirection,bool preload) {
-    updateRegion(flightDirection.has_value(),now,paused);
+    updateRegion(preload || flightDirection.has_value(),now,paused);
     status.clear();
     // The survival host needs collision data near each teammate, even when
     // that section no longer borders the host's own rendering window.

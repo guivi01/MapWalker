@@ -183,7 +183,8 @@ FlightTerrain loadFlightTerrain(double lat,double lon,double scale,Point centre,
     streamCancel=&cancel;
     FlightTerrain grid;
     grid.centre=centre;
-    sampleGrid(grid,lat,lon,scale,scale<.25?8:scale<.5?9:10);
+    // Keep the source tile count bounded even at high latitudes.
+    sampleGrid(grid,lat,lon,scale,scale<.125?6:scale<.25?7:scale<.5?8:9);
     return grid;
 }
 

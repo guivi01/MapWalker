@@ -169,7 +169,7 @@ void foliage(Vector3 pos,float width,float height,Color color,unsigned variant) 
 }
 }
 
-void drawTrees(const World& world,Point focus,Point back,float radius,bool cutaway,float zoom,const ViewBounds& view,float cameraSlope) {
+void drawTrees(const World& world,Point focus,Point back,float radius,bool cutaway,float zoom,const ViewBounds& view,float cameraSlope,float playerHeight) {
     static constexpr Color greens[]={{82,129,54,255},{111,145,54,255},{54,119,72,255},
                                       {79,132,65,255},{128,151,66,255},{65,116,65,255}};
     float focusHeight=world.terrain.at(focus);
@@ -182,6 +182,7 @@ void drawTrees(const World& world,Point focus,Point back,float radius,bool cutaw
         if(!view.visible(tree.p,ground+.5f*h,.53f*h,.6f*h+.22f,.53f*h)) continue;
         float pixels=h*view.pixelsPerMetre(tree.p,ground+.5f*h,.53f*h,.6f*h+.22f,.53f*h);
         if(pixels<1) continue;
+        bool detailed=pixels>=24 && closeDetail(focus,playerHeight,tree.p,tree.p,ground,ground+h);
         Vector3 foot{tree.p.x,ground-.22f,tree.p.z};
         float lateral=d.x*back.z-d.z*back.x;
         float vertical=(focusHeight+1.3f+cameraSlope*along-ground-.64f*h)/hypotf(1,cameraSlope);
@@ -192,16 +193,16 @@ void drawTrees(const World& world,Point focus,Point back,float radius,bool cutaw
         bool obscures=cutaway && along>0 && vertical*vertical+lateral*lateral<clearance*clearance;
         // Keep a short visible stump at the solid obstacle when hiding foliage.
         DrawCylinder(foot,obscures?tree.radius()*.89f:h*.014f,tree.radius(),
-                     obscures?.96f:h*(isPalm?.79f:.64f)+.22f,7,{100,75,51,255});
+                     obscures?.96f:h*(isPalm?.79f:.64f)+.22f,detailed?7:4,{100,75,51,255});
         if(obscures) continue;
         unsigned seed=tree.seed;
-        if(tree.conifer && pixels>=24) {
+        if(tree.conifer && detailed) {
             pine(tree,ground,world.foliage);
             continue;
         }
         Color green=greens[seed%6];
         if(world.foliage) green=ColorLerp(green,GetColor((world.foliage<<8)|255),.48f);
-        if(pixels<24) {
+        if(!detailed) {
             if(tree.conifer)
                 DrawCylinder({foot.x,ground+.15f*h,foot.z},0,.24f*h,.85f*h,6,green);
             else
@@ -274,10 +275,11 @@ void buildBanks(World& world) {
     }
 }
 
-void drawBanks(const World& world,Point focus,float radius,const ViewBounds& view) {
+void drawBanks(const World& world,Point focus,float radius,const ViewBounds& view,float playerHeight) {
     for(auto& patch:world.banks) {
         auto [p,out,level,cluster]=patch;
-        if(!view.visible(p,level,1,1,1) || hypotf(p.x-focus.x,p.z-focus.z)>radius+2) continue;
+        if(!closeDetail(focus,playerHeight,p,p,level,level) || !view.visible(p,level,1,1,1) ||
+           hypotf(p.x-focus.x,p.z-focus.z)>radius+2) continue;
         if(patch.radius()>0) {
             auto rock=patch.stone();
             DrawSphereEx({rock.x,patch.centreY(),rock.z},patch.radius(),4,6,{120,114,95,255});

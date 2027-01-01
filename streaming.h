@@ -30,7 +30,7 @@ class MapStream {
     std::shared_ptr<std::atomic<bool>> regionalCancel;
     std::optional<FlightTerrain> region;
     double nextRegion=0;
-    void updateRegion(bool flying,double now,bool paused);
+    void updateRegion(bool enabled,double now,bool paused);
     std::shared_ptr<std::atomic<bool>> cancel;
     struct Retry { double until=0; int delay=5; };
     std::map<Section,Retry> retry;
@@ -39,7 +39,10 @@ class MapStream {
     bool retain(Section key) const;
     void trim();
 public:
-    explicit MapStream(World first) { reset(std::move(first)); }
+    explicit MapStream(World first,std::optional<FlightTerrain> initialRegion={}) {
+        reset(std::move(first));
+        region=std::move(initialRegion);
+    }
     ~MapStream() { stop(); }
     void stop();
     void reset(World first);
@@ -48,7 +51,7 @@ public:
     const FlightTerrain* flightTerrain() const { return region?&*region:nullptr; }
     void advance(Point& player,Point movement);
     void recenter(Point& player,bool airborne=false);
-    float flightNode(Point p) const;
+    float flightNode(Point p,bool includeDepth=false) const;
     float flightHeight(Point p) const;
     void returnToStart(Point& player);
     std::optional<float> waterLevel(Point p) const;

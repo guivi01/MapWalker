@@ -21,7 +21,7 @@ class MapHandler(BaseHTTPRequestHandler):
             x = int(self.path.split("/")[-2])
             def chunk(name, data):
                 return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
-            row = bytes([0]) + bytes([128, 20 if x in (4095, 511) else 50, 128]) * 256
+            row = bytes([0]) + bytes([128, 20 if x in (4095, 255) else 50, 128]) * 256
             body = (bytes.fromhex("89504e470d0a1a0a") +
                     chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0)) +
                     chunk(b"IDAT", zlib.compress(row * 256)) + chunk(b"IEND", b""))
@@ -110,7 +110,8 @@ with TemporaryDirectory() as directory:
         flight = [command[0], "--check-flight-terrain", "0", "0"]
         regional = subprocess.check_output(flight, cwd=directory, env=env)
         assert b"Regional elevations 20.5 to 50.5" in regional
-        assert len(list(Path(directory, "maps").glob("10-*.png"))) == 4
+        assert b"80000 m" in regional
+        assert len(list(Path(directory, "maps").glob("9-*.png"))) == 4
         traverse = [command[0], "--check-stream", "0", "0"]
         assert b"round trip passed" in subprocess.check_output(traverse, cwd=directory, env=env)
         assert server.neighbours == 2

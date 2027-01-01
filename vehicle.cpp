@@ -82,6 +82,7 @@ bool Vehicle::park(const MapStream& map,Point& p,optional<Point> cabinet) {
 }
 void Vehicle::ground(const MapStream& map,Point p) {
     altitude=0;
+    levelHold=0;
     centre=p;
     auto f=forward(),s=lateral(f);
     float axle=plane()?1.6f:car()?1.27f:.62f,track=plane()?1.f:car()?.73f:.12f;
@@ -151,7 +152,25 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
     turn=approach(turn,steering,dt*3);
     float rate=turn*(flying?.48f:clamp(speed*.17f,-.78f,.78f));
     float angle=remainderf(yaw+rate*dt,2*PI);
-    Point q=p+heading(angle)*(speed*dt);
+    // The model faces +Z, so negative rotation about X raises the nose.
+    // Runway slope sets the parked pose, never the airborne control input.
+    float flightPitch=flying?pitch:0.f;
+    if(flying || (speed>=18 && elevator>0 && !braking)) {
+        constexpr float limitPitch=30*DEG2RAD,pitchRate=20*DEG2RAD;
+        if(!elevator) levelHold=0;
+        float inputTime=max(0.f,dt-levelHold);
+        levelHold=max(0.f,levelHold-dt);
+        float next=clamp(flightPitch-elevator*pitchRate*inputTime,-limitPitch,limitPitch);
+        if(flightPitch*elevator>0 && next*elevator<=.00001f) {
+            next=0;
+            levelHold=.12f;
+        }
+        // Keep the existing minimum sink below flying speed.
+        if(speed<18) next=max(next,asinf(3.f/max(speed,6.f)));
+        flightPitch=next;
+    }
+    float travel=speed*dt;
+    Point q=p+heading(angle)*(travel*cosf(flightPitch));
     spin=remainderf(spin+dt*(6+abs(speed)*1.5f),2*PI);
     // Only ground operations require detailed coverage under both wings.
     bool mapped=true;
@@ -159,9 +178,8 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
         if(!map.contains(q+Point{x,z})) mapped=false;
     if(!mapped && !flying) { speed=0; return; }
     float floor=map.flightHeight(q);
-    float climb=elevator*(elevator>0?8.f:6.f);
-    if(speed<18) climb=flying?-3.f:0;
-    float above=flying?height+dt*climb-floor:max(0.f,dt*climb);
+    float rise=-travel*sinf(flightPitch);
+    float above=flying?height+rise-floor:rise;
     // Use the mapped surface, including lakes above sea level. Crossing
     // water in flight is safe until the wheels actually touch the surface.
     if(auto water=map.waterLevel(q); water && floor+above<=max(floor,*water)+.001f) {
@@ -198,7 +216,7 @@ void Vehicle::fly(MapStream& map,Point& p,float throttle,float steering,float el
     map.recenter(p,true);
     centre=p;
     height=map.flightHeight(p)+altitude;
-    pitch=approach(pitch,-atan2f(climb,speed)*.65f,dt*.7f);
+    pitch=altitude>=ceiling && flightPitch<0?0.f:flightPitch;
     bank=approach(bank,-turn*min(.55f,altitude*.12f),dt*1.3f);
 }
 
@@ -442,18 +460,43 @@ void testVehicles() {
         for(int i=0;i<60;i++) v.fly(field,p,1,0,1,false,.05f,cabinet);
         check(v.altitude==0 && v.speed>14);
         for(int i=0;i<40;i++) v.fly(field,p,1,0,1,false,.05f,cabinet);
-        check(v.altitude>10 && !v.park(field,p,{}));
+        check(v.altitude>5 && v.pitch<0 && !v.park(field,p,{}));
+        float held=v.pitch;
         v.fly(field,p,0,1,0,false,.05f,{});
-        check(v.yaw>0 && v.bank<0);
-        for(int i=0;i<45;i++) v.fly(field,p,0,0,-1,false,.05f,{});
+        check(v.yaw>0 && v.bank<0 && v.pitch==held);
+        for(int i=0;i<80;i++) v.fly(field,p,0,0,-1,false,.05f,{});
         check(v.altitude==0 && !v.park(field,p,{}));
         for(int i=0;i<45;i++) v.fly(field,p,0,0,0,true,.05f,{});
         check(v.park(field,p,{}) && v.nearby(p) && !v.blocks(p));
         v.mounted=true;
+        // At 30 degrees exactly half the airspeed is vertical. Test both
+        // directions and verify that changing speed keeps the selected angle.
+        v.altitude=v.height=100;
+        v.yaw=0;
+        v.speed=30;
+        p={};
+        for(int i=0;i<40;i++) v.fly(field,p,0,0,1,false,.05f,{});
+        check(abs(v.pitch+30*DEG2RAD)<.00001f);
+        auto cruise=[&](float speed,float rise) {
+            v.speed=speed;
+            Point before=p;
+            float y=v.height,angle=v.pitch;
+            for(int i=0;i<20;i++) v.fly(field,p,0,0,0,false,.05f,{});
+            check(v.pitch==angle && abs(v.height-y-rise)<.001f);
+            check(abs(norm(p-before)-speed*cosf(angle))<.001f);
+        };
+        cruise(30,15);
+        cruise(20,10);
+        for(int i=0;i<30;i++) v.fly(field,p,0,0,-1,false,.05f,{});
+        check(v.pitch==0);
+        cruise(20,0);
+        for(int i=0;i<40;i++) v.fly(field,p,0,0,-1,false,.05f,{});
+        cruise(30,-15);
         v.altitude=v.height=Vehicle::ceiling-.1f;
+        v.pitch=-10*DEG2RAD;
         v.speed=30;
         v.fly(field,p,0,0,1,false,.05f,{});
-        check(v.altitude==Vehicle::ceiling);
+        check(v.altitude==Vehicle::ceiling && v.pitch==0);
         v.altitude=v.height=60;
         v.speed=30;
         v.yaw=PI/2;
@@ -482,9 +525,13 @@ void testVehicles() {
         check(field.origin().x==0 && abs(p.x-243)<.01f && v.altitude==60);
         // Outrun several downloads, descend and let detail catch up in place.
         v.yaw=PI/2;
-        for(int i=0;i<800;i++) v.fly(field,p,0,0,i<400?0:-1,false,.05f,{});
+        float expected=243;
+        for(int i=0;i<800;i++) {
+            v.fly(field,p,0,0,i<400?0:-1,false,.05f,{});
+            expected+=1.5f*cosf(v.pitch);
+        }
         check(field.origin().x==1500 && !field.contains(p) && v.mounted && v.altitude>0);
-        check(abs(field.origin().x+p.x-1443)<.01f);
+        check(abs(field.origin().x+p.x-expected)<.05f);
         field.update(p,2,false,{},v.forward());
         while(field.busy()) {
             this_thread::sleep_for(chrono::milliseconds(2));
@@ -502,9 +549,10 @@ void testVehicles() {
         field.reset(move(lake));
         p={};
         v.altitude=v.height=.5f;
-        v.fly(field,p,0,0,-1,false,.05f,{});
+        v.pitch=10*DEG2RAD;
+        v.fly(field,p,0,0,0,false,.05f,{});
         check(v.mounted && v.altitude>0);
-        v.fly(field,p,0,0,-1,false,.05f,{});
+        v.fly(field,p,0,0,0,false,.05f,{});
         check(!v.mounted && v.kind==Ride::Foot && p.x==40 && p.z==12);
     }
     MapStream map(demo());
