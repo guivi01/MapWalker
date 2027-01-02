@@ -17,6 +17,7 @@ bool adjacent(Section a,Section b) {
 void MapStream::stop() {
     if(cancel) *cancel=true;
     if(regionalCancel) *regionalCancel=true;
+    if(overviewCancel) *overviewCancel=true;
 }
 
 void MapStream::reset(World first) {
@@ -24,6 +25,8 @@ void MapStream::reset(World first) {
     loaded.clear();
     region.reset();
     nextRegion=0;
+    overview.reset();
+    nextOverview=0;
     startTile={};
     current={};
     ahead.reset();
@@ -163,9 +166,12 @@ bool MapStream::clearPath(Point from,Point to,float treeClearance) const {
     return true;
 }
 
+bool MapStream::localSection(Section key) const {
+    return (ahead && key==*ahead) || adjacent(current,key);
+}
+
 bool MapStream::retain(Section key) const {
-    if(ahead && key==*ahead) return true;
-    if(adjacent(current,key)) return true;
+    if(localSection(key)) return true;
     for(auto centre:teamSections) if(adjacent(centre,key)) return true;
     return false;
 }
@@ -248,9 +254,33 @@ void MapStream::updateRegion(bool enabled,double now,bool paused) {
     });
 }
 
+void MapStream::updateOverview(bool flying,double now,bool paused) {
+    if(!flying && overviewCancel) *overviewCancel=true;
+    if(overviewTask.valid() && overviewTask.wait_for(chrono::seconds(0))==future_status::ready) {
+        try {
+            auto next=overviewTask.get();
+            if(!*overviewCancel) overview=make_shared<FlightOverview>(move(next));
+        } catch(const exception&) {
+            if(!*overviewCancel) nextOverview=now+60;
+        }
+    }
+    if(!flying || paused || !active().geographic || overviewTask.valid() || now<nextOverview) return;
+    // Reuse the same cache keys on the return trip. Keep the previous map
+    // visible while the next one loads and avoid oscillating at a grid edge.
+    Point p=origin();
+    if(overview && abs(p.x-overview->centre.x)<4000 && abs(p.z-overview->centre.z)<4000) return;
+    Point centre{roundf(p.x/4000)*4000,roundf(p.z/4000)*4000};
+    double latitude=lat-centre.z/111320.,longitude=lon+centre.x/(111320.*scale);
+    overviewCancel=make_shared<atomic<bool>>(false);
+    overviewTask=async(launch::async,[latitude,longitude,factor=scale,centre,token=overviewCancel] {
+        return loadFlightOverview(latitude,longitude,factor,centre,*token);
+    });
+}
+
 void MapStream::update(Point player,double now,bool paused,const vector<Point>& teammates,
                        optional<Point> flightDirection,bool preload) {
     updateRegion(preload || flightDirection.has_value(),now,paused);
+    updateOverview(flightDirection.has_value(),now,paused);
     status.clear();
     // The survival host needs collision data near each teammate, even when
     // that section no longer borders the host's own rendering window.
@@ -424,7 +454,8 @@ void testStream() {
     settle(stream,{},13);
     if(stream.sections().size()!=1) throw runtime_error("Stale section after reset");
     settle(stream,{},14,{{1500,0}});
-    if(!stream.contains({1500,0})) throw runtime_error("Missing distant teammate section");
+    if(!stream.contains({1500,0}) || stream.hasLocalDetail({1500,0}))
+        throw runtime_error("Distant teammate section must be collision only");
     settle(stream,{},15);
     if(stream.sections().size()!=1) throw runtime_error("Departed teammate section retained");
 
@@ -438,7 +469,7 @@ void testStream() {
     for(int i=0;i<8;i++) warm({});
     if(stream.sections().size()!=9 || !stream.status.empty()) throw runtime_error("Startup window incomplete");
     warm({},Point{1,0});
-    if(stream.sections().size()!=10 || !stream.contains({1000,0})) throw runtime_error("Missing flight lookahead");
+    if(stream.sections().size()!=10 || !stream.hasLocalDetail({1000,0})) throw runtime_error("Missing flight lookahead");
     p={251,0};
     stream.recenter(p);
     if(!stream.contains({500,0}) || stream.sections().size()>9) throw runtime_error("Lost prefetched neighbour");

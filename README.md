@@ -1,8 +1,8 @@
-# MapWalker 1.9.25
+# MapWalker 1.9.26
 
 **English** · [Español](README.es.md)
 
-**[Download MapWalker for Windows x64 (.msi)](https://github.com/guivi01/MapWalker/releases/download/v1.9.25/MapWalker-1.9.25-x64.msi)** | [Release notes](https://github.com/guivi01/MapWalker/releases/tag/v1.9.25)
+**[Download MapWalker for Windows x64 (.msi)](https://github.com/guivi01/MapWalker/releases/download/v1.9.26/MapWalker-1.9.26-x64.msi)** | [Release notes](https://github.com/guivi01/MapWalker/releases/tag/v1.9.26)
 
 MapWalker lets you walk or drive through real places, meet friends, talk while playing other PC games, and start a game of Zombie Survival. You can change it with an AI assistant even if you've never written a program. **Start with one small change on your own PC.** You can do that without a website, a cloud account, an API key or a public server.
 
@@ -329,7 +329,7 @@ Use **W/S** for speed, **A/D** to turn, **Down/Up** to raise or lower the nose, 
 
 ### Flying a light plane
 
-In a social lobby, select a location near a mapped runway. Each airport section can offer one personal high-wing plane on a clear runway, taxiway or near an airport point. Walk up to the cabin and press **F** to board. Boarding replaces your previous personal vehicle. Maps cached before the flight update may lack airport data. See the cache refresh instructions below.
+In a social lobby, select a location near a mapped runway. Look for a high-wing plane on a clear runway, taxiway or near an airport point. Walk up to the cabin and press **F** to board the high-wing plane or **3** to board a low-wing **Cessna 400** in its place. Both use the same flight controls and speeds. Boarding replaces your previous personal vehicle. After parking, press **F** to reboard the same aircraft. Maps cached before the flight update may lack airport data. See the cache refresh instructions below.
 
 - Hold **W** and **Down arrow** together. The plane lifts off at about 65 km/h. Release **Down** at the pitch you want to hold.
 - **Down** raises the nose and **Up** lowers it. Hold either arrow to pitch through a full 360° loop. With the wings upright, release the opposite arrow at **0°** to level out.
@@ -359,7 +359,7 @@ For a local scan without launching anything, run `MapWalker.exe --check-games` f
 
 ## Windows updates
 
-Install 1.9.25 manually if you have a version older than 1.6.0. While the starting map loads, MapWalker checks `/downloads/latest.txt` on the startup multiplayer server (default `https://mapwalker.guivi.one`). It downloads the installer from that same server. The prompt shows the source. A missing or invalid feed skips the update without switching servers. If a newer release is available, MapWalker asks before joining the lobby. Choose **Download & install** to start the download or **Later** (Esc) to continue and check again on the next launch. On v1.9.0, open **L** then **Locations** to see the update prompt. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
+Install 1.9.26 manually if you have a version older than 1.6.0. While the starting map loads, MapWalker checks `/downloads/latest.txt` on the startup multiplayer server (default `https://mapwalker.guivi.one`). It downloads the installer from that same server. The prompt shows the source. A missing or invalid feed skips the update without switching servers. If a newer release is available, MapWalker asks before joining the lobby. Choose **Download & install** to start the download or **Later** (Esc) to continue and check again on the next launch. On v1.9.0, open **L** then **Locations** to see the update prompt. You can cancel the download. After verification, the game exits and Windows Installer opens. Complete setup and reopen MapWalker. If the service is unavailable, the game still works offline.
 
 ## Public plaza
 
@@ -385,7 +385,7 @@ Walk around with **WASD**, switch views with **V**, and speak hands-free with ne
 
 ## Online co-op
 
-Use matching MapWalker 1.9.25 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
+Use matching MapWalker 1.9.26 clients and a running [Linux relay](server/README.md). Each player connects outbound to the relay. The host can play behind a home router without opening ports.
 
 1. Choose a character. The host chooses a location, then presses **M** and selects **Private rooms**. The default host location is Catedral de La Laguna. Choose Offline district for a match without geographic data.
 2. The host clicks **Create survival game**, then **Copy invite**. This starts a fresh team game on the current district and shares its location with the relay and guests. The default relay is `mapwalker.guivi.one`. Edit **Relay server** for this session or use **L** > **Server** to save a different default.
@@ -552,7 +552,7 @@ Expect both paths to return `True`. If your NuGet cache is elsewhere, check that
 The sample shows this checkout’s version. Set a new version in `version.h` before publishing and update the example to match. Building again with the same version replaces the local MSI for that version. Keep published packages and manifests in a separate archive.
 
 ```powershell
-$Version = '1.9.25'
+$Version = '1.9.26'
 ./installer/Build.ps1 -Version $Version
 ```
 
@@ -570,12 +570,12 @@ Only run the next command when you intend to publish to that server.
 ./installer/Publish.ps1 -Version $Version -Key $Key -Target $Target
 ```
 
-1. **Build** creates `build/dist/MapWalker-1.9.25-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
+1. **Build** creates `build/dist/MapWalker-1.9.26-x64.msi`. The MSI is unsigned. Set the new three-part version in `version.h` before building and keep the WiX upgrade code unchanged.
 2. **CheckOnly** signs the version, byte count and SHA-256 with the Windows user key `MapWalker.UpdateSigning.v1`, verifies them with the built client and confirms the local file and remote configuration without uploading. The publisher checks the server's configured domain against `distribution.h` and uses that hostname for HTTPS verification, even when SSH uses an IP address.
 3. **Publish** uploads the MSI to a temporary file over SCP and checks its SHA-256 on the VM. The first run backs up the Caddyfile, adds a download route and mounts `$HOME/mapwalker/downloads` read-only in Caddy. Run the first publish between games because Caddy may briefly restart. The script stops for manual review if a Compose override already exists before setup.
 4. **Verify and share** only after the script prints `Verified download`. It downloads the public MSI over HTTPS and compares its SHA-256 with the local build. Anyone with the URL can download it. Older versions remain available under their own filenames.
 
-If you also publish to the original update server, the URL will be `https://mapwalker.guivi.one/downloads/MapWalker-1.9.25-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Select the published server or set `MAPWALKER_SERVER`, then run `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
+If you also publish to the original update server, the URL will be `https://mapwalker.guivi.one/downloads/MapWalker-1.9.26-x64.msi`. After verifying the public MSI, Publish.ps1 atomically replaces the signed update manifest. Select the published server or set `MAPWALKER_SERVER`, then run `build/Release/MapWalker.exe --test-update-feed` to download and verify the current release without launching Setup. A Git tag alone does not upload an installer.
 
 ## Loading a map
 
@@ -723,7 +723,19 @@ As soon as play starts, MapWalker prepares the eight surrounding 500 m sections 
 
 Boarding a plane prioritizes the direction of travel and lets the game prepare one extra section beyond the window along your heading. When play starts on a geographic map, a separate background task prepares an 80 km × 80 km regional elevation grid from cached or downloaded Terrarium tiles. The grid refreshes after moving 5 km along either axis. First-person and flight views use visible portions of this grid, with samples spaced from 125 m nearby to 2 km near the horizon. In clear conditions the terrain fades into haze by 34 km. Elevation and slope influence the distant colours. Vegetation and fields are procedural estimates. The regional mesh estimates sea from elevation and uses a flat fallback if the tiles are unavailable. When you fly ahead of the detailed map, flight assistance uses the regional ground estimate and keeps the plane airborne. Only detailed sections supply buildings, trees, mapped water landings and radar coverage.
 
-Each camera pass skips sections outside its view. Detailed facades, tree branches and shoreline objects are reserved for the nearest 50 m in three dimensions. Small objects can switch to simpler shapes sooner. The chase view tilts down as you climb. Distant buildings use their shells and roofs, with close-up trim, trees and shoreline details reserved for lower views. The flight view uses surface weather to estimate a drifting cloud layer roughly 700–1,200 m above ground. Rain and snow fade out as you climb through it. The cloud height is a visual estimate.
+Each camera pass skips sections, terrain batches and scenery outside its field of view. Within the loaded neighbourhood, apparent size controls detail. Large roofs and tree crowns remain visible in the distance. Windows, trim, branches and shoreline objects resolve as they cover more pixels. Ground textures soften at shallow angles. The renderer keeps visible sections’ road and terrain geometry on the GPU and reuses it when crossing a section boundary.
+
+In flight on geographic maps, a background worker also requests a 16.4 km square overview from the configured Overpass provider. It caches the response in `maps/flight/` and refreshes coverage after about 4 km of travel along either map axis. The overview shows major roads, built-up areas, woods, inland water and lighting where mapped. It uses an 8 m grid with filtered colours for distant features. Individual roof patterns are illustrative. Only closed ways supply land-use polygons, so some complex areas may be absent. When the overview is missing or unavailable, regional elevation and estimated land cover still work. The overview has no effect on collision, landing, radar or multiplayer state.
+
+The chase view tilts down as you climb. The flight view uses surface weather to estimate a drifting cloud layer roughly 700–1,200 m above ground. Rain and snow fade out as you climb through it. The cloud height is a visual estimate.
+
+### Street lighting
+
+New street downloads include OpenStreetMap `highway=street_lamp` points. A road marked `lit=yes` receives a soft pool of light along its length. Unmarked roads and `lit=no` roads receive no automatic lighting. Older cached sections may lack lamp points. A mapped lamp still lights its surroundings independently of the road tag.
+
+For a local inventory, put one or more `.geojson` files in `maps/lights/` under the working directory and restart MapWalker. Use a WGS84 GeoJSON FeatureCollection with Point or MultiPoint geometries in longitude, latitude order, one position per lamp. The loader reads coordinates only and merges locations within 1.5 m in street sections. Reproject municipal exports in other coordinate systems before importing them. Local files stay on your computer. Light intensity and pole height are visual estimates.
+
+### Section loading
 
 The game keeps the current section and up to eight neighbours in memory, plus the extra section when piloting. It also retains the starting section for water respawns. In multiplayer survival the host also keeps sections around each teammate for combat and collision checks. A single background worker fetches nearby sections, including elevation tiles where needed. A slow download can temporarily stop ground travel at an edge. You can still walk elsewhere. Failed sections retry after five seconds while you remain nearby, doubling the delay up to one minute. Selecting another destination discards obsolete results. Cached files remain on disk until manually removed.
 
@@ -821,7 +833,9 @@ Run `MapWalker --smoke pond` for a hidden offline garden screenshot or `MapWalke
 
 ## Graphics and performance checks
 
-Run `MapWalker --benchmark` in an empty directory to measure uncapped frame times in the offline street, pond and overview scenes. Each view warms up for six frames and measures 36 frames at 1280 by 800, then saves a screenshot. The reported render and shadow times measure CPU submission, including any driver waits. They are not GPU timer queries. The benchmark excludes live encounters and network downloads. Normal play retains the 60 FPS limit.
+Run `MapWalker --benchmark` in an empty directory to measure uncapped frame times for the offline street, pond, overhead district, first-person avenue and flight. The last two views have nine sections loaded. Each view warms up for six frames and measures 36 frames at 1280 by 800, then saves a screenshot. The reported render and shadow times measure CPU submission, including any driver waits. The benchmark excludes live encounters and network downloads. Normal play retains the 60 FPS limit.
+
+Use `--smoke streetlights` for a synthetic night street and `--smoke region` or `--smoke region-night` in separate folders to inspect the same synthetic terrain and coverage in flight. `--check-flight-overview LAT LON` counts covered texels and can download an uncached overview. `python test_download.py build/Release/MapWalker.exe` tests the importer, local lamps and offline replay with a local HTTP fixture.
 
 Run `MapWalker --check-layers` with a graphics context available to check road and footpath pixels across 24 overhead views and check that first-person roads disappear behind ridges while remaining visible on open slopes. The same test samples asphalt during six first-person walks near tile edges, including distant road surfaces, to catch flashes of underlying paving. Run `MapWalker --smoke 44.2704946 -71.3033045 0.58 firstperson -0.32` to inspect terrain from the New Hampshire summit with yaw and pitch in radians. For visual inspection, `MapWalker --smoke 48.853 2.3499 0.58 115` captures Paris with yaw in radians and an orthographic view height in metres.
 

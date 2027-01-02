@@ -269,16 +269,111 @@ static void addSea(World& w,pugi::xml_node osm) {
 
 struct TemporaryFailure : runtime_error { using runtime_error::runtime_error; };
 
+// Index local WGS84 exports once. A new section only examines its latitude
+// band and the draw loop never reads files or parses JSON.
+static Path municipalLamps(double lat,double lon,double scale,float radius) {
+    using Position=pair<double,double>;
+    static const auto inventory=[] {
+        vector<Position> points;
+        error_code ec;
+        filesystem::directory_iterator file("maps/lights",ec),end;
+        for(;!ec && file!=end;file.increment(ec)) {
+            if(file->path().extension()!=".geojson") continue;
+            try {
+                ifstream input(file->path());
+                boost::property_tree::ptree data;
+                boost::property_tree::read_json(input,data);
+                auto point=[&](const boost::property_tree::ptree& coords) {
+                    if(coords.size()<2) return;
+                    auto it=coords.begin();
+                    double x=it->second.get_value<double>(999);
+                    double y=(++it)->second.get_value<double>(999);
+                    if(abs(x)<=180 && abs(y)<=90) points.emplace_back(y,x);
+                };
+                for(auto& feature:data.get_child("features")) {
+                    auto type=feature.second.get<string>("geometry.type","");
+                    auto coords=feature.second.get_child_optional("geometry.coordinates");
+                    if(!coords) continue;
+                    if(type=="Point") point(*coords);
+                    if(type=="MultiPoint") for(auto& p:*coords) point(p.second);
+                }
+            } catch(const boost::property_tree::ptree_error&) {
+                // An invalid optional export must not prevent map loading.
+            }
+        }
+        sort(points.begin(),points.end());
+        return points;
+    }();
+    Path selected;
+    double dy=radius/111320.;
+    auto first=lower_bound(inventory.begin(),inventory.end(),Position{lat-dy,-180});
+    for(auto it=first;it!=inventory.end() && it->first<=lat+dy;it++) {
+        float x=float((it->second-lon)*111320*scale);
+        if(abs(x)<=radius) selected.push_back({x,float((lat-it->first)*111320)});
+    }
+    return selected;
+}
+
+// Clip long ways before sampling. Work in texels for both lighting scales.
+template<class Sample>
+static void alongSegment(Point a,Point b,int side,float spacing,Sample sample) {
+    Point d=b-a;
+    float extent=max(abs(d.x),abs(d.z));
+    if(extent<.001f) return;
+    float lo=0,hi=1;
+    auto clip=[&](float p,float delta) {
+        if(abs(delta)<.001f) return p>=-10 && p<=side+10;
+        float s=(-10-p)/delta,t=(side+10-p)/delta;
+        lo=max(lo,min(s,t)); hi=min(hi,max(s,t));
+        return hi>=lo;
+    };
+    if(!clip(a.x,d.x) || !clip(a.z,d.z)) return;
+    int steps=max(1,int(ceil(extent*(hi-lo)/spacing)));
+    for(int i=0;i<=steps;i++) sample(a+d*(lo+(hi-lo)*i/steps));
+}
+
+static void glow(vector<unsigned char>& mask,int side,Point p,float radius,float strength) {
+    if(mask.empty()) mask.resize(side*side);
+    int r=int(ceil(radius));
+    for(int z=max(0,int(p.z)-r);z<=min(side-1,int(p.z)+r);z++)
+        for(int x=max(0,int(p.x)-r);x<=min(side-1,int(p.x)+r);x++) {
+            float dx=x+.5f-p.x,dz=z+.5f-p.z;
+            float falloff=max(0.f,1-(dx*dx+dz*dz)/(radius*radius));
+            auto& value=mask[z*side+x];
+            value=max(value,(unsigned char)(strength*falloff*falloff));
+        }
+}
+
+void buildStreetLighting(World& w) {
+    w.lights.clear();
+    constexpr int side=World::lightSide;
+    auto texel=[](Point p) { return (p+Point{limit,limit})*(World::lightSide/(2*limit)); };
+    for(auto p:w.lamps) glow(w.lights,side,texel(p),10,235);
+    // A lit way records coverage, not precise pole positions.
+    for(auto& road:w.roads) if(road.lit)
+        for(size_t i=1;i<road.path.size();i++)
+            alongSegment(texel(road.path[i-1]),texel(road.path[i]),side,3,[&](Point p) {
+                glow(w.lights,side,p,road.width*.5f+4,90);
+            });
+}
+
 static World parse(const string& xml,double lat,double lon,double scale=1,bool section=false) {
     pugi::xml_document doc;
     if(!doc.load_buffer(xml.data(),xml.size()) || !doc.child("osm") || doc.child("osm").child("remark"))
         throw TemporaryFailure("Incomplete map response. Try again later.");
     World w;
     w.latitude=lat; w.longitude=lon; w.scale=scale; w.geographic=true;
+    auto lamp=[&](Point p) {
+        if(!(p.x>=-limit && p.x<limit && p.z>=-limit && p.z<limit)) return;
+        for(auto q:w.lamps) if(distanceSquared(p,q)<2.25f) return;
+        w.lamps.push_back(p);
+    };
+    for(auto p:municipalLamps(lat,lon,scale,limit)) lamp(p);
     for(auto node:doc.child("osm").children("node")) {
         auto value=[&](const char* key) {return node.find_child_by_attribute("tag","k",key).attribute("v");};
         if(string(value("aeroway").value())=="aerodrome")
             w.aerodromes.push_back(projectNode(node,lat,lon,w.scale));
+        if(string(value("highway").value())=="street_lamp") lamp(projectNode(node,lat,lon,w.scale));
         if(string(value("natural").value())!="tree") continue;
         auto p=projectNode(node,lat,lon,w.scale);
         if(abs(p.x)>limit || abs(p.z)>limit) continue;
@@ -328,7 +423,7 @@ static World parse(const string& xml,double lat,double lon,double scale=1,bool s
                        road=="service" || road=="tertiary" || road=="secondary" || road=="primary" ||
                        road=="trunk" || road=="motorway" || road=="road" || road=="track" ||
                        (road.size()>5 && road.substr(road.size()-5)=="_link");
-            w.roads.push_back({move(path),width,finish,false,false,drive && tag("motor_vehicle")!="no"});
+            w.roads.push_back({move(path),width,finish,false,false,drive && tag("motor_vehicle")!="no",tag("lit")=="yes"});
         } else if(path.front().x==path.back().x && path.front().z==path.back().z) {
             path.pop_back();
             if(tag("natural")=="water") addArea(w.water,move(path));
@@ -416,6 +511,108 @@ bool cacheMapResponse(const string& file,const string& body) {
     return false;
 }
 
+static string overpassEndpoint() {
+    auto endpoint=getenv("MAPWALKER_OVERPASS");
+    return endpoint?endpoint:"https://maps.vk.com/osm/tools/overpass/api/interpreter";
+}
+
+// Rasterise once on the loader. The regional terrain shader then needs just
+// one filtered texture sample, regardless of the number of ways in view.
+static FlightOverview rasterOverview(const string& xml,double lat,double lon,double scale,Point centre) {
+    pugi::xml_document doc;
+    if(!doc.load_buffer(xml.data(),xml.size()) || !doc.child("osm") || doc.child("osm").child("remark"))
+        throw runtime_error("Incomplete flight overview");
+    FlightOverview map;
+    map.centre=centre;
+    constexpr int n=FlightOverview::side;
+    vector<vector<float>> rows(n);
+    auto texel=[=](Point p) { return p*(1/FlightOverview::step)+Point{n*.5f,n*.5f}; };
+    for(auto p:municipalLamps(lat,lon,scale,map.radius)) glow(map.lights,n,texel(p),2,245);
+    // The overview query requests only lamp nodes, using "out skel" to
+    // omit tags and keep the response small in well-mapped towns.
+    for(auto node:doc.child("osm").children("node")) {
+        if(!node.attribute("lat") || !node.attribute("lon")) continue;
+        Point p=projectNode(node,lat,lon,scale);
+        if(abs(p.x)<map.radius && abs(p.z)<map.radius) glow(map.lights,n,texel(p),2,245);
+    }
+    auto road=[&](Point a,Point b,float radius,bool lit) {
+        alongSegment(a,b,n,.5f,[&](Point p) {
+            if(lit) glow(map.lights,n,p,2,155);
+            for(int z=max(0,int(p.z)-2);z<=min(n-1,int(p.z)+2);z++)
+                for(int x=max(0,int(p.x)-2);x<=min(n-1,int(p.x)+2);x++) {
+                    float cover=clamp(radius+.5f-hypotf(x+.5f-p.x,z+.5f-p.z),0.f,1.f);
+                    auto& value=map.pixels[z*n+x][2];
+                    value=max(value,(unsigned char)(255*cover));
+                }
+        });
+    };
+    for(auto way:doc.child("osm").children("way")) {
+        checkCancelled();
+        auto tag=[&](const char* key) { return string(way.find_child_by_attribute("tag","k",key).attribute("v").value()); };
+        auto highway=tag("highway"),land=tag("landuse"),natural=tag("natural");
+        if(tag("tunnel")=="yes") continue;
+        Path path;
+        for(auto nd:way.children("nd")) {
+            if(!nd.attribute("lat") || !nd.attribute("lon")) { path.clear(); break; }
+            auto p=projectNode(nd,lat,lon,scale);
+            if(!(abs(p.x)<4.1e7f && abs(p.z)<2.1e7f)) { path.clear(); break; }
+            path.push_back(texel(p));
+        }
+        if(path.size()<2) continue;
+        if(!highway.empty()) {
+            float radius=highway=="motorway" || highway=="trunk"?1.25f:.8f;
+            bool lit=tag("lit")=="yes";
+            for(size_t i=1;i<path.size();i++) road(path[i-1],path[i],radius,lit);
+            continue;
+        }
+        if(path.size()<4 || path.front().x!=path.back().x || path.front().z!=path.back().z) continue;
+        int channel=natural=="water"?3:natural=="wood" || land=="forest"?1:0;
+        // Even/odd scan conversion handles concave polygons and clips large
+        // forests without triangulating them or generating individual trees.
+        int first=n,last=0;
+        auto edge=[=](float v) { return clamp(int(ceilf(v-.5f)),0,n); };
+        for(size_t i=1;i<path.size();i++) {
+            auto a=path[i-1],b=path[i];
+            if(a.z>b.z) swap(a,b);
+            int start=edge(a.z),end=edge(b.z);
+            first=min(first,start); last=max(last,end);
+            for(int z=start;z<end;z++)
+                rows[z].push_back(a.x+(b.x-a.x)*((z+.5f-a.z)/(b.z-a.z)));
+        }
+        for(int z=first;z<last;z++) {
+            auto& xs=rows[z];
+            sort(xs.begin(),xs.end());
+            for(size_t i=1;i<xs.size();i+=2)
+                for(int x=edge(xs[i-1]),end=edge(xs[i]);x<end;x++) map.pixels[z*n+x][channel]=255;
+            xs.clear();
+        }
+    }
+    return map;
+}
+
+FlightOverview loadFlightOverview(double lat,double lon,double scale,Point centre,const atomic<bool>& cancel) {
+    struct Reset { ~Reset(){ streamCancel=nullptr; } } reset;
+    streamCancel=&cancel;
+    checkCancelled();
+    double dy=FlightOverview::radius/111320.,dx=dy/scale;
+    if(!(abs(lat)+dy<85 && abs(lon)+dx<180)) throw runtime_error("Outside overview coverage");
+    string file="maps/flight/"+to_string(lat)+", "+to_string(lon)+".v1.xml";
+    if(ifstream in{file,ios::binary}) {
+        try { return rasterOverview(string(istreambuf_iterator<char>(in),{}),lat,lon,scale,centre); }
+        catch(const runtime_error&) { checkCancelled(); }
+    }
+    string box="("+to_string(lat-dy)+","+to_string(lon-dx)+","+to_string(lat+dy)+","+to_string(lon+dx)+");";
+    string query="[out:xml][timeout:20];(way[highway~\"^(motorway|trunk|primary|secondary)(_link)?$\"]"+box+
+        "way[landuse~\"^(residential|industrial|retail|commercial|forest)$\"]"+box+
+        "way[natural~\"^(wood|water)$\"]"+box+");out geom;node[highway=street_lamp]"+box+"out skel;";
+    auto body=download(overpassEndpoint(),query,false);
+    checkCancelled();
+    auto overview=rasterOverview(body,lat,lon,scale,centre);
+    checkCancelled();
+    cacheMapResponse(file,body);
+    return overview;
+}
+
 static World loadMap(double lat,double lon,double scale,bool section,atomic<MapStage>* stage=nullptr) {
     if(!(abs(lat)<89.9 && abs(lon)<180)) throw runtime_error("Invalid coordinates.");
     double dy=(limit+(section?20:0))/111320., dx=dy/scale;
@@ -439,9 +636,8 @@ static World loadMap(double lat,double lon,double scale,bool section,atomic<MapS
                 "way[highway]"+bbox+"way[leisure=park]"+bbox+"way[natural=water]"+bbox+
                 "way[natural=coastline]"+bbox;
     string extra="rel[building]"+bbox+"rel[\"building:part\"]"+bbox+"node[entrance]"+bbox+
-                 "node[natural=tree]"+bbox+"way[natural=wood]"+bbox+"way[landuse=grass]"+bbox;
-    auto endpoint=getenv("MAPWALKER_OVERPASS");
-    string url=endpoint?endpoint:"https://maps.vk.com/osm/tools/overpass/api/interpreter";
+                 "node[natural=tree]"+bbox+"node[highway=street_lamp]"+bbox+"way[natural=wood]"+bbox+"way[landuse=grass]"+bbox;
+    string url=overpassEndpoint();
     for(int attempt=0;;++attempt) {
         checkCancelled();
         if(stage) *stage=attempt?MapStage::Retry:MapStage::Download;
@@ -587,7 +783,55 @@ vector<Place> searchPlaces(const string& query) {
         }
     }
 }
+FlightOverview previewFlightOverview() {
+    // Offline fixture in the same format as an Overpass geometry response.
+    auto map=rasterOverview(R"(<osm>
+        <way><tag k="landuse" v="residential"/>
+          <nd lat="-.006" lon="-.024"/><nd lat="-.01" lon=".005"/><nd lat="-.004" lon=".018"/>
+          <nd lat="-.013" lon=".026"/><nd lat="-.019" lon=".014"/><nd lat="-.018" lon="-.008"/>
+          <nd lat="-.026" lon="-.019"/><nd lat="-.006" lon="-.024"/></way>
+        <way><tag k="natural" v="wood"/>
+          <nd lat="-.014" lon=".035"/><nd lat=".011" lon=".028"/><nd lat=".018" lon=".013"/>
+          <nd lat=".004" lon=".009"/><nd lat="-.009" lon=".024"/><nd lat="-.014" lon=".035"/></way>
+        <way><tag k="natural" v="water"/>
+          <nd lat="-.008" lon=".000"/><nd lat="-.005" lon=".007"/><nd lat=".003" lon=".006"/>
+          <nd lat="-.003" lon=".003"/><nd lat="-.008" lon=".000"/></way>
+        <way><tag k="highway" v="motorway"/><tag k="lit" v="yes"/>
+          <nd lat="-.048" lon="-.06"/><nd lat="-.016" lon="-.012"/><nd lat="-.011" lon=".017"/>
+          <nd lat="-.005" lon=".03"/><nd lat=".026" lon=".06"/></way>
+        <way><tag k="highway" v="primary"/><tag k="lit" v="no"/>
+          <nd lat="-.05" lon=".03"/><nd lat="-.011" lon=".017"/><nd lat=".003" lon=".014"/>
+          <nd lat=".025" lon="-.006"/><nd lat=".046" lon="-.01"/></way>
+    </osm>)",0,0,1,{});
+    // Synthetic lamp inventory for the preview town only. Leave gaps
+    // between neighbourhoods and keep the unlit approach road dark.
+    constexpr int n=FlightOverview::side;
+    for(int z=0;z<n;z+=11) for(int x=0;x<n;x+=5) {
+        int row=z+x/5;
+        if(row>=n || !map.pixels[row*n+x][0] || map.pixels[row*n+x][2]) continue;
+        if(sinf(x*.18f)+sinf(row*.21f)>-.9f)
+            glow(map.lights,n,{x+.5f,row+.5f},1.7f,215);
+    }
+    return map;
+}
+
 void testWorld() {
+    auto overview=previewFlightOverview();
+    auto sample=[&](int east,int south) {
+        int x=overview.side/2+int(east/overview.step),z=overview.side/2+int(south/overview.step);
+        return overview.pixels[z*overview.side+x];
+    };
+    if(!sample(0,1500)[0] || !sample(1900,-500)[1] || !sample(1892,1225)[2] ||
+       !sample(560,300)[3] || sample(-4000,-4000)!=FlightOverview::Pixel{})
+        throw runtime_error("Regional land use alignment");
+    World streets;
+    streets.roads.push_back({{{-20,0},{20,0}},5});
+    buildStreetLighting(streets);
+    if(!streets.lights.empty()) throw runtime_error("Unlit road created a light source");
+    streets.roads.front().lit=true;
+    buildStreetLighting(streets);
+    if(streets.lights.empty() || !streets.lights[World::lightSide*(World::lightSide/2)+World::lightSide/2])
+        throw runtime_error("Missing street lighting");
     auto airport=parse(R"(<osm><way><nd lat="0" lon="-.001"/><nd lat="0" lon=".001"/>
         <tag k="aeroway" v="runway"/><tag k="width" v="23"/></way></osm>)",0,0);
     if(airport.roads.size()!=1 || !airport.roads[0].runway || airport.roads[0].width!=23)

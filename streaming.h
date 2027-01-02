@@ -31,6 +31,11 @@ class MapStream {
     std::optional<FlightTerrain> region;
     double nextRegion=0;
     void updateRegion(bool enabled,double now,bool paused);
+    std::future<FlightOverview> overviewTask;
+    std::shared_ptr<std::atomic<bool>> overviewCancel;
+    std::shared_ptr<const FlightOverview> overview;
+    double nextOverview=0;
+    void updateOverview(bool flying,double now,bool paused);
     std::shared_ptr<std::atomic<bool>> cancel;
     struct Retry { double until=0; int delay=5; };
     std::map<Section,Retry> retry;
@@ -39,9 +44,11 @@ class MapStream {
     bool retain(Section key) const;
     void trim();
 public:
-    explicit MapStream(World first,std::optional<FlightTerrain> initialRegion={}) {
+    explicit MapStream(World first,std::optional<FlightTerrain> initialRegion={},
+                       std::shared_ptr<const FlightOverview> initialOverview={}) {
         reset(std::move(first));
         region=std::move(initialRegion);
+        overview=std::move(initialOverview);
     }
     ~MapStream() { stop(); }
     void stop();
@@ -49,6 +56,7 @@ public:
     void update(Point player,double now,bool paused=false,const std::vector<Point>& teammates={},
                 std::optional<Point> flightDirection={},bool preload=false);
     const FlightTerrain* flightTerrain() const { return region?&*region:nullptr; }
+    const auto& flightOverview() const { return overview; }
     void advance(Point& player,Point movement);
     void recenter(Point& player,bool airborne=false);
     float flightNode(Point p,bool includeDepth=false) const;
@@ -60,6 +68,8 @@ public:
         return it==loaded.end()?flightFrame:it->second;
     }
     const auto& sections() const { return loaded; }
+    bool localSection(Section key) const;
+    bool hasLocalDetail(Point p) const { auto key=locate(p); return localSection(key) && loaded.count(key); }
     bool contains(Point p) const { return loaded.count(locate(p))!=0; }
     Point offset(Section key) const;
     Point origin() const { return offset({0,0})*(-1); }

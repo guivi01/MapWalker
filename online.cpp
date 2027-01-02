@@ -10,6 +10,8 @@
 using namespace std;
 
 namespace {
+// Plane snapshots have no equipped weapon. Keep v3 peers rendering a standard plane.
+constexpr Weapon cessnaMarker=Weapon::Minimi;
 constexpr float roomExtent=5000000.f;
 void require(bool ok) {
     if(!ok) throw runtime_error("Invalid or incompatible multiplayer data.");
@@ -650,12 +652,13 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
         else w.select(a.skin);
         if(lobby) {
             auto& ride=w.vehicle;
+            Ride aircraft=a.weapon==cessnaMarker?Ride::Cessna400:Ride::Plane;
             if(airborne && a.eyes && a.pitch>=-1 && a.pitch<1) {
                 float pitch,roll;
                 decodePlanePose(a.pitch,pitch,roll);
                 if(!following) ride={};
                 float amount=following?blend:1.f;
-                ride.kind=Ride::Plane;
+                ride.kind=aircraft;
                 ride.mounted=true;
                 ride.centre=pos;
                 ride.yaw=followAngle(ride.yaw,atan2f(a.face.x,a.face.z),amount);
@@ -667,7 +670,7 @@ void Online::animate(Encounter& game,const MapStream& map,Walker& self,float dt)
                     map.flightHeight(pos)+ride.altitude;
                 ride.spin=remainderf(ride.spin+dt*38,2*PI);
             } else if(a.low) {
-                ride.kind=a.move==Strike::LeftStomp?Ride::Plane:a.move==Strike::RightPunch?Ride::Trail:Ride::Hatchback;
+                ride.kind=a.move==Strike::LeftStomp?aircraft:a.move==Strike::RightPunch?Ride::Trail:Ride::Hatchback;
                 ride.mounted=true;
                 ride.yaw=atan2f(a.face.x,a.face.z);
                 ride.speed=a.range-5;
@@ -746,6 +749,7 @@ void Online::publish(Encounter& game,GameClock& clock,const Walker& walker,Point
         wire.range=ride.speed+5;
         wire.pitch=ride.turn;
         if(ride.plane()) {
+            wire.weapon=ride.kind==Ride::Cessna400?cessnaMarker:Weapon::None;
             wire.move=Strike::LeftStomp;
             wire.range=clamp(ride.altitude*(40.f/Vehicle::ceiling),0.f,40.f);
             wire.pitch=ride.bank;
@@ -932,9 +936,9 @@ void testOnline(const char* sample) {
     }
     guest.audio(pcm);
     until("Social lobby voice",[&] { tick(); return host.audio({})[1]==pcm; });
-    auto testAerobatics=[&](Vehicle& pilot,const Vehicle& seen) {
+    auto testAerobatics=[&](Vehicle& pilot,const Vehicle& seen,Ride model) {
         pilot={};
-        pilot.kind=Ride::Plane;
+        pilot.kind=model;
         pilot.mounted=true;
         pilot.altitude=pilot.height=180;
         pilot.yaw=.7f;
@@ -946,7 +950,7 @@ void testOnline(const char* sample) {
             pilot.roll=pose.z;
             until("Aircraft pitch and roll",[&] {
                 tick();
-                return seen.plane() && matches(seen.yaw,pilot.yaw) &&
+                return seen.kind==model && matches(seen.yaw,pilot.yaw) &&
                        matches(seen.pitch,pilot.pitch) && matches(seen.roll+seen.bank,pilot.roll+pilot.bank)
                        && abs(seen.altitude-pilot.altitude)<.01f;
             });
@@ -955,12 +959,12 @@ void testOnline(const char* sample) {
         pilot.altitude=pilot.height=pilot.roll=pilot.pitch=pilot.bank=0;
         until("Aircraft touchdown",[&] {
             tick();
-            return seen.plane() && seen.altitude==0 && seen.roll==0;
+            return seen.kind==model && seen.altitude==0 && seen.roll==0;
         });
         pilot={};
         until("Pilot on foot",[&]{ tick(); return !seen.mounted; });
     };
-    testAerobatics(two.vehicle,game.allies[guest.seat].walker.vehicle);
+    testAerobatics(two.vehicle,game.allies[guest.seat].walker.vehicle,Ride::Cessna400);
     World tokyo=demo();
     tokyo.geographic=true;
     tokyo.latitude=35.6595;
@@ -1213,7 +1217,7 @@ void testOnline(const char* sample) {
         auto& plane=copy.allies[0].walker.vehicle;
         return plane.plane() && abs(plane.altitude-Vehicle::ceiling)<.01f;
     });
-    testAerobatics(one.vehicle,copy.allies[host.seat].walker.vehicle);
+    testAerobatics(one.vehicle,copy.allies[host.seat].walker.vehicle,Ride::Plane);
     one.vehicle=two.vehicle={};
     a={-249,0}; b={247,0};
     roaming.advance(a,{-2,0});

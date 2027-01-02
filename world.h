@@ -25,7 +25,8 @@ struct Area {
 struct Vertex { Point p; float y; };
 // Values 0 and 1 are reserved for ordinary raylib texture coordinates.
 enum class Finish { Plain=2, Stone, Brick, Plaster, Timber, Slate, Tile, Metal, Glass, Concrete,
-                    Grass, Paving, Asphalt, Gravel, Water, Leaves, Soil, Siding, Ceramic, Membrane, Railing, Sea, Regional };
+                    Grass, Paving, Asphalt, Gravel, Water, Leaves, Soil, Siding, Ceramic, Membrane, Railing, Sea, Regional,
+                    DistantWall, Lamp };
 struct Face { Vertex a,b,c; std::uint32_t rgb; Finish finish=Finish::Plain; };
 // Face ranges for one exterior wall. A photograph replaces its generated
 // windows and trim without disturbing the adjoining walls or roof geometry.
@@ -49,7 +50,7 @@ struct Building : Area {
     std::vector<Face> shell, details, trim;
     std::vector<Facade> facades;
 };
-struct Road { Path path; float width; Finish surface=Finish::Plain; bool runway=false,taxiway=false,raceable=true; };
+struct Road { Path path; float width; Finish surface=Finish::Plain; bool runway=false,taxiway=false,raceable=true,lit=false; };
 enum class CrownType { Default, Round, Palm, Column, Pine, FanPalm };
 struct Tree {
     Point p;
@@ -61,14 +62,6 @@ struct Tree {
     float radius() const { return height*(form==CrownType::FanPalm?.023f:.034f); }
 };
 constexpr float limit=250;
-constexpr float detailRadius=50;
-// Distance to the nearest part of the object, including height above terrain.
-inline bool closeDetail(Point p,float y,Point lo,Point hi,float bottom,float top) {
-    float x=p.x<lo.x?lo.x-p.x:p.x>hi.x?p.x-hi.x:0;
-    float z=p.z<lo.z?lo.z-p.z:p.z>hi.z?p.z-hi.z:0;
-    float dy=y<bottom?bottom-y:y>top?y-top:0;
-    return x*x+z*z+dy*dy<=detailRadius*detailRadius;
-}
 constexpr bool nearTenerifeSurvey(double lat,double lon) {
     return lat>28.39 && lat<28.60 && lon>-16.43 && lon< -16.11;
 }
@@ -93,6 +86,20 @@ struct FlightTerrain {
 };
 FlightTerrain loadFlightTerrain(double lat,double lon,double scale,Point centre,
                                 const std::atomic<bool>& cancel);
+
+// Visual coverage only. One texel encodes built-up land, woodland, roads and
+// inland water. Never use these estimates for navigation or surface heights.
+struct FlightOverview {
+    static constexpr int side=2048;
+    static constexpr float step=8, radius=side*step/2;
+    Point centre;
+    using Pixel=std::array<unsigned char,4>;
+    std::vector<Pixel> pixels=std::vector<Pixel>(side*side);
+    std::vector<unsigned char> lights;
+};
+FlightOverview loadFlightOverview(double lat,double lon,double scale,Point centre,
+                                  const std::atomic<bool>& cancel);
+FlightOverview previewFlightOverview();
 
 struct Border {
     int dx,dz;
@@ -127,12 +134,16 @@ struct World {
     std::vector<Building> blocks;
     std::vector<Area> parks, water;
     std::vector<Road> roads;
+    Path lamps;
+    static constexpr int lightSide=512;
+    std::vector<unsigned char> lights;
     Path aerodromes;
     std::vector<Tree> trees;
     std::vector<BankPatch> banks;
     Terrain terrain;
     std::vector<Face> land;
     std::vector<LandBatch> landBatches;
+    std::uint64_t landRevision=0;
     Vertex renderCentre{},renderExtent{};
     std::size_t baseCount=0;
     Point spawn;
@@ -154,6 +165,7 @@ World loadSection(double lat,double lon,double scale,const std::vector<Border>& 
 extern thread_local const std::atomic<bool>* streamCancel;
 bool cacheMapResponse(const std::string& file,const std::string& body);
 void buildLand(World& world);
+void buildStreetLighting(World& world);
 void testTerrain();
 World demo();
 enum class MapStage { Start, Cache, Download, Retry, Streets, Scenery, Geometry };

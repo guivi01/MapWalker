@@ -480,12 +480,12 @@ int checkFacades() {
     Camera3D cam{{0,2,8},{0,2,0},{0,1,0},45,CAMERA_PERSPECTIVE};
     BeginDrawing();
     light.beginShadow({},20,0);
-    drawBuilding(wall,true,false);
+    drawBuilding(wall,BuildingDetail::Shadow);
     light.endShadow();
     ClearBackground(BLACK);
     BeginMode3D(cam);
     light.beginScene();
-    drawBuilding(wall,false,true,&photos);
+    drawBuilding(wall,BuildingDetail::Trim,&photos);
     light.endScene();
     EndMode3D();
     Image screen=LoadImageFromScreen();

@@ -77,7 +77,7 @@ bool Vehicle::fits(const MapStream& map,Point p,float angle,optional<Point> cabi
     return true;
 }
 bool Vehicle::mount(Ride type,const MapStream& map,Point& p,Point direction,optional<Point> cabinet) {
-    if(mounted || type==Ride::Foot || type==Ride::Plane) return false;
+    if(mounted || (type!=Ride::Hatchback && type!=Ride::Trail)) return false;
     Vehicle next;
     next.kind=type;
     float angle=atan2f(direction.x,direction.z);
@@ -308,46 +308,116 @@ void wheel(float x,float y,float z,float steer,float spin,bool car) {
         disc(0,.225f,.218f,chrome);
         disc(0,.196f,.221f,charcoal);
         disc(0,.077f,.24f,chrome);
+        disc(0,.047f,.245f,charcoal);
+        disc(0,.025f,.25f,chrome);
         for(int i=0;i<6;i++) {
             rlRotatef(60,1,0,0);
-            box(0,.124f,0,.235f,.15f,.047f,chrome);
+            box(0,.124f,0,.235f,.15f,.033f,chrome);
+            box(0,.062f,0,.245f,.012f,.012f,rubber);
         }
     } else {
         disc(0,.081f,.113f,chrome);
+        disc(0,.058f,.122f,charcoal);
+        disc(0,.034f,.149f,chrome);
         for(int i=0;i<24;i++) {
             rlRotatef(15,1,0,0);
             box(0,.253f,0,.104f,.074f,.074f,rubber);
             box(0,.216f,0,.078f,.019f,.061f,chrome);
             rod({i%2?.04f:-.04f,.047f,0},{0,.21f,.03f},.004f,chrome,5);
-            box(0,.285f,0,.084f,.016f,.035f,charcoal);
+            box(0,.284f,0,.112f,.016f,.035f,charcoal);
         }
     }
     rlPopMatrix();
 }
 // Eight-sided horizontal sections give the body tapered corners and sloped glass.
 struct Ring { float y,w,rear,nose,cut; };
-void shell(Ring bottom,Ring top,Color paint) {
+void surfaceTriangle(Vector3 p,Vector3 q,Vector3 r) {
+    auto n=Vector3Normalize(Vector3CrossProduct(Vector3Subtract(q,p),Vector3Subtract(r,p)));
+    rlNormal3f(n.x,n.y,n.z);
+    for(auto v:{p,q,r}) rlVertex3f(v.x,v.y,v.z);
+}
+void shell(Ring bottom,Ring top,Color paint,bool closeBottom=false) {
     auto ring=[](Ring r) {
         float w=r.w,z=r.rear,f=r.nose,y=r.y,c=r.cut;
         return array<Vector3,8>{{{-w+c,y,z},{w-c,y,z},{w,y,z+c},{w,y,f-c},
                                   {w-c,y,f},{-w+c,y,f},{-w,y,f-c},{-w,y,z+c}}};
     };
     auto a=ring(bottom),b=ring(top);
-    auto tri=[&](Vector3 p,Vector3 q,Vector3 r) {
-        auto n=Vector3Normalize(Vector3CrossProduct(Vector3Subtract(q,p),Vector3Subtract(r,p)));
-        rlNormal3f(n.x,n.y,n.z);
-        for(auto v:{p,q,r}) rlVertex3f(v.x,v.y,v.z);
-    };
     rlBegin(RL_TRIANGLES);
     rlTexCoord2f(2,0);
     rlColor4ub(paint.r,paint.g,paint.b,255);
     for(int i=0;i<8;i++) {
         int j=(i+1)%8;
-        tri(a[i],b[i],b[j]); tri(a[i],b[j],a[j]);
-        if(i>0 && i<7) tri(b[0],b[j],b[i]);
+        surfaceTriangle(a[i],b[i],b[j]);
+        surfaceTriangle(a[i],b[j],a[j]);
+        if(i>0 && i<7) {
+            surfaceTriangle(b[0],b[j],b[i]);
+            if(closeBottom) surfaceTriangle(a[0],a[i],a[j]);
+        }
     }
     rlTexCoord2f(0,0);
     rlEnd();
+}
+// Span stations describe a cambered wing with a thin trailing edge and raised tips.
+struct Station { float x,y,chord; Color paint; };
+void wing(const array<Station,7>& stations) {
+    auto section=[](Station p,float s) {
+        array<Vector3,8> points{};
+        int i=0;
+        constexpr Vector2 profile[]={{.016f,-.87f},{-.024f,-.87f},{-.06f,.38f},{-.04f,.71f},
+                                    {.01f,.8f},{.075f,.72f},{.115f,.34f},{.092f,-.18f}};
+        for(Vector2 a:profile)
+            points[i++]={p.x*s,p.y+a.x*p.chord,a.y*p.chord};
+        return points;
+    };
+    rlBegin(RL_TRIANGLES);
+    rlTexCoord2f(2,0);
+    for(float s:{-1.f,1.f}) {
+        auto triangle=[s](Vector3 a,Vector3 b,Vector3 c) {
+            if(s<0) swap(b,c);
+            surfaceTriangle(a,b,c);
+        };
+        auto a=section(stations[0],s);
+        for(size_t k=1;k<size(stations);k++) {
+            auto b=section(stations[k],s);
+            Color c=stations[k-1].paint;
+            rlColor4ub(c.r,c.g,c.b,255);
+            for(int i=0;i<8;i++) {
+                int j=(i+1)%8;
+                triangle(a[i],b[i],b[j]);
+                triangle(a[i],b[j],a[j]);
+            }
+            a=b;
+        }
+        for(int i=1;i<7;i++) triangle(a[0],a[i+1],a[i]);
+    }
+    rlTexCoord2f(0,0);
+    rlEnd();
+}
+void highWing(Color white,Color blue,Color gold) {
+    wing({{{0,2.12f,1,white},{2.4f,2.17f,1,white},
+        {4.91f,2.23f,.81f,gold},{5.03f,2.233f,.8f,white},{5.14f,2.236f,.79f,blue},
+        {5.4f,2.242f,.76f,blue},{5.48f,2.244f,.65f,blue}}});
+    for(float s:{-1.f,1.f}) {
+        // Separate the inboard flaps from the outboard ailerons.
+        rod({s*.68f,2.176f,-.55f},{s*2.4f,2.212f,-.55f},.012f,charcoal,6);
+        rod({s*2.4f,2.212f,-.55f},{s*5.14f,2.27f,-.435f},.012f,charcoal,6);
+        rod({s*2.4f,2.212f,-.55f},{s*2.4f,2.187f,-.87f},.012f,charcoal,6);
+        rod({s*5.47f,2.25f,.29f},{s*5.47f,2.25f,.46f},.06f,s>0?red:Color{40,220,111,255});
+    }
+}
+void landingGear(Color white,Color blue) {
+    for(float x:{-1.12f,0.f,1.12f}) {
+        float z=x?-.55f:1.86f;
+        rod({x*.36f,.86f,z},{x,.24f,z},.064f,chrome);
+        rod({x-.09f,.24f,z},{x+.09f,.24f,z},.24f,rubber,18);
+        rod({x-.1f,.24f,z},{x+.1f,.24f,z},.11f,chrome);
+        rlPushMatrix();
+        rlTranslatef(x,0,z);
+        shell({.25f,.13f,-.45f,.27f,.12f},{.41f,.15f,-.33f,.24f,.12f},blue,true);
+        shell({.41f,.15f,-.33f,.24f,.12f},{.53f,.08f,-.16f,.13f,.06f},white);
+        rlPopMatrix();
+    }
 }
 void lightPlane(const Vehicle& v,bool inside=false) {
     constexpr Color white{243,241,224,255},blue{26,78,133,255},gold{245,163,36,255};
@@ -355,37 +425,40 @@ void lightPlane(const Vehicle& v,bool inside=false) {
     if(inside) {
         shell({1.32f,.66f,.86f,2.33f,.21f},{1.43f,.63f,.86f,2.28f,.2f},blue);
     } else {
-        shell({.68f,.47f,-1.2f,2.15f,.21f},{1.32f,.66f,-1.45f,2.33f,.21f},white);
+        shell({.68f,.47f,-1.2f,2.15f,.21f},{1.32f,.66f,-1.45f,2.33f,.21f},white,true);
         shell({1.32f,.66f,-1.45f,2.33f,.21f},{1.43f,.63f,-1.43f,2.28f,.2f},blue);
         shell({1.43f,.63f,-1.43f,1.26f,.16f},{2.07f,.56f,-.88f,.71f,.13f},glass);
+        for(float s:{-1.f,1.f}) {
+            box(s*.317f,1.21f,2.31f,.225f,.108f,.055f,rubber);
+            box(s*.317f,1.21f,2.342f,.21f,.012f,.015f,chrome);
+            rod({s*.63f,1.42f,-1.27f},{s*.56f,2.08f,-.75f},.063f,white);
+            rod({s*.66f,1.31f,-.27f},{s*.49f,.73f,-.27f},.011f,blue);
+            box(s*.642f,1.23f,-.12f,.065f,.038f,.17f,charcoal);
+        }
+        rod({0,1.43f,1.26f},{0,2.07f,.71f},.021f,white);
     }
     DrawCylinderEx({0,1.18f,-.84f},{0,1.49f,-5.3f},.64f,.14f,16,white);
-    box(0,1.48f,-4.83f,3.85f,.105f,.82f,white);
+    shell({1.43f,1.89f,-5.26f,-4.42f,.19f},{1.54f,1.89f,-5.26f,-4.42f,.19f},white,true);
+    box(0,1.54f,-5.01f,3.76f,.014f,.022f,blue);
     rlPushMatrix();
     rlTranslatef(0,2.05f,-4.96f);
     rlRotatef(-23,1,0,0);
-    box(0,0,0,.14f,1.58f,.89f,blue);
-    box(0,.54f,0,.15f,.13f,.91f,gold);
+    shell({-.72f,.08f,-.54f,.86f,.05f},{.79f,.065f,-.41f,.27f,.04f},blue,true);
+    box(0,.54f,-.04f,.155f,.13f,.82f,gold);
+    box(0,.83f,-.24f,.09f,.09f,.14f,red);
+    for(float s:{-1.f,1.f})
+        rod({s*.081f,-.64f,-.24f},{s*.067f,.78f,-.24f},.012f,white,6);
     rlPopMatrix();
-    box(0,2.12f,0,10.8f,.16f,1.48f,white);
-    rod({-5.4f,2.11f,.73f},{5.4f,2.11f,.73f},.09f,white);
+    highWing(white,blue,gold);
+    rod({0,2.22f,.04f},{0,2.55f,-.13f},.019f,charcoal);
     for(float s:{-1.f,1.f}) {
-        box(s*5.31f,2.12f,0,.34f,.17f,1.49f,blue);
-        box(s*4.97f,2.12f,0,.12f,.17f,1.49f,gold);
-        box(s*5.49f,2.12f,.48f,.06f,.11f,.18f,s>0?red:Color{40,220,111,255});
-        box(s*3.1f,2.1f,-.75f,4.1f,.07f,.14f,chrome);
-        rod({s*.49f,.83f,.4f},{s*3.59f,2.07f,.2f},.048f,white);
+        rod({s*.49f,.83f,.4f},{s*3.59f,2.18f,.2f},.048f,white);
         rod({s*.62f,1.4f,1.11f},{s*.54f,2.08f,.59f},.043f,white);
         rod({s*.64f,1.4f,-.27f},{s*.56f,2.1f,-.27f},.04f,white);
         rod({s*.64f,1.24f,2.05f},{s*.65f,1.24f,-1.22f},.042f,gold);
         rod({s*.61f,1.34f,-1.2f},{s*.14f,1.52f,-5.16f},.063f,blue);
     }
-    for(float x:{-1.12f,0.f,1.12f}) {
-        float z=x?-.55f:1.86f;
-        rod({x*.36f,.86f,z},{x,.24f,z},.064f,chrome);
-        rod({x-.09f,.24f,z},{x+.09f,.24f,z},.24f,rubber,18);
-        rod({x-.1f,.24f,z},{x+.1f,.24f,z},.11f,chrome);
-    }
+    landingGear(white,blue);
     rlPushMatrix();
     rlTranslatef(0,1.13f,2.43f);
     rlRotatef(v.spin*RAD2DEG,0,0,1);
@@ -396,29 +469,134 @@ void lightPlane(const Vehicle& v,bool inside=false) {
     DrawCylinderEx({0,0,-.14f},{0,0,.29f},.21f,.03f,16,blue);
     rlPopMatrix();
 }
+void cessna400(const Vehicle& v,bool inside=false) {
+    constexpr Color pearl{248,248,240,255},wine{171,25,46,255},navy{28,43,68,255};
+    wing({{{0,.78f,1.21f,pearl},{.8f,.8f,1.17f,pearl},{3.f,.97f,.92f,pearl},
+           {4.94f,1.12f,.7f,navy},{5.02f,1.126f,.69f,pearl},{5.12f,1.134f,.68f,wine},
+           {5.46f,1.16f,.55f,wine}}});
+    for(float s:{-1.f,1.f}) {
+        rod({s*.68f,.85f,-.65f},{s*3,1.01f,-.51f},.011f,navy,6);
+        rod({s*3,1.01f,-.51f},{s*5.12f,1.165f,-.38f},.011f,navy,6);
+        rod({s*3,1.01f,-.51f},{s*3,.985f,-.8f},.011f,navy,6);
+        rod({s*5.45f,1.18f,.2f},{s*5.45f,1.18f,.38f},.052f,s>0?red:Color{40,220,111,255});
+        rod({s*.612f,1.3f,1.07f},{s*.48f,1.89f,.23f},.036f,inside?navy:pearl);
+        rod({s*.68f,1.32f,-.52f},{s*.655f,1.53f,-.52f},.034f,pearl);
+        rod({s*.655f,1.53f,-.52f},{s*.59f,1.73f,-.52f},.034f,pearl);
+        rod({s*.59f,1.73f,-.52f},{s*.47f,1.9f,-.52f},.034f,pearl);
+    }
+    // Oval cross sections from tail cone to spinner. The upper arcs form the canopy.
+    struct Frame { float z,y,width,top,bottom; bool window=false; };
+    constexpr Frame frames[]={
+        {-4.91f,1.48f,.035f,.045f,.045f},{-4.18f,1.45f,.16f,.24f,.16f},
+        {-2.5f,1.38f,.34f,.43f,.32f},{-1.62f,1.34f,.54f,.61f,.54f,true},
+        {-.72f,1.32f,.68f,.82f,.69f,true},{.23f,1.32f,.68f,.8f,.69f,true},
+        {1.08f,1.29f,.61f,.3f,.57f},{1.94f,1.26f,.54f,.26f,.43f},
+        {2.36f,1.25f,.38f,.19f,.28f},{2.43f,1.25f,.18f,.16f,.16f}};
+    auto oval=[](Frame f) {
+        array<Vector3,24> points;
+        for(int i=0;i<24;i++) {
+            float a=i*PI/12,c=cosf(a);
+            points[i]={sinf(a)*f.width,f.y+c*(c>0?f.top:f.bottom),f.z};
+        }
+        return points;
+    };
+    rlBegin(RL_TRIANGLES);
+    rlTexCoord2f(2,0);
+    auto a=oval(frames[0]);
+    for(size_t k=1;k<size(frames);k++) {
+        auto b=oval(frames[k]);
+        if(!inside || frames[k-1].z>=1.f) {
+            for(int i=0;i<24;i++) {
+                int j=(i+1)%24,arc=min(i,23-i);
+                bool glazed=frames[k-1].window && arc<6 && (arc>=3 || !frames[k].window);
+                Color color=glazed?glass:arc==6?wine:arc>=8?navy:pearl;
+                rlColor4ub(color.r,color.g,color.b,255);
+                surfaceTriangle(a[i],b[i],b[j]);
+                surfaceTriangle(a[i],b[j],a[j]);
+            }
+        }
+        a=b;
+    }
+    rlTexCoord2f(0,0);
+    rlEnd();
+    if(inside) {
+        // Bridge the instrument panel to the base of the curved windshield.
+        box(0,1.535f,1.04f,1.14f,.12f,.26f,charcoal);
+        return;
+    }
+    landingGear(pearl,wine);
+    for(float s:{-1.f,1.f}) {
+        rod({s*.29f,1.26f,2.33f},{s*.29f,1.26f,2.404f},.088f,rubber,16);
+        rod({s*.68f,1.28f,-.38f},{s*.68f,1.28f,-.18f},.021f,chrome);
+        rod({s*.51f,1.05f,1.77f},{s*.54f,.97f,1.6f},.047f,charcoal);
+    }
+    shell({1.41f,1.84f,-4.84f,-4.f,.32f},{1.5f,1.84f,-4.84f,-4.f,.32f},pearl,true);
+    box(0,1.501f,-4.62f,3.44f,.014f,.026f,navy);
+    shell({1.43f,.095f,-4.87f,-2.96f,.07f},{2.43f,.062f,-4.9f,-4.09f,.045f},wine,true);
+    shell({2.43f,.062f,-4.9f,-4.09f,.045f},{2.53f,.06f,-4.9f,-4.18f,.045f},pearl);
+    shell({2.53f,.06f,-4.9f,-4.18f,.045f},{2.71f,.05f,-4.91f,-4.36f,.04f},navy);
+    box(0,2.73f,-4.75f,.065f,.06f,.1f,red);
+    rlPushMatrix();
+    rlTranslatef(0,1.25f,2.49f);
+    rlRotatef(v.spin*RAD2DEG,0,0,1);
+    for(int blade=0;blade<3;blade++) {
+        DrawCylinderEx({0,.11f,0},{.08f,.89f,0},.075f,.045f,10,rubber);
+        rod({.08f,.89f,0},{.09f,.97f,0},.046f,pearl);
+        rlRotatef(120,0,0,1);
+    }
+    DrawCylinderEx({0,0,-.09f},{0,0,.34f},.19f,.026f,20,chrome);
+    rlPopMatrix();
+}
 void hatch(const Vehicle& v) {
     constexpr Color paint{26,146,159,255},trim{15,97,115,255};
-    shell({.19f,.79f,-1.91f,1.91f,.15f},{.43f,.85f,-1.98f,1.98f,.12f},trim);
+    Color tail=v.braking?Color{255,52,29,255}:red;
+    shell({.19f,.79f,-1.91f,1.91f,.15f},{.43f,.85f,-1.98f,1.98f,.12f},trim,true);
     shell({.43f,.85f,-1.98f,1.98f,.12f},{.86f,.84f,-1.90f,1.86f,.15f},paint);
     shell({.86f,.84f,-1.90f,1.86f,.15f},{.95f,.81f,-1.84f,1.05f,.11f},paint);
     shell({.95f,.81f,-1.84f,1.05f,.11f},{1.44f,.68f,-1.47f,.42f,.10f},glass);
     shell({1.44f,.69f,-1.49f,.44f,.1f},{1.50f,.65f,-1.43f,.39f,.11f},paint);
     box(0,1.436f,-1.505f,1.29f,.055f,.18f,trim);
     box(0,.62f,1.955f,1.36f,.23f,.078f,rubber);
-    box(0,.65f,1.997f,1.26f,.025f,.012f,chrome);
+    for(int i=-2;i<=2;i++) box(0,.62f+i*.039f,1.997f,.8f,.014f,.012f,i==1?chrome:charcoal);
+    rod({0,.635f,2.f},{0,.635f,2.018f},.064f,chrome,16);
+    rod({0,.635f,2.018f},{0,.635f,2.022f},.042f,trim,16);
     box(0,.36f,1.975f,.93f,.11f,.04f,charcoal);
+    // Recessed roof glass, hatch release and rear screen wiper.
+    box(0,1.502f,-.185f,1.03f,.012f,.84f,rubber);
+    box(0,1.51f,-.185f,.98f,.009f,.79f,glass);
+    box(0,.63f,-1.957f,.36f,.058f,.032f,charcoal);
+    rod({0,.962f,-1.85f},{.29f,1.066f,-1.782f},.014f,charcoal);
+    rod({.02f,1.04f,-1.795f},{.56f,1.09f,-1.758f},.012f,rubber);
     for(float side:{-1.f,1.f}) {
+        box(side*.816f,.235f,0,.093f,.09f,1.78f,charcoal);
+        box(side*.61f,1.492f,-.52f,.024f,.017f,1.63f,trim);
+        rod({side*.09f,.974f,1.035f},{side*.48f,1.026f,.971f},.012f,rubber);
         for(float end:{-1.f,1.f}) {
             wheel(side*.772f,.32f,end*1.27f,end>0?v.turn*.38f:0,v.spin,true);
             if(side>0) {
                 box(0,.46f,1.965f*end,1.57f,.10f,.088f,charcoal);
                 box(0,.47f,2.014f*end,.43f,.115f,.018f,chrome);
             }
-            box(side*.852f,.59f,end*.85f,.015f,.029f,1.68f,trim);
+            // Flared lip follows the wheel opening down to the sill.
+            for(int i=-6;i<=6;i++) {
+                float a=i*.29f;
+                rlPushMatrix();
+                rlTranslatef(side*.848f,.32f,end*1.27f);
+                rlRotatef(a*RAD2DEG,1,0,0);
+                box(0,.345f,0,.074f,.065f,.109f,charcoal);
+                box(0,.387f,0,.054f,.028f,.118f,trim);
+                rlPopMatrix();
+            }
+            box(side*.852f,.59f,end*.48f,.015f,.029f,.94f,trim);
             box(side*.844f,.824f,end*.55f-.39f,.024f,.03f,.15f,charcoal);
         }
-        box(side*.54f,.678f,1.965f,.31f,.126f,.078f,lamp);
-        box(side*.56f,.70f,-1.937f,.36f,.18f,.079f,v.braking?Color{255,52,29,255}:red);
+        box(side*.554f,.684f,1.943f,.382f,.18f,.104f,charcoal);
+        box(side*.526f,.69f,1.991f,.276f,.119f,.02f,lamp);
+        box(side*.702f,.69f,1.991f,.054f,.119f,.021f,amber);
+        box(side*.59f,.35f,1.966f,.22f,.099f,.055f,rubber);
+        box(side*.59f,.35f,1.995f,.15f,.052f,.01f,chrome);
+        box(side*.56f,.70f,-1.937f,.36f,.18f,.079f,tail);
+        box(side*.424f,.66f,-1.98f,.062f,.036f,.015f,chrome);
         box(side*.56f,.66f,-1.978f,.31f,.036f,.012f,amber);
         box(side*.91f,.99f,.69f,.22f,.105f,.14f,trim);
         box(side*.91f,.99f,.615f,.16f,.07f,.012f,chrome);
@@ -429,15 +607,44 @@ void hatch(const Vehicle& v) {
         rod({side*.856f,.34f,-.27f},{side*.842f,.89f,-.27f},.009f,trim,6);
         rod({side*.57f,.947f,1.095f},{side*.50f,.871f,1.81f},.009f,trim,6);
     }
-    box(0,1.41f,-1.50f,.54f,.032f,.034f,red);
+    box(0,1.41f,-1.55f,.54f,.032f,.034f,tail);
     box(0,.76f,-1.935f,.13f,.055f,.034f,chrome);
     rod({-.48f,.19f,-1.8f},{-.48f,.19f,-2.f},.047f,charcoal);
 }
 void trail(const Vehicle& v) {
     wheel(0,.29f,-.62f,0,v.spin,false);
     wheel(0,.29f,.62f,v.turn*.42f,v.spin,false);
+    // Chain drive on the opposite side from the silencer.
+    rod({.066f,.29f,-.62f},{.079f,.29f,-.62f},.112f,charcoal,20);
+    rod({.079f,.29f,-.62f},{.084f,.29f,-.62f},.085f,chrome,20);
+    rod({.08f,.4f,-.62f},{.08f,.43f,-.06f},.013f,rubber);
+    rod({.08f,.18f,-.62f},{.08f,.32f,-.06f},.013f,rubber);
+    rod({-.24f,1.18f,.46f},{.24f,1.18f,.46f},.018f,chrome);
+    box(0,1.21f,.5f,.197f,.089f,.05f,rubber);
+    rod({0,.981f,.195f},{0,1.008f,.195f},.046f,charcoal,16);
+    box(0,.535f,-.876f,.164f,.087f,.021f,chrome);
+    box(0,.459f,-.856f,.145f,.238f,.022f,rubber);
     for(float s:{-1.f,1.f}) {
         float x=.095f*s;
+        // Round mirrors, levers and fork-mounted indicators.
+        rod({s*.22f,1.18f,.46f},{s*.41f,1.37f,.49f},.011f,chrome);
+        rod({s*.41f,1.37f,.49f},{s*.41f,1.37f,.525f},.075f,rubber,16);
+        rod({s*.41f,1.37f,.483f},{s*.41f,1.37f,.49f},.064f,chrome,16);
+        rod({s*.22f,1.18f,.46f},{s*.28f,1.2f,.545f},.011f,charcoal);
+        rod({s*.28f,1.2f,.545f},{s*.4f,1.18f,.50f},.009f,chrome);
+        for(float end:{-1.f,1.f}) {
+            float y=end>0?.91f:.64f,z=end>0?.49f:-.81f;
+            rod({s*.062f,y,z},{s*.18f,y,z},.015f,charcoal);
+            rod({s*.18f,y,z-.035f},{s*.18f,y,z+.035f},.043f,rubber);
+            rod({s*.18f,y,z+.035f*end},{s*.18f,y,z+.048f*end},.037f,amber);
+        }
+        for(int i=0;i<6;i++) {
+            float y=.64f+i*.035f,z=.62f-(y-.29f)*.341f;
+            rod({x,y,z},{x,y+.024f,z-.008f},.039f,rubber);
+            rod({x,.46f+i*.032f,-.528f+i*.0175f},{x,.475f+i*.032f,-.52f+i*.0175f},.046f,chrome);
+        }
+        rod({x,.29f,.62f},{s*.131f,.29f,.62f},.019f,charcoal);
+        rod({x,.29f,-.62f},{s*.131f,.29f,-.62f},.019f,charcoal);
         rod({x,.29f,-.62f},{x,.32f,0},.022f,charcoal);
         rod({x,.29f,-.62f},{x,.71f,-.39f},.024f,chrome);
         rod({x,.45f,-.54f},{x,.71f,-.39f},.037f,red);
@@ -459,12 +666,21 @@ void trail(const Vehicle& v) {
         box(0,.342f,0,.15f,.038f,.083f,red);
         rlPopMatrix();
     }
-    box(0,.54f,-.23f,.255f,.28f,.34f,red);
+    shell({.4f,.112f,-.34f,-.08f,.035f},{.68f,.14f,-.415f,-.06f,.043f},red,true);
+    for(float s:{-1.f,1.f}) {
+        box(s*.134f,.615f,-.28f,.018f,.062f,.183f,chrome);
+        box(s*.145f,.615f,-.28f,.008f,.028f,.148f,rubber);
+    }
     rod({-.152f,.377f,-.045f},{.152f,.377f,-.045f},.144f,chrome,20);
     for(int i=0;i<7;i++) box(0,.423f+i*.031f,.132f,.216f,.019f,.192f,charcoal);
     rod({-.11f,.49f,.19f},{-.155f,.26f,.31f},.026f,chrome);
     rod({-.155f,.26f,.31f},{-.155f,.225f,-.43f},.029f,chrome);
     rod({-.155f,.225f,-.27f},{-.155f,.264f,-.90f},.059f,chrome);
+    for(float z:{-.37f,-.78f}) {
+        float y=.225f-(z+.27f)*.062f;
+        rod({-.155f,y,z},{-.155f,y,z-.029f},.064f,charcoal);
+    }
+    rod({-.155f,.254f,-.74f},{-.095f,.345f,-.53f},.017f,charcoal);
     rod({-.155f,.264f,-.9f},{-.155f,.264f,-.915f},.036f,rubber);
     box(0,.757f,-.23f,.315f,.106f,.43f,rubber);
     box(0,.711f,-.23f,.318f,.021f,.434f,chrome);
@@ -478,7 +694,8 @@ void trail(const Vehicle& v) {
     rod({0,.909f,.394f},{0,.909f,.555f},.107f,red,20);
     rod({0,.909f,.55f},{0,.909f,.579f},.106f,chrome,20);
     rod({0,.909f,.58f},{0,.909f,.597f},.088f,lamp,20);
-    box(0,.618f,-.861f,.129f,.087f,.065f,v.braking?Color{255,70,50,255}:red);
+    box(0,.618f,-.861f,.151f,.103f,.065f,charcoal);
+    box(0,.618f,-.897f,.129f,.087f,.022f,v.braking?Color{255,70,50,255}:red);
 }
 }
 
@@ -675,12 +892,14 @@ void Cockpit::draw(const Vehicle& v) const {
         EndMode3D();
         return;
     }
-    lightPlane(v,true);
+    bool cessna=v.kind==Ride::Cessna400;
+    if(cessna) cessna400(v,true);
+    else lightPlane(v,true);
     box(0,1.37f,.88f,1.26f,.37f,.15f,rubber);
     box(0,1.56f,.88f,1.3f,.04f,.22f,charcoal);
     rod({-.65f,1.55f,.77f},{.65f,1.55f,.77f},.02f,rubber);
     for(float s:{-1.f,1.f}) {
-        rod({s*.60f,1.4f,1.08f},{s*.52f,2.08f,.56f},.041f,rubber);
+        if(!cessna) rod({s*.60f,1.4f,1.08f},{s*.52f,2.08f,.56f},.041f,rubber);
         box(s*.615f,1.42f,.25f,.08f,.12f,1.6f,rubber);
     }
     box(0,2.04f,.39f,1.15f,.04f,.56f,charcoal);
@@ -706,7 +925,8 @@ void Vehicle::beginDraw() const {
     rlRotatef(pitch*RAD2DEG,1,0,0);
     rlRotatef((roll+bank-lean)*RAD2DEG,0,0,1);
     rlTranslatef(0,-pivot,0);
-    if(plane()) lightPlane(*this);
+    if(kind==Ride::Cessna400) cessna400(*this);
+    else if(plane()) lightPlane(*this);
     else if(car()) hatch(*this);
     else trail(*this);
 }

@@ -9,7 +9,7 @@
 
 namespace {
 constexpr int resolution=3072;
-constexpr int shadowSlot=7,waterSlot=6,trackSlot=5;
+constexpr int shadowSlot=7,waterSlot=6,trackSlot=5,coverageSlot=4,lightsSlot=3;
 constexpr char vertexShader[]=R"glsl(
 #version 330
 in vec3 vertexPosition;
@@ -18,12 +18,13 @@ out vec3 surfaceNormal;
 in vec2 vertexTexCoord;
 in vec4 vertexColor;
 uniform mat4 mvp;
+uniform vec3 sectionOffset;
 out vec3 world;
 out vec3 tint;
 out vec2 facadeUV;
 flat out int finish;
 void main() {
-    world=vertexPosition;
+    world=vertexPosition+sectionOffset;
     surfaceNormal=vertexNormal;
     tint=vertexColor.rgb;
     facadeUV=vertexTexCoord-vec2(32.,0.);
@@ -56,6 +57,10 @@ uniform vec2 snowCover;
 uniform sampler2D tracks;
 uniform vec3 trackArea;
 uniform vec2 flight; // altitude + 1 (zero outside flight), cloud deck in scene coordinates
+uniform sampler2D coverage;
+uniform vec3 coverageArea; // map-space centre and inverse width, zero when unavailable
+uniform sampler2D nightLights;
+uniform vec3 lightArea;
 uniform vec4 observer; // viewing position and virtual overhead distance
 uniform vec3 hazeColor;
 uniform vec2 drift;
@@ -79,7 +84,7 @@ float seam(float d,float size,float pixel) {
 // Metre-scale patterns. Filter the smallest grains as the camera pulls back.
 vec3 detailedLandscape(vec3 n,vec2 p,float pixel) {
     float fine=1.-smoothstep(.035,.15,pixel);
-    float broad=noise(p*.31), medium=noise(p*2.9);
+    float broad=noise(p*.31), medium=noise(p*2.9)*(1.-smoothstep(.12,.45,pixel));
     float grains=noise(p*18.)*fine;
     if(finish==12) {
         float patch=noise(p*.15)+.45*broad+.26*medium;
@@ -104,7 +109,7 @@ vec3 detailedLandscape(vec3 n,vec2 p,float pixel) {
         return tint*(.93+.18*broad+.23*medium+.44*grains);
     if(finish==17) {
         vec2 q=p+world.y*vec2(.61,-.76);
-        float leaf=noise(q*6.)+.55*noise(q*17.)*fine;
+        float leaf=noise(q*6.)*(1.-smoothstep(.06,.24,pixel))+.55*noise(q*17.)*fine;
         float flecks=smoothstep(.02,.47,leaf);
         return tint*(.86+flecks*.49+.30*noise(q*1.4)+.10*n.y);
     }
@@ -112,8 +117,10 @@ vec3 detailedLandscape(vec3 n,vec2 p,float pixel) {
 }
 vec3 landscape(vec3 n) {
     vec2 p=world.xz+origin.xz;
-    float pixel=length(fwidth(p));
-    float detail=1.-smoothstep(32.,50.,length(world-observer.xyz));
+    // A grazing view can span metres per pixel even on nearby ground.
+    // Use the surface footprint so zooming and flying filter the same way.
+    float pixel=finish==17?length(fwidth(world)):length(fwidth(p));
+    float detail=1.-smoothstep(.20,1.05,pixel);
     vec3 base=finish==14?tint*vec3(.82,.76,.74):finish==12?vec3(.37,.49,.22):tint*.96;
     if(detail<=0.) return base;
     return mix(base,detailedLandscape(n,p,pixel),detail);
@@ -132,12 +139,36 @@ vec3 regionalLand(vec3 n) {
     vec3 meadow=mix(vec3(.35,.47,.24),vec3(.68,.62,.37),fields);
     vec3 forest=mix(vec3(.14,.30,.21),vec3(.25,.41,.26),noise(p*.026)+.5);
     vec3 land=mix(meadow,forest,smoothstep(.02,.29,relief));
-    // Broad environmental cues from the elevation model. The patterned
-    // vegetation is illustrative, not surveyed land cover.
+    // Elevation provides the fallback where mapped land use is missing.
     float height=world.y+origin.y;
     float rock=max(smoothstep(.06,.40,1.-n.y),smoothstep(1700.,3100.,height));
     float detail=1.-smoothstep(.3,1.,length(fwidth(p))*.06);
     vec3 ground=mix(land,vec3(.55,.51,.46),rock);
+    if(flight.x>0. && coverageArea.z>0.) {
+        vec2 uv=(p-coverageArea.xy)*coverageArea.z;
+        float edge=max(abs(uv.x),abs(uv.y));
+        // Mipmaps keep arterial roads continuous as they narrow to one pixel.
+        vec4 mask=texture(coverage,uv+.5)*(1.-smoothstep(.41,.5,edge));
+        // Resolve roof-sized patches inside mapped urban areas only. These
+        // are colour variations, not additional buildings or obstacles.
+        vec2 street=mat2(.94,.34,-.34,.94)*p/vec2(93.,76.)+relief*.24;
+        vec2 footprint=fwidth(street)*5.;
+        float resolve=1.-smoothstep(.28,1.,max(footprint.x,footprint.y));
+        float district=hash(floor(street));
+        vec2 lots=fract(street)*vec2(3.+floor(4.*district),3.+floor(3.*fract(district*5.)));
+        float lot=hash(floor(lots)+floor(street)*8.);
+        vec2 gap=abs(fract(lots)-.5);
+        vec3 roofs=mix(vec3(.42,.46,.48),vec3(.77,.55,.39),lot);
+        roofs*=1.-.33*smoothstep(.26,.44,max(gap.x,gap.y));
+        if(lot+district*.36<.34) roofs=forest;
+        vec2 lane=abs(fract(street)-.5);
+        roofs=mix(roofs,vec3(.31,.30,.28),smoothstep(.43,.49,max(lane.x,lane.y)));
+        ground=mix(ground,mix(vec3(.47,.43,.38),roofs,resolve),mask.r);
+        ground=mix(ground,forest,mask.g);
+        ground=mix(ground,vec3(.12,.32,.41),mask.a);
+        // Full-resolution sections already carry their own draped roads.
+        if(finish==24) ground=mix(ground,vec3(.29,.30,.31),mask.b);
+    }
     return ground*(1.+.12*detail*noise(p*.06));
 }
 vec3 material(vec3 n) {
@@ -172,7 +203,7 @@ vec3 material(vec3 n) {
     vec2 uv=vec2(dot(anchored,across),dot(anchored,up));
     vec2 footprint=max(fwidth(uv),vec2(.0001));
     float pixel=max(footprint.x,footprint.y);
-    if(finish==2 || finish==23) return tint;
+    if(finish==2 || finish==23 || finish==26) return tint;
     if(finish==22) {
         // Cut out the gaps in balcony ironwork. Fade fine bars at distance.
         float bar=abs(fract(uv.x/.145)-.5)*.145;
@@ -357,12 +388,22 @@ void main() {
     vec3 direct=mix(vec3(.16,.21,.33),vec3(.58,.515,.414),day);
     direct=mix(direct,vec3(.80,.36,.15),dusk);
     vec3 lit=base*(ambient+direct*light);
+    if(finish==26) lit=mix(lit,vec3(1.,.87,.59),1.-day);
+    if(day<1. && lightArea.z>0. && facadeUV.y<-.5 && facadeUV.y>-1.5 && finish!=16 && finish!=23) {
+        vec2 uv=(world.xz-lightArea.xy)*lightArea.z+.5;
+        float glow=texture(nightLights,uv).r;
+        if(finish==24) glow*=1.-smoothstep(.41,.5,max(abs(uv.x-.5),abs(uv.y-.5)));
+        lit+=vec3(1.,.68,.34)*(1.-day)*glow*(.28+base);
+    }
     if(finish==16 || finish==23) lit=waterSurface(light)*mix(vec3(.26,.39,.57),vec3(1.),day);
     // The pale glass panes are scattered by the facade generator.
     if(finish==10 && tint.r>.46 && tint.r<.52)
         lit=mix(lit,vec3(1.,.74,.40),.87*(1.-day));
     float distanceToEye=length(world-observer.xyz)+observer.w;
-    float mist=1.-exp(-weather.w*max(0.,distanceToEye-3.));
+    // A little aerial perspective separates successive blocks on clear days.
+    // Keep the orthographic map and the flight cloud model independent.
+    float haze=observer.w==0.?min(.42,.00055*max(0.,distanceToEye-28.)):0.;
+    float mist=1.-exp(-weather.w*max(0.,distanceToEye-3.)-haze);
     if(flight.x>0.) {
         // A ground weather report describes a finite layer. Integrate only
         // the part of each view ray below it, leaving the aircraft clear.
@@ -445,7 +486,7 @@ void triangle(const Face& f,bool shadowPass,bool land=false,bool distant=false) 
         };
         auto n=Vector3CrossProduct(edge(f.b),edge(f.c));
         rlNormal3f(n.x,n.y,n.z);
-        rlTexCoord2f(distant?25.f:float(f.finish),land?-1.f:-2.f);
+        rlTexCoord2f(float(distant?Finish::DistantWall:f.finish),land?-1.f:-2.f);
         rlColor4ub((f.rgb>>16)&255,(f.rgb>>8)&255,f.rgb&255,255);
     }
     rlVertex3f(f.a.p.x,f.a.y,f.a.p.z);
@@ -495,13 +536,18 @@ static void drawPhotographed(const Building& b,bool fine,const PhotoLayer& photo
     rlEnd();
 }
 
-void drawBuilding(const Building& b,bool shadowPass,bool fine,const PhotoLayer* photos,bool shellOnly) {
-    if(!shadowPass && photos && photos->hasPhotos()) {
+void drawBuilding(const Building& b,BuildingDetail detail,const PhotoLayer* photos) {
+    if(detail==BuildingDetail::Hidden) return;
+    bool shadowPass=detail==BuildingDetail::Shadow;
+    bool shellOnly=detail==BuildingDetail::Shell;
+    bool fine=detail==BuildingDetail::Trim;
+    if(!shadowPass && !shellOnly && photos && photos->hasPhotos()) {
         drawPhotographed(b,fine,*photos);
         return;
     }
     rlBegin(RL_TRIANGLES);
-    for(auto& face:b.shell) triangle(face,shadowPass,false,shellOnly);
+    // Landmark masonry, street furniture and solid roofs have no window rows.
+    for(auto& face:b.shell) triangle(face,shadowPass,false,shellOnly && !b.details.empty() && face.finish==b.facade);
     if(!shadowPass && !shellOnly) {
         for(auto& face:b.details) triangle(face,false);
         if(fine) for(auto& face:b.trim) triangle(face,false);
@@ -522,6 +568,11 @@ bool Daylight::init() {
     trackAreaLoc=GetShaderLocation(shader,"trackArea");
     observerLoc=GetShaderLocation(shader,"observer");
     flightLoc=GetShaderLocation(shader,"flight");
+    coverageLoc=GetShaderLocation(shader,"coverage");
+    coverageAreaLoc=GetShaderLocation(shader,"coverageArea");
+    sectionLoc=GetShaderLocation(shader,"sectionOffset");
+    lightAreaLoc=GetShaderLocation(shader,"lightArea");
+    lightsLoc=GetShaderLocation(shader,"nightLights");
     hazeLoc=GetShaderLocation(shader,"hazeColor");
     driftLoc=GetShaderLocation(shader,"drift");
     skyShader=LoadShaderFromMemory(nullptr,skyFragment);
@@ -542,12 +593,46 @@ bool Daylight::init() {
 }
 
 void Daylight::close() {
+    setOverview({});
+    for(auto& entry:terrain) entry.release();
+    terrain.clear();
     if(trackMask.id) UnloadRenderTexture(trackMask);
     if(sole.id) UnloadTexture(sole);
     if(skyShader.id && skyShader.id!=rlGetShaderIdDefault()) UnloadShader(skyShader);
     if(reflection.id) UnloadRenderTexture(reflection);
     if(shadow.id) rlUnloadFramebuffer(shadow.id); // Owns its depth attachment.
     if(shader.id && shader.id!=rlGetShaderIdDefault()) UnloadShader(shader);
+}
+
+static Texture2D lightTexture(const std::vector<unsigned char>& mask,int side) {
+    if(mask.empty()) return {};
+    Image image{const_cast<unsigned char*>(mask.data()),side,side,1,PIXELFORMAT_UNCOMPRESSED_GRAYSCALE};
+    auto texture=LoadTextureFromImage(image);
+    if(texture.id) {
+        GenTextureMipmaps(&texture);
+        SetTextureFilter(texture,TEXTURE_FILTER_TRILINEAR);
+        SetTextureWrap(texture,TEXTURE_WRAP_CLAMP);
+    }
+    return texture;
+}
+
+void Daylight::setOverview(std::shared_ptr<const FlightOverview> next) {
+    if(next==overview) return;
+    if(coverage.id) UnloadTexture(coverage);
+    if(regionalLights.id) UnloadTexture(regionalLights);
+    regionalLights={};
+    coverage={};
+    overview=std::move(next);
+    if(!overview) return;
+    regionalLights=lightTexture(overview->lights,FlightOverview::side);
+    Image image{const_cast<FlightOverview::Pixel*>(overview->pixels.data()),FlightOverview::side,
+                FlightOverview::side,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+    coverage=LoadTextureFromImage(image);
+    if(coverage.id) {
+        GenTextureMipmaps(&coverage);
+        SetTextureFilter(coverage,TEXTURE_FILTER_TRILINEAR);
+        SetTextureWrap(coverage,TEXTURE_WRAP_CLAMP);
+    }
 }
 
 // Cache the impressions in a local, world-aligned texture. This keeps the
@@ -765,6 +850,17 @@ void Daylight::beginScene(float seconds) {
         rlActiveTextureSlot(0);
     }
     SetShaderValue(shader,flightLoc,&flight,SHADER_UNIFORM_VEC2);
+    Vector3 area{};
+    if(coverage.id) {
+        area={overview->centre.x,overview->centre.z,.5f/FlightOverview::radius};
+        SetShaderValue(shader,coverageLoc,&coverageSlot,SHADER_UNIFORM_INT);
+        rlActiveTextureSlot(coverageSlot);
+        rlEnableTexture(coverage.id);
+        rlActiveTextureSlot(0);
+    }
+    SetShaderValue(shader,coverageAreaLoc,&area,SHADER_UNIFORM_VEC3);
+    SetShaderValue(shader,lightsLoc,&lightsSlot,SHADER_UNIFORM_INT);
+    bindLights(regionalLights,{area.x-origin.x,area.y-origin.z,area.z});
     SetShaderValue(shader,observerLoc,&observer,SHADER_UNIFORM_VEC4);
     SetShaderValue(shader,hazeLoc,&haze,SHADER_UNIFORM_VEC3);
     SetShaderValue(shader,driftLoc,&drift,SHADER_UNIFORM_VEC2);
@@ -789,6 +885,12 @@ void Daylight::beginScene(float seconds) {
 
 void Daylight::endScene() {
     EndShaderMode();
+    rlActiveTextureSlot(lightsSlot);
+    rlDisableTexture();
+    if(coverage.id) {
+        rlActiveTextureSlot(coverageSlot);
+        rlDisableTexture();
+    }
     rlActiveTextureSlot(trackSlot);
     rlDisableTexture();
     rlActiveTextureSlot(waterSlot);
@@ -798,9 +900,9 @@ void Daylight::endScene() {
     rlActiveTextureSlot(0);
 }
 
-ViewBounds::ViewBounds(Point offset,float height) {
+ViewBounds::ViewBounds(Point offset,float height,int detailHeight) {
     Matrix projection=rlGetMatrixProjection();
-    pixelScale=.5f*GetRenderHeight()*fabsf(projection.m5);
+    pixelScale=.5f*(detailHeight?detailHeight:GetRenderHeight())*fabsf(projection.m5);
     clip=MatrixMultiply(rlGetMatrixModelview(),projection);
     clip.m12+=clip.m0*offset.x+clip.m4*height+clip.m8*offset.z;
     clip.m13+=clip.m1*offset.x+clip.m5*height+clip.m9*offset.z;
@@ -868,7 +970,7 @@ void drawFlightTerrain(const MapStream& map,Point player) {
         surface(ab,c,ac,!sea);
     };
     auto detailed=[&](Point centre) {
-        return std::abs(centre.x)<=1000 && std::abs(centre.z)<=1000 && map.contains(centre);
+        return map.hasLocalDetail(centre);
     };
     auto drawPatch=[&](Point centre,float half) {
         constexpr int side=4;
@@ -941,16 +1043,102 @@ void drawFlightTerrain(const MapStream& map,Point player) {
     rlTexCoord2f(0,0);
 }
 
-void drawLand(const World& world,bool shadowPass,const ViewBounds& view,float flightHeight) {
+void Daylight::bindLights(Texture2D texture,Vector3 area) {
+    if(!texture.id || cycle.x>=1) area={};
+    else {
+        rlActiveTextureSlot(lightsSlot);
+        rlEnableTexture(texture.id);
+        rlActiveTextureSlot(0);
+    }
+    SetShaderValue(shader,lightAreaLoc,&area,SHADER_UNIFORM_VEC3);
+}
+
+void Daylight::LandBuffer::release() {
+    if(vao) rlUnloadVertexArray(vao);
+    if(vbo) rlUnloadVertexBuffer(vbo);
+    if(lights.id) UnloadTexture(lights);
+}
+
+void Daylight::retainLand(const MapStream& map) {
+    terrain.erase(std::remove_if(terrain.begin(),terrain.end(),[&](LandBuffer& entry) {
+        for(auto& [key,w]:map.sections())
+            if(w.landRevision==entry.revision && map.localSection(key)) return false;
+        entry.release();
+        return true;
+    }),terrain.end());
+}
+
+// Keep draped terrain on the GPU in section coordinates. Recentring then
+// changes one translation, without rebuilding roads or re-uploading vertices.
+const Daylight::LandBuffer& Daylight::buffer(const World& w) {
+    for(auto& entry:terrain) if(entry.revision==w.landRevision) return entry;
+    auto& entry=terrain.emplace_back();
+    entry.revision=w.landRevision;
+    entry.lights=lightTexture(w.lights,World::lightSide);
+    struct Packed { Vector3 pos,normal; Vector2 uv; Color tint; };
+    std::vector<Packed> vertices;
+    vertices.reserve(3*w.land.size());
+    for(auto& face:w.land) {
+        auto pos=[](Vertex v){ return Vector3{v.p.x,v.y,v.p.z}; };
+        auto a=pos(face.a),b=pos(face.b),c=pos(face.c);
+        auto normal=Vector3CrossProduct(Vector3Subtract(b,a),Vector3Subtract(c,a));
+        for(auto v:{a,b,c}) vertices.push_back({v,normal,{float(face.finish),-1},GetColor((face.rgb<<8)|255)});
+    }
+    entry.vao=rlLoadVertexArray();
+    if(!entry.vao || !rlEnableVertexArray(entry.vao)) return entry;
+    entry.vbo=rlLoadVertexBuffer(vertices.data(),int(vertices.size()*sizeof(Packed)),false);
+    if(entry.vbo) {
+        auto attribute=[&](int index,int size,int offset,bool bytes=false) {
+            int loc=shader.locs[index];
+            rlSetVertexAttribute(loc,size,bytes?RL_UNSIGNED_BYTE:RL_FLOAT,bytes,sizeof(Packed),offset);
+            rlEnableVertexAttribute(loc);
+        };
+        attribute(SHADER_LOC_VERTEX_POSITION,3,offsetof(Packed,pos));
+        attribute(SHADER_LOC_VERTEX_NORMAL,3,offsetof(Packed,normal));
+        attribute(SHADER_LOC_VERTEX_TEXCOORD01,2,offsetof(Packed,uv));
+        attribute(SHADER_LOC_VERTEX_COLOR,4,offsetof(Packed,tint),true);
+    }
+    rlDisableVertexArray();
+    rlDisableVertexBuffer();
+    return entry;
+}
+
+void drawLand(const World& world,bool shadowPass,const ViewBounds& view,float flightHeight,Daylight* lighting) {
+    const auto* buffer=lighting && !shadowPass?&lighting->buffer(world):nullptr;
+    bool cached=buffer && buffer->vbo;
+    if(cached) {
+        rlDrawRenderBatchActive();
+        Matrix t=rlGetMatrixTransform();
+        Vector3 offset{t.m12,t.m13,t.m14};
+        SetShaderValue(lighting->shader,lighting->sectionLoc,&offset,SHADER_UNIFORM_VEC3);
+        lighting->bindLights(buffer->lights,{offset.x,offset.z,.5f/limit});
+    }
     auto batch=world.landBatches.begin();
     auto submit=[&](size_t end) {
-        rlBegin(RL_TRIANGLES);
+        if(cached) {
+            auto shader=lighting->shader;
+            rlEnableShader(shader.id);
+            rlSetUniformMatrix(shader.locs[SHADER_LOC_MATRIX_MVP],MatrixMultiply(rlGetMatrixModelview(),rlGetMatrixProjection()));
+            rlEnableVertexArray(buffer->vao);
+        } else rlBegin(RL_TRIANGLES);
+        size_t first=end,stop=end;
         for(;batch!=world.landBatches.end() && batch->first<end;++batch) {
             const auto& e=batch->extent;
             if(!view.visible(batch->centre.p,batch->centre.y,e.p.x,e.y,e.p.z)) continue;
-            for(size_t i=batch->first;i<batch->end;i++) triangle(world.land[i],shadowPass,true);
+            if(cached) {
+                // Merge contiguous visible runs without changing layer order.
+                if(stop!=batch->first) {
+                    if(stop>first) rlDrawVertexArray(int(3*first),int(3*(stop-first)));
+                    first=batch->first;
+                }
+                stop=batch->end;
+            } else for(size_t i=batch->first;i<batch->end;i++) triangle(world.land[i],shadowPass,true);
         }
-        rlEnd();
+        if(cached) {
+            if(stop>first) rlDrawVertexArray(int(3*first),int(3*(stop-first)));
+            rlDisableVertexArray();
+            rlDisableShader();
+        } else rlEnd();
     };
     submit(world.baseCount);
     if(!shadowPass) {
@@ -973,6 +1161,13 @@ void drawLand(const World& world,bool shadowPass,const ViewBounds& view,float fl
         rlDrawRenderBatchActive();
         rlSetMatrixProjection(projection);
         rlEnableDepthMask();
+    }
+    if(cached) {
+        Vector3 zero{};
+        SetShaderValue(lighting->shader,lighting->sectionLoc,&zero,SHADER_UNIFORM_VEC3);
+        if(auto& map=lighting->overview)
+            lighting->bindLights(lighting->regionalLights,{map->centre.x-lighting->origin.x,map->centre.z-lighting->origin.z,.5f/map->radius});
+        else lighting->bindLights({},{});
     }
     rlNormal3f(0,1,0);
     rlTexCoord2f(0,0);

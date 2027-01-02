@@ -277,7 +277,10 @@ struct LandBuilder {
     }
 };
 void buildLand(World& w) {
+    static atomic<uint64_t> revision{0};
+    w.landRevision=++revision;
     LandBuilder{w}.build();
+    buildStreetLighting(w);
     if(w.plazaOrigin || w.concepcionOrigin) paveLagunaPlaza(w);
     // Quays follow the mapped coast. Do not paint roads or artificial
     // pond banks over the sea or along the internal strip boundaries.
@@ -319,6 +322,7 @@ void buildLand(World& w) {
         include(b.hi,b.ground+b.height,2);
     }
     for(auto& t:w.trees) include(t.p,w.terrain.at(t.p)+t.height*.5f,t.height*.6f+.22f);
+    for(auto p:w.lamps) include(p,w.terrain.at(p)+3.5f,4);
     for(auto& bank:w.banks) include(bank.p,bank.level,1);
     w.renderCentre={(low.p+high.p)*.5f,(low.y+high.y)*.5f};
     w.renderExtent={(high.p-low.p)*.5f,(high.y-low.y)*.5f};
@@ -467,7 +471,7 @@ static int checkLighting() {
         BeginMode3D(cam);
         lighting.beginScene();
         DrawPlane({0,0,0},{40,40},LIGHTGRAY);
-        drawBuilding(wall,false,false);
+        drawBuilding(wall,BuildingDetail::Facade);
         lighting.endScene();
         EndMode3D();
         Image frame=LoadImageFromScreen();
@@ -486,6 +490,52 @@ static int checkLighting() {
         UnloadImage(frame);
         EndDrawing();
     }
+    // Cross the seam both ways, reusing one GPU buffer. A translated road
+    // and its light mask must still agree in both camera projections.
+    World west;
+    west.roads.push_back({{{200,0},{250,0}},6});
+    west.lamps.push_back({244,0});
+    buildLand(west);
+    MapStream stream(move(west));
+    Point player{249,0};
+    stream.update(player,0);
+    while(stream.busy()) { WaitTime(.002); stream.update(player,0,true); }
+    lighting.setSky(GameClock(1320).sky());
+    for(float step:{0.f,4.f,-4.f}) {
+        if(step) stream.advance(player,{step,0});
+        Point offset=stream.offset({0,0});
+        if(offset.x!=(step>0?-500.f:0.f)) ++errors;
+        lighting.origin={-offset.x,0,0};
+        for(bool perspective:{false,true}) {
+            Point target=offset+Point{237,0};
+            auto camera=perspective?Camera3D{at({player.x,12},2),at(target),{0,1,0},72,CAMERA_PERSPECTIVE}:
+                                    cameraAt(target,{0,1},24);
+            BeginDrawing();
+            lighting.setWeather({},camera,{},BLACK,{});
+            lighting.beginShadow(player,24,0);
+            lighting.endShadow();
+            ClearBackground(BLACK);
+            BeginMode3D(camera);
+            ViewBounds view(offset);
+            if(!view.visible({244,0},0,1,1,1) || view.visible({244,300},0,1,1,1)) ++errors;
+            lighting.beginScene();
+            rlPushMatrix();
+            rlTranslatef(offset.x,0,offset.z);
+            drawLand(stream.sections().at({0,0}),false,view,0,&lighting);
+            rlPopMatrix();
+            lighting.endScene();
+            EndMode3D();
+            Image frame=LoadImageFromScreen();
+            auto sample=[&](float x) {
+                auto p=GetWorldToScreen(at(offset+Point{x,0}),camera);
+                return int(GetImageColor(frame,int(p.x),int(p.y)).r);
+            };
+            if(sample(244)-sample(230)<65) ++errors;
+            UnloadImage(frame);
+            EndDrawing();
+        }
+    }
+    cout<<"Lighting and section errors: "<<errors<<endl;
     lighting.close();
     return errors?1:0;
 }
@@ -513,7 +563,7 @@ static int checkWater() {
         ClearBackground(BLACK);
         BeginMode3D(cam);
         lighting.beginScene(frame*.9f);
-        ground(w);
+        drawLand(w,false,ViewBounds{},0,&lighting);
         lighting.endScene();
         EndMode3D();
         Image img=LoadImageFromScreen();
@@ -591,11 +641,12 @@ static void dragOrbit(float& angle,float& tilt,Vector2 delta,float zoom,float al
 }
 
 static void testCutaway() {
-    if(!closeDetail({},0,{30,40},{130,42},0,12) ||
-       closeDetail({},0,{30,40.1f},{130,42},0,12) ||
-       !closeDetail({},62,{-2,-2},{2,2},0,12) ||
-       closeDetail({},63,{-2,-2},{2,2},0,12))
-        throw runtime_error("50 metre detail range");
+    if(buildingDetail(.5f,1)!=BuildingDetail::Hidden || buildingDetail(.5f,80)!=BuildingDetail::Shell ||
+       buildingDetail(6,15)!=BuildingDetail::Facade || buildingDetail(20,15)!=BuildingDetail::Trim ||
+       treeDetail(.5f)!=TreeDetail::Hidden || treeDetail(8)!=TreeDetail::Silhouette ||
+       treeDetail(20)!=TreeDetail::Crown || treeDetail(54)!=TreeDetail::Lobes ||
+       treeDetail(125)!=TreeDetail::Branches)
+        throw runtime_error("Projected scenery detail");
     for(float height:{-1.f,0.f,5000.f}) {
         float yaw=0,tilt=0;
         dragOrbit(yaw,tilt,{70,40},20,height);
@@ -627,38 +678,38 @@ static float drawRadius(float zoom) {
     return .5f*zoom*hypotf(float(GetScreenWidth())/GetScreenHeight(),hypotf(1,1/slopeFor(zoom)));
 }
 
-static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,const PhotoLayer& photos,const Vehicle* stand,float zoom,float cameraSlope,bool shadowPass,bool reflection=false,const FirstPersonView* eyes=nullptr,bool cockpit=false) {
+static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,const PhotoLayer& photos,const Vehicle* stand,float zoom,float cameraSlope,bool shadowPass,bool reflection=false,const FirstPersonView* eyes=nullptr,bool cockpit=false,Daylight* lighting=nullptr) {
     bool visible=!shadowPass && !reflection;
     float y=stream.height(p);
     bool flying=walker.vehicle.plane() && walker.vehicle.mounted;
     bool streetView=eyes || (cockpit && !flying);
+    // Keep the original encounter and vehicle ranges independent of scenery.
     float radius=flying?1100.f:streetView?180.f:
         .5f*zoom*hypotf(float(GetScreenWidth())/GetScreenHeight(),hypotf(1,1/cameraSlope));
     auto& active=stream.active();
     bool regional=flying || (streetView && stream.flightTerrain());
-    float altitude=flying?walker.vehicle.altitude:0;
-    float playerHeight=flying?walker.vehicle.height:y;
+    // The reflection is half resolution. Avoid promoting every tree to full
+    // branches just because the overhead shadow texture has 3072 rows.
+    int detailHeight=reflection?GetScreenHeight()/2:shadowPass?min(GetScreenHeight(),800):GetRenderHeight();
     unordered_map<int64_t,const World*> owners;
     // Complete all ground layers before drawing objects that cross a seam.
     for(int pass=reflection?1:0;pass<2;pass++) for(auto& [key,w]:stream.sections()) {
         Point offset=stream.offset(key);
         Point local=p-offset;
         float dy=w.terrain.seaLevelOffset-active.terrain.seaLevelOffset;
-        float reach=radius+limit+abs(dy-y)/cameraSlope+(shadowPass?170.f:60.f);
-        if(regional && visible) {
-            // Remote teammates can retain tiles beyond the local window.
-            if(abs(offset.x)>1000 || abs(offset.z)>1000) continue;
-        } else if(!flying && (abs(local.x)>reach || abs(local.z)>reach)) continue;
-        ViewBounds view(offset,dy);
+        // Use the loaded neighbourhood (plus flight lookahead), excluding
+        // remote combat tiles. The actual camera frustum handles distance.
+        if(!stream.localSection(key)) continue;
+        ViewBounds view(offset,dy,detailHeight);
         auto c=w.renderCentre,e=w.renderExtent;
         if(!view.visible(c.p,c.y,e.p.x,e.y,e.p.z)) continue;
         rlPushMatrix();
         rlTranslatef(offset.x,dy,offset.z);
-        if(pass==0) drawLand(w,shadowPass,view,flying?walker.vehicle.altitude:0.f);
+        if(pass==0) drawLand(w,shadowPass,view,flying?walker.vehicle.altitude:0.f,lighting);
         else {
-            if(altitude<650)
-                drawTrees(w,local,back,flying?240.f:radius,visible && !streetView && !flying,zoom,view,cameraSlope,playerHeight-dy);
-            if(altitude<100) drawBanks(w,local,flying?150.f:radius,view,playerHeight-dy);
+            drawLamps(w,view);
+            drawTrees(w,local,back,visible && !streetView && !flying,view,cameraSlope);
+            drawBanks(w,view);
             for(auto& b:w.blocks) {
                 Point half=(b.hi-b.lo)*.5f;
                 // Include roof overhangs, foundations and facade trim.
@@ -670,22 +721,17 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
                 }
                 if(shadowPass) {
                     // Camera cutaways never change the physical shadow casters.
-                    drawBuilding(b,true,false);
+                    drawBuilding(b,BuildingDetail::Shadow);
                     continue;
                 }
-                float diff=b.ground+dy-y;
-                float reach=radius+(abs(diff)+b.height)/cameraSlope+2;
-                if(!(regional && visible) && (local.x<b.lo.x-reach || local.x>b.hi.x+reach ||
-                   local.z<b.lo.z-reach || local.z>b.hi.z+reach)) continue;
                 if(visible && !streetView && !flying && blocksPlayerView(b,local,back,y-dy,cameraSlope,zoom)) {
                     drawFootprint(stream,b,offset,w.terrain);
                     continue;
                 }
                 float density=view.pixelsPerMetre(b.lo+half,(top+b.foundation)*.5f,half.x,(top-b.foundation)*.5f,half.z);
-                if(density*max({half.x*2,half.z*2,top-b.foundation})<1) continue;
-                if(density<3 || !closeDetail(local,playerHeight-dy,b.lo,b.hi,b.foundation,top))
-                    drawBuilding(b,false,false,nullptr,true);
-                else drawBuilding(b,false,visible && zoom<85 && density>=8,&photos);
+                auto detail=buildingDetail(density,max({half.x*2,half.z*2,top-b.foundation}));
+                if(reflection && detail==BuildingDetail::Trim) detail=BuildingDetail::Facade;
+                drawBuilding(b,detail,&photos);
             }
         }
         rlPopMatrix();
@@ -1626,6 +1672,16 @@ static int run(int argc,char** argv) {
     }
     if(argc==2 && string(argv[1])=="--test") { multiplayer::test(); testVehicles(); testSteam(); testLobbyPlace(); testWeather(); testCutaway(); testClock(); testFacades(); testWorld(); testStream(); testWalker(); testEncounter(); testNavigation(); return 0; }
     if(argc==4 && string(argv[1])=="--weather") return checkWeather(stod(argv[2]),stod(argv[3]));
+    if(argc==4 && string(argv[1])=="--check-flight-overview") {
+        double lat=stod(argv[2]),lon=stod(argv[3]);
+        atomic<bool> cancel{false};
+        auto map=loadFlightOverview(lat,lon,cos(lat*DEG2RAD),{},cancel);
+        int count[4]={};
+        for(auto& pixel:map.pixels) for(int i=0;i<4;i++) count[i]+=pixel[i]>0;
+        cout<<"Overview texels: urban "<<count[0]<<" forest "<<count[1]<<" roads "<<count[2]<<" water "<<count[3]
+            <<" lit "<<count_if(map.lights.begin(),map.lights.end(),[](unsigned char v){return v!=0;})<<endl;
+        return 0;
+    }
     if(argc==4 && string(argv[1])=="--check-flight-terrain") {
         double lat=stod(argv[2]),lon=stod(argv[3]);
         atomic<bool> cancel{false};
@@ -1644,6 +1700,7 @@ static int run(int argc,char** argv) {
             holes+=int(b.holes.size()); doors+=int(b.entrances.size());
         }
         cout<<"Surveyed buildings "<<w.surveyedBuildings<<endl;
+        cout<<"Street lamps "<<w.lamps.size()<<"   lit roads "<<count_if(w.roads.begin(),w.roads.end(),[](auto& r){return r.lit;})<<endl;
         cout<<"Parts "<<parts<<"   tagged roofs "<<shapes<<"   tagged heights "<<heights
             <<"   courtyards "<<holes<<"   mapped entrances "<<doors<<endl;
         auto& grid=w.terrain.grid;
@@ -1826,14 +1883,15 @@ static int run(int argc,char** argv) {
     bool harbourPreview=preview=="harbour";
     bool firstPerson=eyePreview || reloadEyes,captured=false;
     bool edgePreview=preview=="plane-edge";
-    bool regionPreview=preview=="region";
+    bool regionPreview=preview=="region" || preview=="region-night";
     bool pitchPreview=preview=="pitch";
     bool rollPreview=preview=="roll";
     bool groundPreview=preview=="region-ground";
     Cockpit cockpit;
-    bool cockpitPreview=preview=="cockpit-small" || preview=="cockpit";
+    bool cessnaPreview=preview=="cessna400" || preview=="cessna400-cockpit";
+    bool cockpitPreview=preview=="cockpit-small" || preview=="cockpit" || preview=="cessna400-cockpit";
     bool drivingPreview=preview=="driving" || preview=="driving-small";
-    bool planePreview=cockpitPreview || preview=="plane" || edgePreview || regionPreview || pitchPreview || rollPreview;
+    bool planePreview=cockpitPreview || cessnaPreview || preview=="plane" || edgePreview || regionPreview || pitchPreview || rollPreview;
     bool streetPreview=mappedRacePreview || preview=="street";
     bool airPreview=streetPreview || preview=="sky-race" || preview=="dogfight";
     bool vehiclePreview=airPreview || drivingPreview || preview=="vehicles" || planePreview;
@@ -1951,6 +2009,17 @@ static int run(int argc,char** argv) {
         }
         buildLand(world);
         yaw=.12f; zoom=31; menu=false;
+    } else if(preview=="streetlights") {
+        for(float z=-230;z<245;z+=28) {
+            world.lamps.push_back({-5.6f,z});
+            world.lamps.push_back({5.6f,z+11});
+        }
+        for(auto& road:world.roads) road.lit=road.width==10;
+        buildLand(world);
+        menu=false;
+        firstPerson=true;
+        mouse.face({0,1});
+        mouse.pitch=.03f;
     } else if(preview=="alley") {
         // Aim through the four-metre gap between two foreground buildings.
         player={25,5};
@@ -1996,7 +2065,8 @@ static int run(int argc,char** argv) {
             grid.node(x,z)=1+clamp((hypotf(u,v)-600)/6000,0.f,1.f)*(850+ridge*750-u*.045f);
         }
     }
-    MapStream stream(move(world),move(previewTerrain));
+    MapStream stream(move(world),move(previewTerrain),regionPreview || benchmark?
+                     make_shared<FlightOverview>(previewFlightOverview()):nullptr);
     if(harbourPreview) {
         stream.update(player,0);
         while(stream.busy()) {
@@ -2203,7 +2273,7 @@ static int run(int argc,char** argv) {
     int partyFrames=0;
     constexpr int warmup=6,samples=36,period=warmup+samples;
     double started=0,shadowSeconds=0,sceneSeconds=0;
-    const char* views[]={"street","pond","overview"};
+    const char* views[]={"street","pond","overview","avenue","flight"};
     while(!WindowShouldClose()) {
         if(picker.active) {
             if(voice.transmitting) voice.stop();
@@ -2411,6 +2481,31 @@ static int run(int argc,char** argv) {
             zoom=view==0?22.f:view==1?37.f:150.f;
             player=view==1?Point{21,-17}:Point{};
             yaw=view==1?.25f:.58f;
+            if(view==3 && frames%period==0) {
+                // Measure the long street with the normal walking window
+                // resident. Keep loading and worker scheduling out of timings.
+                for(int i=0;i<8;i++) {
+                    stream.update(player,GetTime(),false,{},nullopt,true);
+                    while(stream.busy()) {
+                        WaitTime(.002);
+                        stream.update(player,GetTime(),true);
+                    }
+                }
+                if(stream.sections().size()!=9) throw runtime_error("Incomplete benchmark district");
+                firstPerson=true;
+                mouse.face({0,1});
+                mouse.pitch=.08f;
+            }
+            if(view==4 && frames%period==0) {
+                firstPerson=false;
+                auto& plane=walker.vehicle;
+                plane.kind=Ride::Plane;
+                plane.mounted=true;
+                plane.height=plane.altitude=780;
+                plane.centre=player;
+                rideZoom=21;
+                rideTilt=-.12f;
+            }
             if(frames%period==warmup) {
                 started=GetTime();
                 shadowSeconds=sceneSeconds=0;
@@ -2509,6 +2604,7 @@ static int run(int argc,char** argv) {
         } else if(planePreview) {
             if(!airfield) throw runtime_error("No plane on test runway");
             ride=*airfield;
+            if(cessnaPreview) ride.kind=Ride::Cessna400;
             ride.mounted=true;
             player=ride.centre;
             rideZoom=frames<2?11.f:24.f;
@@ -2546,7 +2642,8 @@ static int run(int argc,char** argv) {
         if(playing && vehiclesAllowed && !flight.active()) {
             Point previousOrigin=stream.origin();
             auto note=[&](const char* text){ rideNotice=text; rideNoticeUntil=GetTime()+2; };
-            if(IsKeyPressed(KEY_F)) {
+            bool boardCessna=!ride.mounted && !ride.plane() && airfield && airfield->nearby(player) && IsKeyPressed(KEY_THREE);
+            if(IsKeyPressed(KEY_F) || boardCessna) {
                 if(ride.mounted) {
                     if(ride.plane() && ride.altitude>0) note("Land before getting out");
                     else if(abs(ride.speed)>.55f) note("Brake before getting out");
@@ -2555,11 +2652,15 @@ static int run(int argc,char** argv) {
                 } else if(!ride.plane() && airfield && airfield->nearby(player) &&
                           stream.clearPath(player,airfield->centre)) {
                     ride=*airfield;
+                    if(boardCessna) {
+                        ride.kind=Ride::Cessna400;
+                        note("Cessna 400");
+                    }
                     player=ride.centre;
                     ride.mounted=true;
                     orbit=0;
                     rideZoom=19;
-                } else if(ride.nearby(player) && stream.clearPath(player,ride.centre)) {
+                } else if(!boardCessna && ride.nearby(player) && stream.clearPath(player,ride.centre)) {
                     player=ride.centre;
                     ride.mounted=true;
                     orbit=0;
@@ -2964,6 +3065,7 @@ static int run(int argc,char** argv) {
         BeginDrawing();
         SkyLight sky=report.sunrise>=0?report.sky(gameClock.minuteOfDay()):gameClock.sky();
         if(smoke && !levelPreview) sky={previewAngle,1.24f,1,0};
+        if(preview=="streetlights" || preview=="region-night") sky=GameClock(1320).sky();
         if(weatherPreview && frames>=10) sky=GameClock(frames<12?1080:1320).sky();
         Color horizon=skyHorizon(sky,air);
         float viewSlope=streetView || piloting?slopeFor(sceneZoom):
@@ -2971,6 +3073,8 @@ static int run(int argc,char** argv) {
         double renderStart=benchmark?GetTime():0;
         if(lit) {
             lighting.setSky(sky);
+            lighting.retainLand(stream);
+            lighting.setOverview(piloting?stream.flightOverview():nullptr);
             lighting.updateTracks(tracks,player+offset);
             // Cloud height follows the aircraft even when the pilot looks straight up.
             Camera3D weatherView=cam;
@@ -3004,7 +3108,7 @@ static int run(int argc,char** argv) {
         if(longView) rlSetClipPlanes(piloting && !cockpit.active?max(1.f,rideZoom*.25f):.1f,45000);
         BeginMode3D(cam);
         if(lit) lighting.beginScene(benchmark?3.f:float(GetTime()));
-        render(stream,player,back,walker,encounter,photos,stand,sceneZoom,viewSlope,false,false,eyes,cockpit.active);
+        render(stream,player,back,walker,encounter,photos,stand,sceneZoom,viewSlope,false,false,eyes,cockpit.active,lit?&lighting:nullptr);
         if(lit) lighting.endScene();
         encounter.drawShots(stream,cam);
         if(airPreview && !flight.race()) {
@@ -3153,8 +3257,10 @@ static int run(int argc,char** argv) {
                     hint=TextFormat("%d km/h    ~%d m AGL",int(roundf(ride.speed*3.6f)),int(roundf(ride.altitude)));
                 else if(!ride.altitude && ride.speed<18)
                     hint=TextFormat("%d km/h   W + Down to lift",int(roundf(ride.speed*3.6f)));
-            } else if((stand && stand->nearby(player) && !ride.mounted) || (ride.plane() && ride.nearby(player)))
-                hint="[F] Board light plane";
+            } else if(stand && stand->nearby(player) && !ride.mounted)
+                hint="[F] Light  [3] Cessna 400";
+            else if(ride.plane() && ride.nearby(player))
+                hint=ride.kind==Ride::Cessna400?"[F] Board Cessna 400":"[F] Board light plane";
             else if(stand && !ride.mounted && !ride.nearby(player)) {
                 Point delta=stand->centre-player;
                 float angle=atan2f(delta.x,-delta.z);
@@ -3733,7 +3839,7 @@ static int run(int argc,char** argv) {
                 cout<<"BENCH "<<views[view]<<" frame_ms="<<(GetTime()-started)*1000/samples
                     <<" render_ms="<<sceneSeconds*1000/samples<<" shadow_ms="<<shadowSeconds*1000/samples<<endl;
                 TakeScreenshot(TextFormat("bench-%s.png",views[view]));
-                if(view==2) break;
+                if(view+1==int(size(views))) break;
             }
         } else if(bloodPreview) {
             TakeScreenshot(TextFormat("blood%03i.png",frames));

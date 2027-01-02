@@ -3,7 +3,7 @@
 #include <raylib.h>
 
 class MapStream;
-enum class Ride { Foot, Hatchback, Trail, Plane };
+enum class Ride { Foot, Hatchback, Trail, Plane, Cessna400 };
 
 struct Vehicle {
     Ride kind=Ride::Foot;
@@ -15,7 +15,7 @@ struct Vehicle {
     float altitude=0; // metres above terrain
     float roll=0; // pilot-controlled rotation about the nose, separate from turn banking
     float levelHold=0; // brief stop at level when pitching through zero
-    bool plane() const { return kind==Ride::Plane; }
+    bool plane() const { return kind==Ride::Plane || kind==Ride::Cessna400; }
     bool car() const { return kind==Ride::Hatchback; }
     Point forward() const;
     bool nearby(Point p) const;
