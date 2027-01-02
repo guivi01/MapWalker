@@ -121,29 +121,34 @@ void Vehicle::ground(const MapStream& map,Point p) {
     pitch=-atan2f(nose-tail,2*axle);
     bank=atan2f(map.height(p+s*track)-map.height(p-s*track),2*track);
 }
-optional<Vehicle> airportPlane(const MapStream& map) {
+optional<Vehicle> airportPlane(const MapStream& map,Ride kind,optional<Point> separateFrom) {
     const World& world=map.active();
     Vehicle plane;
-    plane.kind=Ride::Plane;
+    plane.kind=kind;
     optional<Vehicle> best;
     auto consider=[&](Point p,Point direction) {
-        if(abs(p.x)>limit-9 || abs(p.z)>limit-9 || norm(p-world.spawn)<9 ||
-           (best && norm(p-world.spawn)>=norm(best->centre-world.spawn))) return;
         // From rest the takeoff roll is about 33 m. Leave space around
         // the spawn circle for the library cabinet in public/local play.
         for(Point f:{direction,direction*(-1)}) {
-            plane.yaw=atan2f(f.x,f.z);
-            Point nearest=p+f*clamp(dot(world.spawn-p,f),0.f,40.f);
-            if(norm(nearest-world.spawn)<9) continue;
-            bool clear=true;
-            for(int metres=0;metres<=40;metres+=5) {
-                Point q=p+f*float(metres);
-                if(!plane.fits(map,q,plane.yaw,{})) { clear=false; break; }
+            for(float offset:{0.f,13.f,-13.f}) {
+                if((kind==Ride::Cessna400)!=(offset!=0)) continue;
+                Point spot=p+lateral(f)*offset;
+                if(separateFrom && norm(spot-*separateFrom)<12) continue;
+                if(abs(spot.x)>limit-9 || abs(spot.z)>limit-9 || norm(spot-world.spawn)<9 ||
+                   (best && norm(spot-world.spawn)>=norm(best->centre-world.spawn))) continue;
+                plane.yaw=atan2f(f.x,f.z);
+                Point nearest=spot+f*clamp(dot(world.spawn-spot,f),0.f,40.f);
+                if(norm(nearest-world.spawn)<9) continue;
+                bool clear=true;
+                for(int metres=0;metres<=40;metres+=5) {
+                    Point q=spot+f*float(metres);
+                    if(!plane.fits(map,q,plane.yaw,{})) { clear=false; break; }
+                }
+                if(!clear) continue;
+                plane.ground(map,spot);
+                if(abs(plane.pitch)<.12f && abs(plane.bank)<.12f) best=plane;
+                return;
             }
-            if(!clear) continue;
-            plane.ground(map,p);
-            if(abs(plane.pitch)<.12f && abs(plane.bank)<.12f) best=plane;
-            return;
         }
     };
     // Prefer the nearest clear runway, then a taxiway or an airport point.
@@ -1197,6 +1202,9 @@ void testVehicles() {
         MapStream field(move(strip));
         auto parked=airportPlane(field);
         check(parked && parked->plane() && parked->nearby(parked->centre+Point{2,0}));
+        auto cessna=airportPlane(field,Ride::Cessna400,parked->centre);
+        check(cessna && cessna->kind==Ride::Cessna400 && norm(cessna->centre-parked->centre)>=12);
+        check(!parked->blocks(cessna->centre) && !cessna->blocks(parked->centre));
         Vehicle v=*parked;
         Point p=v.centre;
         v.mounted=true;

@@ -678,7 +678,7 @@ static float drawRadius(float zoom) {
     return .5f*zoom*hypotf(float(GetScreenWidth())/GetScreenHeight(),hypotf(1,1/slopeFor(zoom)));
 }
 
-static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,const PhotoLayer& photos,const Vehicle* stand,float zoom,float cameraSlope,bool shadowPass,bool reflection=false,const FirstPersonView* eyes=nullptr,bool cockpit=false,Daylight* lighting=nullptr) {
+static void render(const MapStream& stream,Point p,Point back,const Walker& walker,const Encounter& encounter,const PhotoLayer& photos,const Vehicle* stand,const Vehicle* secondStand,float zoom,float cameraSlope,bool shadowPass,bool reflection=false,const FirstPersonView* eyes=nullptr,bool cockpit=false,Daylight* lighting=nullptr) {
     bool visible=!shadowPass && !reflection;
     float y=stream.height(p);
     bool flying=walker.vehicle.plane() && walker.vehicle.mounted;
@@ -754,8 +754,8 @@ static void render(const MapStream& stream,Point p,Point back,const Walker& walk
         disc(.96f,.13f,mint);
     }
     encounter.draw(stream,p,radius,shadowPass);
-    if(stand && length(stand->centre-p)<radius+6) {
-        stand->beginDraw();
+    for(const Vehicle* aircraft:{stand,secondStand}) if(aircraft && length(aircraft->centre-p)<radius+6) {
+        aircraft->beginDraw();
         rlPopMatrix();
     }
     const auto& parked=walker.vehicle;
@@ -2156,7 +2156,12 @@ static int run(int argc,char** argv) {
         matches.push_back({field,"",stod(argv[3]),stod(argv[4])});
     }
     auto cabinet=library::cabinet(stream);
-    auto airfield=airportPlane(stream);
+    auto airfield=airportPlane(stream,Ride::Plane);
+    auto cessnaAirfield=airportPlane(stream,Ride::Cessna400,airfield?optional<Point>(airfield->centre):optional<Point>{});
+    auto refreshAirfield=[&] {
+        airfield=airportPlane(stream,Ride::Plane);
+        cessnaAirfield=airportPlane(stream,Ride::Cessna400,airfield?optional<Point>(airfield->centre):optional<Point>{});
+    };
     if(!smoke || libraryPreview) {
         online.lobby=true;
         if(stream.active().geographic) room.visit(online);
@@ -2178,7 +2183,7 @@ static int run(int argc,char** argv) {
         if(online.flight.active()) {
             stream.returnToStart(player);
             cabinet=library::cabinet(stream);
-            airfield=airportPlane(stream);
+            refreshAirfield();
             cockpit.active=false;
             orbit=rideTilt=0;
         }
@@ -2303,7 +2308,7 @@ static int run(int argc,char** argv) {
                 if(cancelLoad) throw runtime_error("Cancelled");
                 stream.reset(move(next));
                 cabinet=library::cabinet(stream);
-                airfield=airportPlane(stream);
+                refreshAirfield();
                 snowpack={};
                 air={};
                 restart();
@@ -2604,7 +2609,7 @@ static int run(int argc,char** argv) {
         } else if(planePreview) {
             if(!airfield) throw runtime_error("No plane on test runway");
             ride=*airfield;
-            if(cessnaPreview) ride.kind=Ride::Cessna400;
+            if(cessnaPreview && cessnaAirfield) ride=*cessnaAirfield;
             ride.mounted=true;
             player=ride.centre;
             rideZoom=frames<2?11.f:24.f;
@@ -2649,6 +2654,13 @@ static int run(int argc,char** argv) {
                     else if(abs(ride.speed)>.55f) note("Brake before getting out");
                     else if(!ride.park(stream,player,obstacle)) note("Find room beside the vehicle");
                     else if(firstPerson) mouse.face(ride.forward());
+                } else if(!boardCessna && !ride.plane() && cessnaAirfield && cessnaAirfield->nearby(player) &&
+                          stream.clearPath(player,cessnaAirfield->centre)) {
+                    ride=*cessnaAirfield;
+                    player=ride.centre;
+                    ride.mounted=true;
+                    orbit=0;
+                    rideZoom=19;
                 } else if(!ride.plane() && airfield && airfield->nearby(player) &&
                           stream.clearPath(player,airfield->centre)) {
                     ride=*airfield;
@@ -2680,7 +2692,7 @@ static int run(int argc,char** argv) {
                 online.crossSection(shift,encounter);
                 encounter.rebase(shift);
                 cabinet=library::cabinet(stream);
-                airfield=airportPlane(stream);
+                refreshAirfield();
                 if(online.plaza || !online.busy()) obstacle=cabinet;
             }
         }
@@ -2865,7 +2877,7 @@ static int run(int argc,char** argv) {
             if(shift.x || shift.z) {
                 online.crossSection(shift,encounter);
                 cabinet=library::cabinet(stream);
-                airfield=airportPlane(stream);
+                refreshAirfield();
                 encounter.rebase(shift);
             }
             if(ride.mounted) {
@@ -2899,7 +2911,8 @@ static int run(int argc,char** argv) {
                 Point before=player,origin=stream.origin();
                 bool cabinetBlocks=online.lobby && (online.plaza || !online.busy()) && cabinet &&
                     length(player+d-*cabinet)<.84f && length(player+d-*cabinet)<length(player-*cabinet);
-                bool planeBlocks=vehiclesAllowed && !ride.plane() && airfield && airfield->blocks(player+d);
+                bool planeBlocks=vehiclesAllowed && !ride.plane() &&
+                    ((airfield && airfield->blocks(player+d)) || (cessnaAirfield && cessnaAirfield->blocks(player+d)));
                 if(!cabinetBlocks && !planeBlocks && !ride.blocks(player+d) && !encounter.blocked(player,player+d)) stream.advance(player,d);
                 Point shift=origin-stream.origin();
                 if(shift.x || shift.z) {
@@ -2907,7 +2920,7 @@ static int run(int argc,char** argv) {
                     if(ride.kind!=Ride::Foot && stream.contains(ride.centre)) ride.ground(stream,ride.centre);
                     online.crossSection(shift,encounter);
                     cabinet=library::cabinet(stream);
-                    airfield=airportPlane(stream);
+                    refreshAirfield();
                 }
                 encounter.rebase(shift);
                 moved=player-before-shift;
@@ -2926,7 +2939,7 @@ static int run(int argc,char** argv) {
             ride.height=ground+ride.altitude;
             if(stream.contains(player)) {
                 cabinet=library::cabinet(stream);
-                airfield=airportPlane(stream);
+                refreshAirfield();
             }
         }
         if(airGame && (!menu || online.running))
@@ -2983,6 +2996,10 @@ static int run(int argc,char** argv) {
         Point offset=stream.origin();
         lighting.origin={offset.x,scene.terrain.seaLevelOffset,offset.z};
         const Vehicle* stand=vehiclesAllowed && !roadRace && airfield && !ride.plane()?&*airfield:nullptr;
+        const Vehicle* secondStand=vehiclesAllowed && !roadRace && cessnaAirfield && !ride.plane()?&*cessnaAirfield:nullptr;
+        const Vehicle* nearestStand=stand;
+        if(secondStand && (!nearestStand || length(secondStand->centre-player)<length(nearestStand->centre-player)))
+            nearestStand=secondStand;
         bool piloting=ride.mounted && ride.plane();
         if(!ride.mounted) cockpit.active=false;
         if(!cockpit.active) cockpit.yaw=cockpit.tilt=0;
@@ -3081,7 +3098,7 @@ static int run(int argc,char** argv) {
             if(cockpit.active && piloting) weatherView.target.y=ride.height+2;
             lighting.setWeather(air,weatherView,windTravel,horizon,snowpack,piloting?ride.altitude:-1.f);
             lighting.beginShadow(player,sceneZoom,sky.angle,elevation,sky.slope);
-            render(stream,player,back,walker,encounter,photos,stand,sceneZoom,viewSlope,true,false,eyes);
+            render(stream,player,back,walker,encounter,photos,stand,secondStand,sceneZoom,viewSlope,true,false,eyes);
             lighting.endShadow();
             if(benchmark) shadowSeconds+=GetTime()-renderStart;
             float range=sceneZoom*hypotf(float(width)/height,1.32f)*.5f;
@@ -3097,7 +3114,7 @@ static int run(int argc,char** argv) {
                 }
             }
             if((!piloting || ride.altitude<150) && nearest<=range && lighting.beginReflection(cam,waterLevel)) {
-                render(stream,player,back,walker,encounter,photos,stand,sceneZoom,viewSlope,false,true,eyes);
+                render(stream,player,back,walker,encounter,photos,stand,secondStand,sceneZoom,viewSlope,false,true,eyes);
                 lighting.endReflection();
             }
         }
@@ -3108,7 +3125,7 @@ static int run(int argc,char** argv) {
         if(longView) rlSetClipPlanes(piloting && !cockpit.active?max(1.f,rideZoom*.25f):.1f,45000);
         BeginMode3D(cam);
         if(lit) lighting.beginScene(benchmark?3.f:float(GetTime()));
-        render(stream,player,back,walker,encounter,photos,stand,sceneZoom,viewSlope,false,false,eyes,cockpit.active,lit?&lighting:nullptr);
+        render(stream,player,back,walker,encounter,photos,stand,secondStand,sceneZoom,viewSlope,false,false,eyes,cockpit.active,lit?&lighting:nullptr);
         if(lit) lighting.endScene();
         encounter.drawShots(stream,cam);
         if(airPreview && !flight.race()) {
@@ -3257,15 +3274,16 @@ static int run(int argc,char** argv) {
                     hint=TextFormat("%d km/h    ~%d m AGL",int(roundf(ride.speed*3.6f)),int(roundf(ride.altitude)));
                 else if(!ride.altitude && ride.speed<18)
                     hint=TextFormat("%d km/h   W + Down to lift",int(roundf(ride.speed*3.6f)));
-            } else if(stand && stand->nearby(player) && !ride.mounted)
-                hint="[F] Light  [3] Cessna 400";
+            } else if(nearestStand && nearestStand->nearby(player) && !ride.mounted)
+                hint=nearestStand->kind==Ride::Cessna400?"[F] Board Cessna 400":"[F] Light  [3] Cessna 400";
             else if(ride.plane() && ride.nearby(player))
                 hint=ride.kind==Ride::Cessna400?"[F] Board Cessna 400":"[F] Board light plane";
-            else if(stand && !ride.mounted && !ride.nearby(player)) {
-                Point delta=stand->centre-player;
+            else if(nearestStand && !ride.mounted && !ride.nearby(player)) {
+                Point delta=nearestStand->centre-player;
                 float angle=atan2f(delta.x,-delta.z);
                 static const char* compass[]={"N","NE","E","SE","S","SW","W","NW"};
-                hint=TextFormat("Plane  %d m  %s",int(length(delta)),compass[(int(roundf(angle*4/PI))+8)%8]);
+                hint=TextFormat("%s  %d m  %s",nearestStand->kind==Ride::Cessna400?"Cessna 400":"Plane",
+                    int(length(delta)),compass[(int(roundf(angle*4/PI))+8)%8]);
             }
             if(roadRace) hint=TextFormat("%s    %d km/h",ride.car()?"Car":"Bike",int(roundf(abs(ride.speed)*3.6f)));
             else if(GetTime()<rideNoticeUntil) hint=rideNotice.c_str();

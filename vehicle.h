@@ -40,5 +40,5 @@ struct Cockpit {
     void close();
 };
 
-std::optional<Vehicle> airportPlane(const MapStream& map);
+std::optional<Vehicle> airportPlane(const MapStream& map,Ride kind=Ride::Plane,std::optional<Point> separateFrom=std::nullopt);
 void testVehicles();
